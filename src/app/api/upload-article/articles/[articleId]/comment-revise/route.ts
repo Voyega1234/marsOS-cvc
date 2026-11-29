@@ -15,13 +15,15 @@ import {
 } from '@/lib/upload-article/article-comments'
 import { claimReviseLock, releaseReviseLock, replaceArticleComments } from '@/lib/upload-article/article-comments-store'
 import {
-  REVISE_MAX_TOKENS,
   REVISE_TIMEOUT_MS,
+  REVISE_TRUNCATED_MESSAGE,
   ReviseInputError,
   ReviseOutputError,
+  ReviseTruncatedError,
   applyRevision,
   buildReviseSystemPrompt,
   planRevision,
+  reviseMaxTokens,
   type ReviseComment,
   type RevisePlan,
   type ReviseResult,
@@ -157,6 +159,8 @@ export async function POST(req: NextRequest, { params }: { params: { articleId: 
       language: uploadArticleLanguage(client.language, article.title),
       // ภาษาจากเนื้อบทความจริงชนะค่าตั้งของโปรเจกต์ (บทความอังกฤษ + Comment ไทย)
       articleLanguage: plan.language ?? uploadArticleLanguage(client.language, article.title),
+      // Comment ที่ไม่ระบุตำแหน่ง = ตรวจและปรับทั้งบทความ (Comment ที่ชี้จุดยังแก้เฉพาะจุด)
+      wholeArticle: plan.wholeArticle,
     })
 
     const model = await resolveCeModel(orgId, client.id, 'regenerate')
@@ -183,7 +187,8 @@ export async function POST(req: NextRequest, { params }: { params: { articleId: 
           trace: 'upload_comment_revise',
           model,
           jsonMode: true,
-          maxTokens: REVISE_MAX_TOKENS,
+          // โหมดทั้งบทความขยายเพดานตามขนาดบทความ — เพดานคงที่ทำให้คำตอบถูกตัดกลาง JSON
+          maxTokens: reviseMaxTokens(plan),
           timeoutMs: REVISE_TIMEOUT_MS,
           messages: [
             { role: 'system', content: system },
@@ -192,16 +197,23 @@ export async function POST(req: NextRequest, { params }: { params: { articleId: 
         }),
       )
       usage = res.usage
-      result = applyRevision(plan, res.text, restrictions ? bannedTermsOf(restrictions.data) : [])
+      result = applyRevision(plan, res.text, restrictions ? bannedTermsOf(restrictions.data) : [], {
+        truncated: res.finishReason === 'length',
+      })
       const problem = result.changed > 0 ? rewriteOutputProblem(article.sourceHtml, result.html) : null
       if (problem) throw new ReviseOutputError(problem)
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       await logJob('FAILED', usage ?? (e as Error & { usage?: ORUsage }).usage, message)
       console.warn('[upload-article] comment-revise failed:', message)
-      const error = e instanceof ReviseOutputError
-        ? `${message} — บทความเดิมยังอยู่ครบ ลองใหม่อีกครั้ง`
-        : `AI ปรับตาม Comment ไม่สำเร็จ: ${message.slice(0, 300)} — บทความเดิมยังอยู่ครบ ลองใหม่อีกครั้ง`
+      // คำตอบถูกตัดที่เพดานคำตอบ (รวมกรณีโมเดลใช้เพดานหมดไปกับการคิดจนตอบว่าง) — กดซ้ำได้ผลเดิม
+      // และเสียเงินอีกรอบ จึงไม่ต่อท้ายว่า "ลองใหม่อีกครั้ง"
+      const truncated = e instanceof ReviseTruncatedError || (e as { finishReason?: string })?.finishReason === 'length'
+      const error = truncated
+        ? `${REVISE_TRUNCATED_MESSAGE} — บทความเดิมยังอยู่ครบ`
+        : e instanceof ReviseOutputError
+          ? `${message} — บทความเดิมยังอยู่ครบ ลองใหม่อีกครั้ง`
+          : `AI ปรับตาม Comment ไม่สำเร็จ: ${message.slice(0, 300)} — บทความเดิมยังอยู่ครบ ลองใหม่อีกครั้ง`
       return NextResponse.json({ error }, { status: 502 })
     }
     const costUsd = usage?.costUsd ?? 0

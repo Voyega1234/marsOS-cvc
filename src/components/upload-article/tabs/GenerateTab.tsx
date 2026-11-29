@@ -357,7 +357,7 @@ export default function GenerateTab({
   return (
     <div className="space-y-4">
       <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
-        ระบบไม่เขียนเนื้อหาเพิ่ม — จัดโครงสร้าง ใส่ Schema, Breadcrumb, FAQ, สารบัญ ให้เท่านั้น{!pbn && " ยกเว้นเมื่อเลือก “ปรับเนื้อหาตาม Comment ของลูกค้า” ซึ่ง AI จะแก้เฉพาะจุดที่ Comment สั่ง"}
+        ระบบไม่เขียนเนื้อหาเพิ่ม — จัดโครงสร้าง ใส่ Schema, Breadcrumb, FAQ, สารบัญ ให้เท่านั้น{!pbn && " ยกเว้นเมื่อเลือก “ปรับเนื้อหาตาม Comment ของลูกค้า” ซึ่ง AI จะแก้ตามที่ Comment สั่ง (Comment ที่ไม่ระบุตำแหน่ง = ตรวจและปรับทั้งบทความ)"}
       </p>
 
       <div className="bg-white/75 backdrop-blur border border-white/80 shadow-sm rounded-2xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
@@ -460,7 +460,7 @@ export default function GenerateTab({
                 ปรับเนื้อหาตาม Comment ของลูกค้า (AI — มีค่าใช้จ่าย)
               </label>
               <p className="text-[10px] text-gray-500 mt-1 ml-5">
-                AI แก้เฉพาะจุดที่ Comment สั่ง ส่วนอื่นของบทความคงเดิม แล้วค่อยสร้าง HTML
+                Comment ที่ชี้ตำแหน่ง AI แก้เฉพาะจุดนั้น Comment ที่ไม่ระบุตำแหน่ง AI ตรวจและปรับทั้งบทความ แล้วค่อยสร้าง HTML
               </p>
             </div>}
 

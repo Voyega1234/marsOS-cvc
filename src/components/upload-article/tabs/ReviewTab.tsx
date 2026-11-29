@@ -789,7 +789,7 @@ export default function ReviewTab({
                 </button>
                 {!pbn && (
                   <Button size="sm" variant="outline" onClick={() => setCommentDialog(true)} disabled={regenBusy || editSaving || rewriteBusy}
-                    title="ให้ AI แก้เฉพาะจุดตาม Comment ของลูกค้า แล้วสร้าง HTML ใหม่ (เสียค่าใช้จ่าย AI)">
+                    title="ให้ AI แก้ตาม Comment ของลูกค้า (ชี้ตำแหน่ง = เฉพาะจุด, ไม่ระบุตำแหน่ง = ทั้งบทความ) แล้วสร้าง HTML ใหม่ (เสียค่าใช้จ่าย AI)">
                     <MessageSquare size={12} className="mr-1" /> Re-generate ตาม Comment
                   </Button>
                 )}

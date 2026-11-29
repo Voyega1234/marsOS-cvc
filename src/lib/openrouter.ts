@@ -150,6 +150,8 @@ export interface ORChatResult {
   usage: ORUsage
   /** ลิงก์อ้างอิงจาก web search (เมื่อเปิด webSearch) */
   citations: Array<{ url: string; title: string; content?: string }>
+  /** เหตุที่โมเดลหยุด ตามที่ OpenRouter ปรับให้เป็นมาตรฐาน: stop / length (ชนเพดานคำตอบ) / content_filter / error */
+  finishReason?: string
 }
 
 function parseUsage(u: Record<string, unknown> | undefined): ORUsage {
@@ -240,16 +242,20 @@ export async function orChat(params: {
   // บาง provider คืน content เป็น array ของ content part — กันไว้ไม่ให้ .trim() ระเบิดเป็น TypeError
   const text: string = typeof msg?.content === 'string' ? msg.content : ''
   const usage = parseUsage(data.usage)
+  const rawFinish = data.choices?.[0]?.finish_reason ?? data.choices?.[0]?.native_finish_reason
+  const finishReason = typeof rawFinish === 'string' ? rawFinish : undefined
   // content ว่างเปล่ามีค่าเท่ากับล้มเหลว — โยนออกไปให้ withRetry ยิงใหม่ พร้อมบอกสาเหตุจริง
   // (เคยเงียบ ๆ กลายเป็น "AI response is not JSON:" ทำให้ไล่ต้นตอไม่เจอ)
   if (!text.trim()) {
-    const finish = data.choices?.[0]?.finish_reason ?? data.choices?.[0]?.native_finish_reason ?? 'unknown'
+    const finish = rawFinish ?? 'unknown'
     const err = new Error(`OpenRouter ตอบว่าง (finish_reason=${finish}, output_tokens=${usage.outputTokens})`)
     // call ที่ล้มก็ถูกเรียกเก็บเงินค่า input — แนบ usage ไปให้ผู้เรียกบันทึกต้นทุนได้ครบ
-    ;(err as Error & { usage?: ORUsage }).usage = usage
+    // finishReason: ให้ผู้เรียกแยกได้ว่าว่างเพราะชนเพดานคำตอบ (length) หรือเหตุอื่น
+    ;(err as Error & { usage?: ORUsage; finishReason?: string }).usage = usage
+    ;(err as Error & { usage?: ORUsage; finishReason?: string }).finishReason = finishReason
     throw err
   }
-  return { text, usage, citations }
+  return { text, usage, citations, finishReason }
 }
 
 const OR_RESPONSES_URL = 'https://openrouter.ai/api/v1/responses'

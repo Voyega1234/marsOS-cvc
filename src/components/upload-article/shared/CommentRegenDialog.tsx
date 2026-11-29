@@ -1,6 +1,6 @@
 "use client";
 
-/** กล่อง Re-generate ตาม Comment ของลูกค้า — เลือก Comment + พิมพ์เพิ่ม แล้วให้ AI แก้เฉพาะจุด */
+/** กล่อง Re-generate ตาม Comment ของลูกค้า — เลือก Comment + พิมพ์เพิ่ม แล้วให้ AI แก้เฉพาะจุด (Comment ที่ไม่ระบุตำแหน่ง = ทั้งบทความ) */
 import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -35,7 +35,7 @@ export default function CommentRegenDialog({ articleId, pushed, busy, onRun, onC
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
       <div className="bg-white/95 rounded-3xl shadow-xl w-full max-w-lg p-5 space-y-3 max-h-[70vh] overflow-y-auto">
         <p className="text-sm font-bold text-brand-navy">Re-generate ตาม Comment ของลูกค้า</p>
-        <p className="text-xs text-gray-600">เลือก Comment หรือพิมพ์เพิ่ม AI จะแก้เฉพาะจุดที่ Comment สั่ง แล้วสร้าง HTML ใหม่</p>
+        <p className="text-xs text-gray-600">เลือก Comment หรือพิมพ์เพิ่ม Comment ที่ชี้ตำแหน่ง AI แก้เฉพาะจุดนั้น Comment ที่ไม่ระบุตำแหน่ง (รวมข้อความที่พิมพ์เพิ่ม) AI ตรวจและปรับทั้งบทความ แล้วสร้าง HTML ใหม่</p>
         {loading && !comments.length ? (
           <p className="text-xs text-gray-400 flex items-center gap-1"><Loader2 size={12} className="animate-spin" /> กำลังโหลด...</p>
         ) : (

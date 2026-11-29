@@ -1,7 +1,7 @@
 // รัน: npx tsx src/lib/upload-article/comment-revise.test.ts
 import {
   applyRevision, buildReviseSystemPrompt, detectArticleLanguage, imageTokensOf, locateQuote, planRevision, splitBlocks,
-  ReviseInputError, ReviseOutputError,
+  ReviseInputError, ReviseOutputError, ReviseTruncatedError, REVISE_MAX_TOKENS, REVISE_MAX_TOKENS_CEILING, reviseMaxTokens,
 } from './comment-revise'
 
 let passed = 0
@@ -266,7 +266,8 @@ throws(() => applyRevision(plan, '{"unresolved":[]}'), ReviseOutputError, 'ไ�
   assert(sys.includes('ประโยคอื่นในบล็อกเดียวกันต้องคงไว้ทุกตัวอักษร'), 'prompt ให้แก้เฉพาะประโยคที่ชี้')
 
   const many = Array.from({ length: 10 }, (_v, i) => `<p>ย่อหน้าที่ ${i + 1} ของบทความที่ลูกค้าอนุมัติแล้ว</p>`).join('')
-  const p = planRevision({ title: 'ทดสอบ', sourceHtml: many, comments: [{ id: 'c1', text: 'แก้คำในย่อหน้า 2' }] })
+  // Comment ที่ชี้ข้อความ (มี quote) = แก้เฉพาะจุด — Comment ที่ไม่ระบุตำแหน่งใช้กับทั้งบทความ (เทสต์ด้านล่าง)
+  const p = planRevision({ title: 'ทดสอบ', sourceHtml: many, comments: [{ id: 'c1', text: 'แก้คำในย่อหน้า 2', quote: 'ย่อหน้าที่ 2 ของบทความ' }] })
   const one = applyRevision(p, JSON.stringify({ edits: [{ op: 'replace', block: 2, comment: 1, html: '<p>ย่อหน้าที่ 2 แก้แล้ว</p>' }] }))
   assert(!one.warnings.some((w) => w.includes('มากกว่าที่ Comment')), 'แก้ 1 บล็อกตาม Comment = ไม่เตือน')
   const wide = applyRevision(p, JSON.stringify({
@@ -322,6 +323,75 @@ throws(() => applyRevision(plan, '{"unresolved":[]}'), ReviseOutputError, 'ไ�
   assert(none.changes.length === 0, 'ไม่มีรายการแก้ = ไม่มีบันทึก')
   // HTML ที่ได้ต้องเหมือนเดิมทุกตัวอักษร (บันทึกการแก้ไม่แตะผลลัพธ์)
   assert(r1.html === html.replace('eliminating the need for human intervention', 'reducing manual work'), 'ผลลัพธ์ HTML ไม่เปลี่ยนจากเดิม')
+}
+
+// ── Comment ที่ไม่ระบุตำแหน่ง = ใช้กับทั้งบทความ ──
+{
+  const paras = Array.from({ length: 10 }, (_v, i) => `<p>Paragraph ${i + 1} explains digital transformation for technical teams in detail.</p>`)
+  const html = ['<h2>What it is</h2>', ...paras].join('')
+  const located = planRevision({ title: 'DX', sourceHtml: html, comments: [{ id: 'a', text: 'soften this', quote: 'Paragraph 3 explains digital transformation for technical teams in detail.' }] })
+  assert(located.wholeArticle === false, 'Comment ที่ชี้ข้อความ = ไม่ใช่โหมดทั้งบทความ')
+  assert(!buildReviseSystemPrompt({ wholeArticle: located.wholeArticle }).includes('Comment ที่ไม่ระบุตำแหน่ง (ใช้กับทั้งบทความ)'), 'โหมดเดิม: prompt ไม่มีหัวข้อทั้งบทความ')
+  assert(buildReviseSystemPrompt({}) === buildReviseSystemPrompt({ wholeArticle: false }), 'ไม่ส่ง wholeArticle = prompt เดิมทุกตัวอักษร')
+
+  const whole = planRevision({ title: 'DX', sourceHtml: html, comments: [{ id: null, text: 'ปรับทั้งบทความให้ผู้บริหารอ่านเข้าใจ เปิดด้วยมุมธุรกิจ' }] })
+  assert(whole.wholeArticle === true, 'Comment ที่ไม่มีข้อความอ้างอิง = โหมดทั้งบทความ')
+  assert(whole.user.includes('ใช้กับทั้งบทความ') && whole.user.includes('ตรวจทุกบล็อก'), 'บรรทัดตำแหน่งบอกให้ตรวจทุกบล็อก')
+  const sys = buildReviseSystemPrompt({ wholeArticle: true })
+  assert(sys.includes('## Comment ที่ไม่ระบุตำแหน่ง (ใช้กับทั้งบทความ)'), 'prompt มีหัวข้อโหมดทั้งบทความ')
+  assert(sys.includes('ตรวจทุกบล็อก') && sys.includes('insert_after'), 'โหมดทั้งบทความ: ตรวจทุกบล็อก + เพิ่มบล็อกได้')
+  assert(sys.includes('หัวข้อ (h2 h3 h4) เดิมให้คงไว้'), 'โหมดทั้งบทความ: หัวข้อเดิมคงไว้ เว้นแต่ Comment สั่ง')
+  assert(sys.includes('Comment ที่ระบุตำแหน่ง') && sys.includes('แก้เฉพาะจุดนั้น'), 'Comment ที่ชี้ตำแหน่งยังแก้เฉพาะจุด')
+
+  // แก้เกือบทุกบล็อกตาม Comment ทั้งบทความ = ไม่เตือนว่าแก้เกิน
+  const edits = Array.from({ length: 8 }, (_v, i) => ({ op: 'replace', block: i + 2, comment: 1, html: `<p>Rewritten paragraph ${i + 1} for business leaders with a real workplace example.</p>` }))
+  const wide = applyRevision(whole, JSON.stringify({ edits }))
+  assert(wide.changed === 8 && !wide.warnings.some((w) => w.includes('มากกว่าที่ Comment')), `โหมดทั้งบทความ: แก้กว้างไม่เตือน (ได้ ${JSON.stringify(wide.warnings)})`)
+  const wideLocated = applyRevision(located, JSON.stringify({ edits }))
+  assert(wideLocated.warnings.some((w) => w.includes('มากกว่าที่ Comment')), 'Comment ชี้จุดเดียวแต่แก้กว้าง = ยังเตือน')
+
+  // มีทั้งข้อที่ชี้ตำแหน่งและข้อที่ไม่ชี้ = โหมดทั้งบทความ
+  const mixed = planRevision({ title: 'DX', sourceHtml: html, comments: [located.comments[0], { id: null, text: 'ปรับน้ำเสียงทั้งบทความ' }] })
+  assert(mixed.wholeArticle === true && mixed.commentBlocks[0] === 4, 'ปนกัน: โหมดทั้งบทความ + ข้อที่ชี้ยังชี้บล็อกเดิม')
+}
+
+// ── เพดานคำตอบ + คำตอบถูกตัด ──
+{
+  const para = '<p>' + 'Digital transformation changes how a company works across every department. '.repeat(6) + '</p>'
+  const big = planRevision({ title: 'DX', sourceHtml: Array.from({ length: 80 }, () => para).join(''), comments: [{ id: null, text: 'ปรับทั้งบทความ' }] })
+  const small = planRevision({ title: 'DX', sourceHtml: '<p>Short article about digital transformation today.</p>', comments: [{ id: null, text: 'ปรับทั้งบทความ' }] })
+  const bigLocated = planRevision({ title: 'DX', sourceHtml: Array.from({ length: 80 }, () => para).join(''), comments: [{ id: 'a', text: 'แก้คำ', quote: 'Digital transformation changes how a company works across every department.' }] })
+  assert(reviseMaxTokens(small) >= REVISE_MAX_TOKENS && reviseMaxTokens(small) < 16_000, 'ทั้งบทความ + บทความสั้น = เพดานใกล้ค่าปกติ ไม่ต่ำกว่า')
+  // เคสที่ทีมเจอ: บทความอังกฤษ ~1,500 คำ + Comment ให้ปรับทั้งบทความ คำตอบชนเพดาน 12,000
+  // (คำตอบ + token ที่โมเดลใช้คิด + เนื้อหาที่ขยายตาม Comment) — เพดานต้องสูงกว่านั้นชัดเจน
+  const typical = planRevision({
+    title: 'What Is Digital Transformation?',
+    sourceHtml: '<h2>What it is</h2>' + ('<p>' + 'Digital transformation changes how a company works across every department and every team. '.repeat(5) + '</p>').repeat(20),
+    comments: [{ id: null, text: 'ปรับ Revise เนื้อหาบทความทั้งหมด ขยายความเป็น Bullet และเพิ่มตัวอย่าง' }],
+  })
+  assert(reviseMaxTokens(typical) >= 18_000, 'ทั้งบทความ ~1,500 คำ = เพดานสูงกว่า 12,000 ชัดเจน')
+  assert(reviseMaxTokens(bigLocated) === REVISE_MAX_TOKENS, 'Comment ชี้จุด = เพดานเดิม ไม่ว่าบทความยาวแค่ไหน')
+  assert(reviseMaxTokens(big) > REVISE_MAX_TOKENS && reviseMaxTokens(big) <= REVISE_MAX_TOKENS_CEILING, `บทความยาว + ทั้งบทความ = เพดานสูงขึ้น (ได้ ${reviseMaxTokens(big)})`)
+  const huge = planRevision({ title: 'DX', sourceHtml: Array.from({ length: 280 }, () => para).join(''), comments: [{ id: null, text: 'ปรับทั้งบทความ' }] })
+  assert(reviseMaxTokens(huge) === REVISE_MAX_TOKENS_CEILING, 'ไม่เกินเพดานสูงสุด')
+
+  const cut = '{"edits": [{"op":"replace","block":1,"comment":1,"html":"<p>ตัดกลาง'
+  throws(() => applyRevision(small, cut, [], { truncated: true }), ReviseTruncatedError, 'คำตอบถูกตัดที่เพดาน = error เฉพาะ')
+  try {
+    applyRevision(small, cut, [], { truncated: true })
+  } catch (e) {
+    assert(e instanceof ReviseOutputError, 'error คำตอบถูกตัดยังเป็น ReviseOutputError')
+    assert((e as Error).message.includes('ถูกตัด') && !(e as Error).message.includes('ลองกดอีกครั้ง'), 'ข้อความบอกว่าถูกตัด ไม่ชวนกดซ้ำ')
+  }
+  try {
+    applyRevision(small, cut)
+    throw new Error('FAIL: JSON ไม่ครบต้อง throw')
+  } catch (e) {
+    assert(e instanceof ReviseOutputError && !(e instanceof ReviseTruncatedError), 'JSON พังที่ไม่ได้ถูกตัดที่เพดาน = error เดิม')
+  }
+  // ถูกตัดหลัง JSON ปิดครบแล้ว (เหลือแค่ช่องว่าง) = ใช้ได้
+  const ok = applyRevision(small, '{"edits":[{"op":"replace","block":1,"comment":1,"html":"<p>New short article about digital change.</p>"}]}', [], { truncated: true })
+  assert(ok.changed === 1, 'JSON ครบแม้ finish_reason=length = ใช้ผลได้')
 }
 
 console.log(`comment-revise: ${passed} passed`)
