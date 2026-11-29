@@ -2218,3 +2218,439 @@ model LtWebhookDedupe {
   @@map("lt_webhook_dedupe")
   @@schema("line_tracking")
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Website Builder module — independent tables, no relation to SEO customers/projects. SQL: scripts/sql/add-website-builder-tables.sql
+// No @relation anywhere: every link is a plain String id column, so code tolerates a missing table.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model WbCustomer {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  industry       String?
+  website        String?
+  contactName    String?
+  contactEmail   String?
+  contactPhone   String?
+  notes          String?
+  status         String   @default("ACTIVE")
+  createdById    String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId, status])
+  @@map("wb_customers")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbCompanyProfile {
+  id              String    @id @default(cuid())
+  organizationId  String
+  customerId      String    @unique
+  businessSummary String?
+  services        String    @default("[]")
+  targetAudience  String?
+  toneOfVoice     String?
+  sellingPoints   String    @default("[]")
+  brandColors     String    @default("[]")
+  brandFonts      String    @default("[]")
+  logoAssetId     String?
+  sourceNotes     String?
+  sourceUrls      String    @default("[]")
+  analysis        String    @default("{}")
+  analyzedAt      DateTime?
+  updatedById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([organizationId])
+  @@map("wb_company_profiles")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbProject {
+  id                      String    @id @default(cuid())
+  organizationId          String
+  customerId              String
+  name                    String
+  status                  String    @default("DRAFT")
+  language                String    @default("th")
+  siteType                String?
+  brief                   String?
+  designLibraryId         String?
+  activeVariantId         String?
+  previewConnectionId     String?
+  destinationConnectionId String?
+  approvedApprovalId      String?
+  lockedAt                DateTime?
+  revision                Int       @default(0)
+  createdById             String
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  @@index([organizationId, customerId])
+  @@index([organizationId, status])
+  @@map("wb_projects")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbDesignLibrary {
+  id               String   @id @default(cuid())
+  organizationId   String
+  name             String
+  category         String   @default("general")
+  description      String?
+  tags             String   @default("[]")
+  thumbnailAssetId String?
+  logoAssetId      String?
+  sourceUrl        String?
+  usageRights      String   @default("unknown")
+  usageNotes       String?
+  designMd         String
+  tokens           String   @default("{}")
+  tokenStatus      String   @default("PENDING")
+  useCount         Int      @default(0)
+  viewCount        Int      @default(0)
+  status           String   @default("ACTIVE")
+  source           String   @default("manual")
+  externalId       String?
+  referenceUrl     String?
+  contentSha256    String?
+  theme            String?
+  preview          String   @default("{}")
+  createdById      String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([organizationId, source, externalId])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, category])
+  @@map("wb_design_library")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbDesignSystem {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String   @unique
+  libraryId      String?
+  designMd       String   @default("")
+  tokens         String   @default("{}")
+  overrides      String   @default("{}")
+  revision       Int      @default(0)
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId])
+  @@map("wb_design_systems")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbDesignVariant {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String
+  name           String
+  kind           String   @default("DEFAULT")
+  status         String   @default("DRAFT")
+  direction      String   @default("{}")
+  tree           String   @default("{}")
+  critique       String   @default("{}")
+  score          Float?
+  selected       Boolean  @default(false)
+  aiJobId        String?
+  createdById    String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId, projectId])
+  @@map("wb_design_variants")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbAsset {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String?
+  customerId     String?
+  libraryId      String?
+  kind           String
+  name           String
+  mimeType       String
+  sizeBytes      Int
+  sha256         String
+  width          Int?
+  height         Int?
+  alt            String?
+  source         String   @default("UPLOAD")
+  remoteMap      String   @default("{}")
+  createdById    String
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, projectId])
+  @@index([organizationId, sha256])
+  @@map("wb_assets")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbAssetBlob {
+  id             String @id
+  organizationId String
+  data           Bytes
+
+  @@index([organizationId])
+  @@map("wb_asset_blobs")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbPage {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String
+  title          String
+  slug           String
+  pageType       String   @default("PAGE")
+  sortOrder      Int      @default(0)
+  isHome         Boolean  @default(false)
+  status         String   @default("DRAFT")
+  tree           String   @default("{}")
+  seo            String   @default("{}")
+  settings       String   @default("{}")
+  revision       Int      @default(0)
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([projectId, pageType, slug])
+  @@index([organizationId, projectId])
+  @@map("wb_pages")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbPageVersion {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String
+  pageId         String
+  versionNo      Int
+  label          String?
+  reason         String   @default("MANUAL")
+  tree           String
+  seo            String   @default("{}")
+  settings       String   @default("{}")
+  treeHash       String
+  immutable      Boolean  @default(false)
+  createdById    String
+  createdAt      DateTime @default(now())
+
+  @@unique([pageId, versionNo])
+  @@index([organizationId, projectId])
+  @@map("wb_page_versions")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbAiJob {
+  id              String    @id @default(cuid())
+  organizationId  String
+  projectId       String?
+  customerId      String?
+  pageId          String?
+  operation       String
+  status          String    @default("PENDING")
+  progress        Int       @default(0)
+  step            String?
+  totalSteps      Int       @default(0)
+  doneSteps       Int       @default(0)
+  input           String    @default("{}")
+  output          String    @default("{}")
+  state           String    @default("{}")
+  error           String?
+  costUsd         Float     @default(0)
+  tokens          Int       @default(0)
+  attempts        Int       @default(0)
+  lockedAt        DateTime?
+  cancelRequested Boolean   @default(false)
+  createdById     String
+  finishedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([organizationId, projectId, createdAt])
+  @@index([organizationId, status])
+  @@map("wb_ai_jobs")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbPreview {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  tokenHash      String    @unique
+  label          String?
+  snapshot       String    @default("{}")
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  allowComments  Boolean   @default(true)
+  viewCount      Int       @default(0)
+  lastViewedAt   DateTime?
+  createdById    String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([organizationId, projectId])
+  @@map("wb_previews")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbComment {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  previewId      String?
+  pageId         String?
+  pageVersionId  String?
+  componentId    String?
+  parentId       String?
+  authorType     String    @default("STAFF")
+  authorName     String
+  authorUserId   String?
+  body           String
+  status         String    @default("OPEN")
+  anchor         String    @default("{}")
+  resolvedAt     DateTime?
+  resolvedById   String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([organizationId, projectId, status])
+  @@map("wb_comments")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbApproval {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String
+  previewId      String?
+  decision       String
+  approverName   String
+  approverEmail  String?
+  note           String?
+  snapshot       String
+  snapshotHash   String
+  userAgent      String?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, projectId])
+  @@map("wb_approvals")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbWpConnection {
+  id             String    @id @default(cuid())
+  organizationId String
+  customerId     String?
+  name           String
+  role           String    @default("DESTINATION")
+  siteUrl        String
+  username       String
+  appPasswordEnc String
+  bridgeKeyEnc   String?
+  status         String    @default("UNVERIFIED")
+  capabilities   String    @default("{}")
+  lastCheckedAt  DateTime?
+  lastError      String?
+  revokedAt      DateTime?
+  createdById    String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([organizationId, customerId])
+  @@index([organizationId, status])
+  @@map("wb_wp_connections")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbDeployment {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  connectionId   String
+  kind           String    @default("PREVIEW")
+  status         String    @default("PENDING")
+  packageAssetId String?
+  packageHash    String?
+  manifest       String    @default("{}")
+  remoteJobId    String?
+  result         String    @default("{}")
+  log            String    @default("")
+  qa             String    @default("{}")
+  rollbackOfId   String?
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdById    String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([organizationId, projectId, createdAt])
+  @@map("wb_deployments")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbHandover {
+  id                   String    @id @default(cuid())
+  organizationId       String
+  projectId            String
+  deploymentId         String?
+  status               String    @default("OPEN")
+  checklist            String    @default("[]")
+  notes                String?
+  credentialsRevokedAt DateTime?
+  bridgeRemovedAt      DateTime?
+  verifiedAt           DateTime?
+  report               String    @default("{}")
+  createdById          String
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([organizationId, projectId])
+  @@map("wb_handovers")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbSetting {
+  id             String   @id @default(cuid())
+  organizationId String
+  key            String
+  value          String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([organizationId, key])
+  @@map("wb_settings")
+  @@schema("plans_seo_pipeline")
+}
+
+model WbInterchange {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String
+  pageId         String?
+  target         String
+  direction      String
+  status         String   @default("PENDING")
+  baseRevision   Int      @default(0)
+  payloadAssetId String?
+  summary        String   @default("{}")
+  diff           String   @default("{}")
+  error          String?
+  createdById    String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId, projectId, createdAt])
+  @@map("wb_interchanges")
+  @@schema("plans_seo_pipeline")
+}

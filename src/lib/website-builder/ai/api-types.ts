@@ -1,0 +1,174 @@
+/**
+ * Website Builder AI routes: request and response bodies. Types only, so the screens can import this file.
+ *
+ * Error body of every AI route: { error: <Thai sentence>, code?: string, jobId?: string, revision?: number }.
+ *  - 400 bad request body, 404 project/page/variant not found (also another organisation's), 409 locked or archived
+ *    project, or stale baseRevision (code "E-CONFLICT", revision = current revision)
+ *  - 422 the model's answer could not be used (code = engine code: invalid_answer | unparseable_answer |
+ *    no_valid_updates | patch_rejected, jobId set) or a patch to apply is not allowed
+ *    (code "patch_not_allowed" | "patch_removes_all" | page patch codes such as E-PATCH-OP)
+ *  - 502 model call failed or the AI key is missing (code "model_call_failed", jobId set)
+ */
+import type { DesignOverrides, DesignPreview } from "../design-library-types";
+import type { AiJobListItem } from "./server";
+import type { CompanyAnalysis, Finding } from "./parse";
+import type { PageDto, SeoInput } from "../pages-types";
+import type { WbPatch } from "../tree/patch-types";
+import type { WbDocument } from "../tree/types";
+
+export type { AiJobListItem, CompanyAnalysis, Finding };
+
+/** Every AI call returns the id of its WbAiJob row (also one AI Cost row, job type WEBSITE_BUILDER_*). */
+export interface AiJobRef {
+  jobId: string;
+}
+
+// ── POST /api/website-builder/projects/[id]/ai/company-analysis ─────────────
+/** websiteText: optional text pasted from the customer's site (cut at 12000 characters). Nothing is saved to the profile. */
+export interface CompanyAnalysisRequest {
+  websiteText?: string;
+}
+/** A suggestion only: the screen applies chosen fields through PUT /customers/[id]/profile. */
+export interface CompanyAnalysisResponse extends AiJobRef {
+  analysis: CompanyAnalysis;
+}
+
+// ── POST /api/website-builder/projects/[id]/ai/design-direction ─────────────
+export type DesignDirectionRequest = Record<string, never>;
+
+export interface VariantDto {
+  id: string;
+  /** "AI_DIRECTION" (from design-direction) or "CRITIQUE" (holder created by a page critique when no variant existed). */
+  kind: string;
+  name: string;
+  libraryId: string | null;
+  reason: string;
+  overrides: DesignOverrides;
+  /** Preview colours and fonts of the library style with the overrides applied; null when the style no longer exists. */
+  preview: DesignPreview | null;
+  score: number | null;
+  hasCritique: boolean;
+  /** Chosen by the user (selectVariant). */
+  selected: boolean;
+  /** This is the project's activeVariantId. */
+  active: boolean;
+  createdAt: string;
+}
+export interface DesignDirectionResponse extends AiJobRef {
+  variants: VariantDto[];
+}
+
+// ── GET /api/website-builder/projects/[id]/variants ─────────────────────────
+export interface VariantsResponse {
+  activeVariantId: string | null;
+  variants: VariantDto[];
+}
+
+// ── POST /api/website-builder/projects/[id]/variants/[variantId]/select ─────
+/** No body. Applies the variant's library style + overrides to the project and sets activeVariantId. */
+export interface SelectVariantResponse {
+  activeVariantId: string;
+  libraryId: string;
+  libraryName: string | null;
+  designRevision: number;
+}
+
+// ── GET /api/website-builder/projects/[id]/ai/jobs ──────────────────────────
+/** A job as the screen gets it: the amount is null for anyone who may not see costs (same rule as the AI Cost page: admins only). */
+export type AiJobRow = Omit<AiJobListItem, "costUsd"> & { costUsd: number | null };
+export interface AiJobsResponse {
+  jobs: AiJobRow[];
+  /** All AI jobs of the project, not only the listed ones. `costUsd` is USD as stored, null when hidden. */
+  totals: { jobs: number; tokens: number; costUsd: number | null };
+  /** True when the amounts are included (admins). */
+  showCost: boolean;
+}
+
+// ── POST /api/website-builder/pages/[pageId]/ai/copy ────────────────────────
+/**
+ * Step 1 (preview): { apply: false } (or no body). Calls the model, saves nothing.
+ * Step 2 (apply): { apply: true, baseRevision, patch } with the patch from step 1. No model call. The patch must
+ * contain only `set content.<text field>` ops (heading.text, text.html, button.text, icon-box.title/description).
+ */
+export type PageCopyRequest =
+  | { apply?: false }
+  | { apply: true; baseRevision: number; patch: WbPatch };
+export interface PageCopyPreviewResponse extends AiJobRef {
+  applied: false;
+  /** The revision the patch was built against: send it back as baseRevision. */
+  baseRevision: number;
+  patch: WbPatch;
+  updated: number;
+  dropped: string[];
+}
+export interface PageCopyApplyResponse {
+  applied: true;
+  /** A version labelled "ก่อน AI เขียนข้อความ" (reason AUTO) was saved before the patch. */
+  versionId: string;
+  doc: WbDocument;
+  revision: number;
+  updated: number;
+  /** Always [] on apply: the patch was already filtered in the preview. */
+  dropped: string[];
+}
+export type PageCopyResponse = PageCopyPreviewResponse | PageCopyApplyResponse;
+
+// ── POST /api/website-builder/pages/[pageId]/ai/critique ────────────────────
+export type PageCritiqueRequest = Record<string, never>;
+/** Stored in the active variant's critique column (a holder variant is created when the project has none). */
+export interface PageCritiqueResponse extends AiJobRef {
+  score: number;
+  findings: Finding[];
+  variantId: string;
+}
+
+// ── POST /api/website-builder/pages/[pageId]/ai/chat-edit ───────────────────
+/**
+ * Step 1 (preview): { instruction, selectedNodeId?, apply: false }. Calls the model, saves nothing.
+ * Step 2 (apply): { apply: true, baseRevision, patch } with the preview's patch. No model call. Saves a version
+ * labelled "ก่อนแก้ด้วย AI" first. A patch that would remove every root node is refused (422, "patch_removes_all").
+ */
+export type PageChatEditRequest =
+  | { instruction: string; selectedNodeId?: string; apply?: false }
+  | { apply: true; baseRevision: number; patch: WbPatch };
+export interface PageChatEditPreviewResponse extends AiJobRef {
+  applied: false;
+  baseRevision: number;
+  summary: string;
+  /** Why the model declined, or null. */
+  refused: string | null;
+  dropped: string[];
+  /** Empty ops when refused or nothing to do. */
+  patch: WbPatch;
+  /** Node ids the patch changes / removes (from a trial run on a copy of the page). */
+  changed: string[];
+  removed: string[];
+}
+export interface PageChatEditApplyResponse {
+  applied: true;
+  versionId: string;
+  doc: WbDocument;
+  revision: number;
+  changed: string[];
+  removed: string[];
+}
+export type PageChatEditResponse = PageChatEditPreviewResponse | PageChatEditApplyResponse;
+
+// ── POST /api/website-builder/pages/[pageId]/ai/seo ─────────────────────────
+/** Preview: { apply: false }. Apply: { apply: true, seo } writes title/metadesc/focuskw to the page, no model call. */
+export interface PageSeoValue {
+  title: string;
+  metadesc: string;
+  focuskw: string;
+}
+export type PageSeoRequest = { apply?: false } | { apply: true; seo: PageSeoValue };
+export interface PageSeoPreviewResponse extends AiJobRef {
+  applied: false;
+  seo: PageSeoValue;
+}
+export interface PageSeoApplyResponse {
+  applied: true;
+  page: PageDto;
+  seo: SeoInput;
+}
+export type PageSeoResponse = PageSeoPreviewResponse | PageSeoApplyResponse;

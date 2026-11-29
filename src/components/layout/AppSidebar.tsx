@@ -40,8 +40,12 @@ import {
   ShieldCheck,
   Radar,
   MessageCircle,
+  LayoutTemplate,
+  Palette,
+  PackageCheck,
 } from "lucide-react";
 import { canUseLineTracking } from "@/lib/line-tracking/access";
+import { canUseWebsiteBuilder } from "@/lib/website-builder/access";
 import type { Route } from "./nav-main";
 import DashboardNavigation from "./nav-main";
 import SidebarClients from "./SidebarClients";
@@ -131,6 +135,27 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
       icon: <SearchCheck className="size-4" />,
       link: "/keyword-research",
     },
+    // Website Builder: its own module (own tables, own API). Shown to the roles in lib/website-builder/access.ts
+    ...(canUseWebsiteBuilder(role)
+      ? [
+          {
+            id: "website-builder",
+            title: "Website Builder",
+            icon: <LayoutTemplate className="size-4" />,
+            link: "/website-builder",
+            subs: [
+              { title: "Overview",              link: "/website-builder",                icon: <BarChart2      className="size-3.5" /> },
+              { title: "Customers",             link: "/website-builder/customers",      icon: <Users          className="size-3.5" /> },
+              { title: "Website Projects",      link: "/website-builder/projects",       icon: <FolderOpen     className="size-3.5" /> },
+              { title: "Design Library",        link: "/website-builder/design-library", icon: <Palette        className="size-3.5" /> },
+              { title: "Client Reviews",        link: "/website-builder/reviews",        icon: <ClipboardCheck className="size-3.5" /> },
+              { title: "WordPress Connections", link: "/website-builder/wordpress",      icon: <Globe          className="size-3.5" /> },
+              { title: "Handover",              link: "/website-builder/handover",       icon: <PackageCheck   className="size-3.5" /> },
+              { title: "Settings",              link: "/website-builder/settings",       icon: <Settings       className="size-3.5" /> },
+            ],
+          },
+        ]
+      : []),
     {
       id: "content",
       title: "Article",

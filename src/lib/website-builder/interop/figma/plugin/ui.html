@@ -1,0 +1,104 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>MarsOS Website Bridge for Figma</title>
+<style>
+  body { font: 12px/1.45 Inter, system-ui, sans-serif; margin: 12px; color: var(--figma-color-text, #222); background: var(--figma-color-bg, #fff); }
+  h1 { font-size: 13px; margin: 0 0 8px; }
+  .row { margin: 0 0 10px; }
+  label { display: block; margin-bottom: 4px; color: var(--figma-color-text-secondary, #666); }
+  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--figma-color-border, #ccc); background: var(--figma-color-bg-brand, #0d99ff); color: #fff; cursor: pointer; }
+  button.secondary { background: transparent; color: inherit; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { white-space: pre-wrap; border: 1px solid var(--figma-color-border, #ddd); border-radius: 6px; padding: 8px; min-height: 90px; max-height: 190px; overflow: auto; }
+  #status.error { border-color: #d92d20; color: #d92d20; }
+  #status.warn { border-color: #dc6803; }
+  #status.ok { border-color: #12b76a; }
+</style>
+</head>
+<body>
+<h1>MarsOS Website Bridge</h1>
+<div class="row">
+  <label for="file">1. MarsOS export file (marsos.figma-exchange .json)</label>
+  <input id="file" type="file" accept=".json,application/json">
+</div>
+<div class="row">
+  <button id="import" disabled>Import into Figma</button>
+</div>
+<div class="row">
+  <label>2. After editing, save your changes as a file for MarsOS</label>
+  <button id="export" class="secondary">Export edits</button>
+</div>
+<div id="status">Choose the export file downloaded from MarsOS.</div>
+<script>
+(function () {
+  var fileInput = document.getElementById("file");
+  var importBtn = document.getElementById("import");
+  var exportBtn = document.getElementById("export");
+  var statusEl = document.getElementById("status");
+  var exchange = null;
+
+  function setStatus(text, kind) {
+    statusEl.textContent = text;
+    statusEl.className = kind && kind !== "info" ? kind : "";
+  }
+
+  fileInput.addEventListener("change", function () {
+    exchange = null;
+    importBtn.disabled = true;
+    var f = fileInput.files && fileInput.files[0];
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        exchange = JSON.parse(String(reader.result));
+      } catch (e) {
+        setStatus("This file is not valid JSON.", "error");
+        return;
+      }
+      if (!exchange || exchange.format !== "marsos.figma-exchange") {
+        setStatus("This is not a MarsOS export file (format marsos.figma-exchange is missing).", "error");
+        exchange = null;
+        return;
+      }
+      importBtn.disabled = false;
+      setStatus("Ready: export " + exchange.exportId + " (revision " + exchange.baseRevision + ").");
+    };
+    reader.onerror = function () { setStatus("The file could not be read.", "error"); };
+    reader.readAsText(f);
+  });
+
+  importBtn.addEventListener("click", function () {
+    if (!exchange) return;
+    setStatus("Importing...");
+    parent.postMessage({ pluginMessage: { type: "import", exchange: exchange } }, "*");
+  });
+
+  exportBtn.addEventListener("click", function () {
+    setStatus("Reading the frames...");
+    parent.postMessage({ pluginMessage: { type: "export-edits" } }, "*");
+  });
+
+  function download(name, text) {
+    var blob = new Blob([text], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  window.onmessage = function (event) {
+    var msg = event.data && event.data.pluginMessage;
+    if (!msg) return;
+    if (msg.type === "status") setStatus(msg.text, msg.kind);
+    else if (msg.type === "edits") download(msg.fileName, msg.json);
+  };
+})();
+</script>
+</body>
+</html>
