@@ -19,8 +19,11 @@ import type { CompanyProfileDto, ProjectLanguage } from "../types";
 import type { DesignCandidate, Prompt, ProfileLite } from "./prompts";
 import {
   buildChatEditPrompt, buildCompanyAnalysisPrompt, buildCritiquePrompt, buildDesignDirectionPrompt,
-  buildSeoMetaPrompt, buildSiteCopyPrompt, LIMITS,
+  buildProfileFillPrompt, buildSeoMetaPrompt, buildSiteCopyPrompt, LIMITS,
 } from "./prompts";
+import type { ProfileFillSource } from "./prompts";
+import type { ProfileFillKey, ProfileLike } from "./profile-fill";
+import { keepOnlyTargets } from "./profile-fill";
 import type { ChatEdit, CompanyAnalysis, Critique, DesignPick, InsertSpec, SeoMeta, Validated } from "./parse";
 import {
   isHexColor, parseJsonObject, validateChatEdits, validateCompanyAnalysis, validateCopyList, validateCritique,
@@ -112,6 +115,26 @@ export interface AnalyseCompanyInput {
 export async function analyseCompany(input: AnalyseCompanyInput, call: AiCaller): Promise<AiResult<CompanyAnalysis>> {
   const r = await callJson(call, OP.companyAnalysis, buildCompanyAnalysisPrompt(input), 2500, validateCompanyAnalysis);
   return mapValue(r, (c) => c.value);
+}
+
+// ---------- 1b. profile fill ----------
+
+export interface FillCompanyProfileInput {
+  current: ProfileLike;
+  targets: readonly ProfileFillKey[];
+  sources: readonly ProfileFillSource[];
+  note?: string;
+  language: ProjectLanguage;
+}
+
+/**
+ * Completes only `targets` of the company profile from the typed values, the note and the source texts.
+ * No targets: an empty analysis and no model call. Any other field the model returns is removed (keepOnlyTargets).
+ */
+export async function fillCompanyProfile(input: FillCompanyProfileInput, call: AiCaller): Promise<AiResult<CompanyAnalysis>> {
+  if (input.targets.length === 0) return { ok: true, value: { unknown: [] }, usage: { tokens: 0, costUsd: 0, model: "" } };
+  const r = await callJson(call, OP.profileFill, buildProfileFillPrompt(input), 2500, validateCompanyAnalysis);
+  return mapValue(r, (c) => keepOnlyTargets(c.value, input.targets));
 }
 
 // ---------- 2. design direction ----------

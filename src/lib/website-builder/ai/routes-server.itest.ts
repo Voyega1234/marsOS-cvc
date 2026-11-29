@@ -336,6 +336,52 @@ async function main() {
       assert.equal((await wbRows("website_builder.chat_edit", proj.id)).length, 2);
     });
 
+    await test("profile fill: one AI Cost row with the real usage, only target fields come back, nothing is saved; no job when there is nothing to do", async () => {
+      const costRows = async () =>
+        prisma.aIJob.findMany({ where: { organizationId: orgA, jobType: "WEBSITE_BUILDER_PROFILE_FILL", input: { contains: `customer=${cust.id}` } } });
+      const typed = "We are a family noodle shop in Bangkok that has served soup since 1990.";
+      const f = fake(() => JSON.stringify({ businessSummary: "OVERWRITE ATTEMPT", targetAudience: "Office workers nearby", services: ["Dine in", "Delivery"], unknown: [] }));
+      const out = await R.aiProfileFill(ctx, cust.id, { current: { businessSummary: typed }, note: `note ${MARK}` }, { call: f.call });
+      assert.equal(f.calls.length, 1);
+      assert.ok(out.jobId);
+      assert.ok(out.targets.indexOf("targetAudience") >= 0 && out.targets.indexOf("businessSummary") < 0);
+      assert.equal(out.analysis.targetAudience, "Office workers nearby");
+      assert.equal(out.analysis.businessSummary, undefined, "a field the user typed is never returned");
+      assert.equal((await customers.getProfile(orgA, cust.id)).targetAudience, "", "nothing is saved");
+      const wb = await prisma.wbAiJob.findFirst({ where: { id: out.jobId!, organizationId: orgA } });
+      assert.equal(wb?.status, "DONE");
+      assert.equal(wb?.operation, "website_builder.profile_fill");
+      assert.equal(wb?.customerId, cust.id);
+      const rows = await costRows();
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].status, "SUCCESS");
+      assert.equal(rows[0].tokenUsed, 100);
+      assert.ok(Math.abs(Number(rows[0].estimatedCost) - 0.01) < 1e-9);
+      assert.equal(rows[0].projectId, null);
+
+      const none = fake(() => new Error("must not be called"));
+      const wbBefore = await prisma.wbAiJob.count({ where: { organizationId: orgA } });
+      // Nothing typed, no source, no note: refused before any job row.
+      await rejectsWith(() => R.aiProfileFill(ctx, cust.id, { current: {} }, { call: none.call }), 400);
+      // Every field already filled: no target, so no model call and no job.
+      const full = {
+        businessSummary: typed, targetAudience: "Office workers", toneOfVoice: "Warm", services: ["Dine in"],
+        sellingPoints: ["Open late"], brandColors: [{ name: "Red", value: "#cc0000" }], brandFonts: ["Sarabun"],
+      };
+      const done = await R.aiProfileFill(ctx, cust.id, { current: full, note: "anything" }, { call: none.call });
+      assert.deepEqual(done, { jobId: null, analysis: {}, targets: [] });
+      // Another organisation's customer id: not found.
+      await rejectsWith(() => R.aiProfileFill(ctxB, cust.id, { current: { businessSummary: typed } }, { call: none.call }), 404);
+      assert.equal(none.calls.length, 0);
+      assert.equal(await prisma.wbAiJob.count({ where: { organizationId: orgA } }), wbBefore);
+      assert.equal((await costRows()).length, 1);
+
+      // A failed call is still recorded in AI Cost.
+      const down = fake(() => new Error("provider down"));
+      await rejectsWith(() => R.aiProfileFill(ctx, cust.id, { current: { businessSummary: typed } }, { call: down.call }), 502, "model_call_failed");
+      assert.equal((await costRows()).filter((r) => r.status === "FAILED").length, 1);
+    });
+
     await test("locked project: every write is refused (409), previews that save nothing still work", async () => {
       const lockedProj = await mkProject("Locked");
       const lp = await pages.createPage(orgA, userId, lockedProj.id, { title: `Locked ${MARK}`, slug: "lp", doc: exampleDoc("z") });
@@ -377,6 +423,8 @@ async function main() {
   } finally {
     // Rows this run caused in the shared AIJob table are found by the marker in their input summary.
     await prisma.aIJob.deleteMany({ where: { organizationId: orgA, input: { contains: MARK } } });
+    // Customer-level jobs (profile fill) carry the customer id, not the marker. orgA exists only for this run.
+    await prisma.aIJob.deleteMany({ where: { organizationId: orgA, jobType: "WEBSITE_BUILDER_PROFILE_FILL" } });
     for (const org of [orgA, orgB]) {
       const where = { organizationId: org };
       await prisma.wbAiJob.deleteMany({ where });

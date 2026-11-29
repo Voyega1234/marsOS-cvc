@@ -12,6 +12,7 @@
 import type { DesignOverrides, DesignPreview } from "../design-library-types";
 import type { AiJobListItem } from "./server";
 import type { CompanyAnalysis, Finding } from "./parse";
+import type { ProfileFillKey } from "./profile-fill";
 import type { PageDto, SeoInput } from "../pages-types";
 import type { WbPatch } from "../tree/patch-types";
 import type { WbDocument } from "../tree/types";
@@ -31,6 +32,26 @@ export interface CompanyAnalysisRequest {
 /** A suggestion only: the screen applies chosen fields through PUT /customers/[id]/profile. */
 export interface CompanyAnalysisResponse extends AiJobRef {
   analysis: CompanyAnalysis;
+}
+
+// ── POST /api/website-builder/customers/[id]/profile/ai-fill ────────────────
+/**
+ * AI completes only the missing fields of a customer's Company Profile. `current` is the profile as typed on the
+ * screen (same shape as PUT /customers/[id]/profile). `rewrite` lists fields that are filled but may be replaced.
+ * The server computes the target fields itself; the answer holds only target fields (plus `unknown`). Nothing is saved.
+ * 400 when there is no source text, no note and nothing typed. No targets: no model call, jobId null.
+ */
+export interface ProfileFillRequest {
+  current: Record<string, unknown>;
+  sources?: Array<{ label: string; text: string }>;
+  note?: string;
+  rewrite?: string[];
+}
+export interface ProfileFillResponse {
+  /** null when nothing was missing and no model call was made. */
+  jobId: string | null;
+  analysis: Partial<CompanyAnalysis>;
+  targets: ProfileFillKey[];
 }
 
 // ── POST /api/website-builder/projects/[id]/ai/design-direction ─────────────

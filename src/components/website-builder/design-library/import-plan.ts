@@ -2,12 +2,23 @@
  * Pure planning logic for the Design Library ZIP import: manifest validation, batching by count
  * and bytes, the final report and the read-back comparison. No React, no DOM, no network.
  */
-import { DESIGN_IMPORT_LIMITS } from "@/lib/website-builder/design-library-types";
+import {
+  DESIGN_IMPORT_LIMITS,
+  DESIGN_ORDER_LIMITS,
+  DESIGN_ORDER_RANK_MAX,
+  DESIGN_THUMBNAIL_LIMITS,
+  normalizeDesignOrderDate,
+} from "@/lib/website-builder/design-library-types";
 import type {
   DesignImportItem,
   DesignImportResult,
+  DesignOrderItem,
+  DesignOrderResult,
+  DesignThumbnailItem,
+  DesignThumbnailResult,
   DesignVerifyRow,
 } from "@/lib/website-builder/design-library-types";
+import { parseCsv } from "@/lib/website-builder/zip-read";
 
 export const REQUIRED_MANIFEST_COLUMNS = [
   "name",
@@ -313,4 +324,299 @@ export function reportVerdict(r: ImportReport): string {
 
 export function problemsToText(problems: ImportProblem[]): string {
   return problems.map((p) => `${p.styleId}\t${p.reason}`).join("\n");
+}
+
+// ───────────────────────────── thumbnails ZIP ─────────────────────────────
+
+/** Entries of a thumbnails ZIP: `thumbnails/<style_id>.webp` (png and jpg are accepted too). */
+const THUMBNAIL_ENTRY_RE = /^thumbnails\/([0-9a-f-]{36})\.(webp|png|jpe?g)$/;
+
+/** The style_id a ZIP entry name stands for, or null when the entry is not a thumbnail. */
+export function thumbnailStyleIdOf(entryName: string): string | null {
+  const m = THUMBNAIL_ENTRY_RE.exec(entryName);
+  return m ? m[1] : null;
+}
+
+/** Base64 of the bytes, built in chunks so a big array never overflows the call stack. */
+export function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x6000; // multiple of 3, so every chunk but the last needs no padding
+  let out = "";
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    out += btoa(String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + CHUNK))));
+  }
+  return out;
+}
+
+/** Base64 characters allowed in one thumbnails request (leaves room for the JSON around them under the body cap). */
+export const THUMBNAIL_MAX_BASE64_CHARS = 2_700_000;
+
+/**
+ * Splits thumbnails into request batches by item count and by base64 size.
+ * An item that cannot fit even alone is not batched: it comes back in `oversized`.
+ */
+export function planThumbnailBatches(
+  items: DesignThumbnailItem[],
+  limits: { maxItemsPerBatch: number; maxBase64Chars: number } = {
+    maxItemsPerBatch: DESIGN_THUMBNAIL_LIMITS.maxItemsPerBatch,
+    maxBase64Chars: THUMBNAIL_MAX_BASE64_CHARS,
+  },
+): { batches: DesignThumbnailItem[][]; oversized: DesignThumbnailItem[] } {
+  const batches: DesignThumbnailItem[][] = [];
+  const oversized: DesignThumbnailItem[] = [];
+  let cur: DesignThumbnailItem[] = [];
+  let curChars = 0;
+  for (const item of items) {
+    const size = item.dataBase64.length;
+    if (size > limits.maxBase64Chars) {
+      oversized.push(item);
+      continue;
+    }
+    if (cur.length > 0 && (cur.length >= limits.maxItemsPerBatch || curChars + size > limits.maxBase64Chars)) {
+      batches.push(cur);
+      cur = [];
+      curChars = 0;
+    }
+    cur.push(item);
+    curChars += size;
+  }
+  if (cur.length > 0) batches.push(cur);
+  return { batches, oversized };
+}
+
+/** What happened to one thumbnail batch. `skipped` = never sent (cancelled). `error` = the request failed twice. */
+export interface ThumbnailBatchOutcome {
+  styleIds: string[];
+  result?: DesignThumbnailResult;
+  error?: string;
+  skipped?: boolean;
+}
+
+export interface ThumbnailReport {
+  /** Thumbnail entries found in the ZIP (valid or not). */
+  total: number;
+  set: number;
+  unchanged: number;
+  failed: number;
+  /** Items never sent because the import was cancelled. */
+  notSent: number;
+  problems: ImportProblem[];
+  /** True only when every thumbnail was set or already the same. */
+  complete: boolean;
+}
+
+export function buildThumbnailReport(input: {
+  total: number;
+  /** Problems found before sending (too big, unreadable, duplicate). Each counts as failed. */
+  preflight: ImportProblem[];
+  outcomes: ThumbnailBatchOutcome[];
+}): ThumbnailReport {
+  let set = 0;
+  let unchanged = 0;
+  let failed = 0;
+  let notSent = 0;
+  const problems: ImportProblem[] = [];
+  for (const p of input.preflight) {
+    failed++;
+    problems.push(p);
+  }
+  for (const o of input.outcomes) {
+    if (o.skipped) {
+      notSent += o.styleIds.length;
+      for (const id of o.styleIds) problems.push({ styleId: id, reason: "ยังไม่ได้ส่ง (ยกเลิก)" });
+      continue;
+    }
+    if (!o.result) {
+      for (const id of o.styleIds) {
+        failed++;
+        problems.push({ styleId: id, reason: o.error || "ส่งไม่สำเร็จ" });
+      }
+      continue;
+    }
+    const byId = new Map(o.result.results.map((r) => [r.styleId, r]));
+    for (const id of o.styleIds) {
+      const r = byId.get(id);
+      if (!r) {
+        failed++;
+        problems.push({ styleId: id, reason: "เซิร์ฟเวอร์ไม่ส่งผลของรายการนี้กลับมา" });
+      } else if (r.outcome === "set") set++;
+      else if (r.outcome === "unchanged") unchanged++;
+      else {
+        failed++;
+        problems.push({ styleId: id, reason: r.reason || "ตั้งรูปไม่สำเร็จ" });
+      }
+    }
+  }
+  return { total: input.total, set, unchanged, failed, notSent, problems, complete: failed === 0 && notSent === 0 && problems.length === 0 };
+}
+
+/** The one-line verdict shown at the end of a thumbnails import. */
+export function thumbnailVerdict(r: ThumbnailReport): string {
+  if (r.complete) return `ครบ ${r.total} รูป (ตั้งรูปแล้ว ${r.set}, เหมือนเดิม ${r.unchanged})`;
+  return `ยังไม่ครบ: สำเร็จ ${r.set + r.unchanged} จาก ${r.total} รูป`;
+}
+
+// ───────────────────────────── order.csv ─────────────────────────────
+
+/** Root file of a ZIP that carries the source date and the Trending / Popular ranks. */
+export const ORDER_CSV_NAME = "order.csv";
+
+function parseRank(text: string): number | null {
+  if (!/^\d{1,7}$/.test(text)) return null;
+  const n = Number(text);
+  return n >= 1 && n <= DESIGN_ORDER_RANK_MAX ? n : null;
+}
+
+/**
+ * Reads order.csv. Columns are found by header name in any order (`style_id` required; `created_at`,
+ * `trending_rank`, `popular_rank` optional; others ignored). An empty cell leaves that field alone. A bad row is
+ * reported with its row number (the header is row 1) and left out; it never stops the other rows.
+ */
+export function parseOrderCsv(text: string): { items: DesignOrderItem[]; problems: ImportProblem[] } {
+  const records = parseCsv(text);
+  const items: DesignOrderItem[] = [];
+  const problems: ImportProblem[] = [];
+  if (records.length === 0) return { items, problems };
+  const have = new Set(Object.keys(records[0]).map((c) => c.trim().toLowerCase()));
+  if (!have.has("style_id")) {
+    problems.push({ styleId: ORDER_CSV_NAME, reason: "order.csv ขาดคอลัมน์ style_id" });
+    return { items, problems };
+  }
+  const seen = new Set<string>();
+  records.forEach((r, i) => {
+    const rowNo = i + 2;
+    const styleId = cell(r, "style_id");
+    const label = styleId || `แถว ${rowNo}`;
+    const bad = (reason: string) => problems.push({ styleId: label, reason: `แถว ${rowNo}: ${reason}` });
+    if (!styleId) return bad("ไม่มี style_id");
+    if (seen.has(styleId)) return bad("style_id ซ้ำ (ใช้แถวแรก)");
+    seen.add(styleId);
+    const item: DesignOrderItem = { styleId };
+    const created = cell(r, "created_at");
+    if (created) {
+      const iso = normalizeDesignOrderDate(created);
+      if (!iso) return bad("created_at ไม่ถูกต้อง (ต้องเป็นวันที่แบบ ISO ตั้งแต่ปี 2000 และไม่เกินพรุ่งนี้)");
+      item.createdAt = iso;
+    }
+    const trending = cell(r, "trending_rank");
+    if (trending) {
+      const n = parseRank(trending);
+      if (n === null) return bad(`trending_rank ต้องเป็นจำนวนเต็ม 1 ถึง ${DESIGN_ORDER_RANK_MAX}`);
+      item.trendingRank = n;
+    }
+    const popular = cell(r, "popular_rank");
+    if (popular) {
+      const n = parseRank(popular);
+      if (n === null) return bad(`popular_rank ต้องเป็นจำนวนเต็ม 1 ถึง ${DESIGN_ORDER_RANK_MAX}`);
+      item.popularRank = n;
+    }
+    if (item.createdAt === undefined && item.trendingRank === undefined && item.popularRank === undefined) {
+      return bad("ไม่มีค่าที่จะตั้ง (created_at, trending_rank, popular_rank)");
+    }
+    items.push(item);
+  });
+  return { items, problems };
+}
+
+/**
+ * Splits order items into request batches by item count and by the size of the JSON body.
+ * An item that cannot fit even alone is not batched: it comes back in `oversized`.
+ */
+export function planOrderBatches(
+  items: DesignOrderItem[],
+  limits: { maxItemsPerBatch: number; maxBatchBytes: number } = DESIGN_ORDER_LIMITS,
+): { batches: DesignOrderItem[][]; oversized: DesignOrderItem[] } {
+  const base = utf8Length('{"items":[]}');
+  const batches: DesignOrderItem[][] = [];
+  const oversized: DesignOrderItem[] = [];
+  let cur: DesignOrderItem[] = [];
+  let curBytes = base;
+  for (const item of items) {
+    const itemBytes = utf8Length(JSON.stringify(item));
+    if (base + itemBytes > limits.maxBatchBytes) {
+      oversized.push(item);
+      continue;
+    }
+    const withComma = itemBytes + (cur.length > 0 ? 1 : 0);
+    if (cur.length > 0 && (cur.length >= limits.maxItemsPerBatch || curBytes + withComma > limits.maxBatchBytes)) {
+      batches.push(cur);
+      cur = [];
+      curBytes = base;
+    }
+    curBytes += itemBytes + (cur.length > 0 ? 1 : 0);
+    cur.push(item);
+  }
+  if (cur.length > 0) batches.push(cur);
+  return { batches, oversized };
+}
+
+/** What happened to one order batch. `skipped` = never sent (cancelled). `error` = the request failed twice. */
+export interface OrderBatchOutcome {
+  styleIds: string[];
+  result?: DesignOrderResult;
+  error?: string;
+  skipped?: boolean;
+}
+
+export interface OrderReport {
+  /** Rows in order.csv (valid or not). */
+  total: number;
+  set: number;
+  unchanged: number;
+  failed: number;
+  /** Items never sent because the import was cancelled. */
+  notSent: number;
+  problems: ImportProblem[];
+  /** True only when every row was set or already the same. */
+  complete: boolean;
+}
+
+export function buildOrderReport(input: {
+  total: number;
+  /** Problems found before sending (bad rows, too big). Each counts as failed. */
+  preflight: ImportProblem[];
+  outcomes: OrderBatchOutcome[];
+}): OrderReport {
+  let set = 0;
+  let unchanged = 0;
+  let failed = 0;
+  let notSent = 0;
+  const problems: ImportProblem[] = [];
+  for (const p of input.preflight) {
+    failed++;
+    problems.push(p);
+  }
+  for (const o of input.outcomes) {
+    if (o.skipped) {
+      notSent += o.styleIds.length;
+      for (const id of o.styleIds) problems.push({ styleId: id, reason: "ยังไม่ได้ส่ง (ยกเลิก)" });
+      continue;
+    }
+    if (!o.result) {
+      for (const id of o.styleIds) {
+        failed++;
+        problems.push({ styleId: id, reason: o.error || "ส่งไม่สำเร็จ" });
+      }
+      continue;
+    }
+    const byId = new Map(o.result.results.map((r) => [r.styleId, r]));
+    for (const id of o.styleIds) {
+      const r = byId.get(id);
+      if (!r) {
+        failed++;
+        problems.push({ styleId: id, reason: "เซิร์ฟเวอร์ไม่ส่งผลของรายการนี้กลับมา" });
+      } else if (r.outcome === "set") set++;
+      else if (r.outcome === "unchanged") unchanged++;
+      else {
+        failed++;
+        problems.push({ styleId: id, reason: r.reason || "ตั้งลำดับไม่สำเร็จ" });
+      }
+    }
+  }
+  return { total: input.total, set, unchanged, failed, notSent, problems, complete: failed === 0 && notSent === 0 && problems.length === 0 };
+}
+
+/** The one-line verdict shown at the end of an order import. */
+export function orderVerdict(r: OrderReport): string {
+  if (r.complete) return `ครบ ${r.total} แถว (ตั้งลำดับแล้ว ${r.set}, เหมือนเดิม ${r.unchanged})`;
+  return `ยังไม่ครบ: สำเร็จ ${r.set + r.unchanged} จาก ${r.total} แถว`;
 }

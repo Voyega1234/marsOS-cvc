@@ -8,14 +8,22 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { EmptyState, EntityAvatar, EntityCard, EntityGrid, PageHeader, Panel, SearchPill } from "@/components/ds";
+import { Chip, EmptyState, PageHeader, Panel, SearchPill, Segmented } from "@/components/ds";
 import {
-  LANGUAGE_LABEL, PROJECT_LANGUAGES, PROJECT_STATUSES, PROJECT_STATUS_LABEL, SITE_TYPES,
+  LANGUAGE_LABEL, PROJECT_LANGUAGES, PROJECT_STATUS_LABEL, SITE_TYPES,
   type ProjectLanguage, type ProjectListItem, type ProjectStatus,
 } from "@/lib/website-builder/types";
-import { Field, ProjectStatusChip, api, errMsg, fmtDate, selectCls } from "./shared";
+import { Field, api, errMsg, selectCls } from "./shared";
+import ProjectCard from "./ProjectCard";
+import { filterProjects, sortProjects, statusCounts, type ProjectSort } from "./projects-list-logic";
 
 export interface CustomerOption { id: string; name: string }
+
+const SORT_OPTIONS: { value: ProjectSort; label: string }[] = [
+  { value: "recent", label: "อัปเดตล่าสุด" },
+  { value: "pages", label: "หน้าเว็บมากสุด" },
+  { value: "name", label: "ก–ฮ / A–Z" },
+];
 
 export default function ProjectsClient({ initial, customers, openNew, presetCustomerId, defaultLanguage }: {
   initial: ProjectListItem[];
@@ -28,36 +36,39 @@ export default function ProjectsClient({ initial, customers, openNew, presetCust
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<ProjectStatus | "ALL">("ALL");
   const [customer, setCustomer] = useState("ALL");
+  const [sort, setSort] = useState<ProjectSort>("recent");
   const [dialog, setDialog] = useState(openNew);
 
-  const rows = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    return initial.filter((p) => {
-      if (status !== "ALL" && p.status !== status) return false;
-      if (customer !== "ALL" && p.customerId !== customer) return false;
-      if (!needle) return true;
-      return [p.name, p.customerName, p.brief].some((v) => (v ?? "").toLowerCase().includes(needle));
-    });
-  }, [initial, q, status, customer]);
+  const rows = useMemo(
+    () => sortProjects(filterProjects(initial, { q, status, customerId: customer }), sort),
+    [initial, q, status, customer, sort],
+  );
+  const counts = useMemo(() => statusCounts(initial), [initial]);
 
   return (
     <div>
       <PageHeader
-        eyebrow="Website Builder"
+        eyebrow={`${initial.length} โปรเจกต์`}
         title="Website Projects"
         subtitle="โปรเจกต์สร้างเว็บไซต์ของลูกค้า"
         actions={<Button onClick={() => setDialog(true)}><Plus className="mr-1.5 h-4 w-4" />สร้างโปรเจกต์เว็บไซต์</Button>}
       />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         <SearchPill value={q} onChange={setQ} placeholder="ค้นหาชื่อโปรเจกต์ ลูกค้า" className="w-full sm:w-72" />
-        <select className={`${selectCls} sm:w-44`} aria-label="กรองสถานะ" value={status} onChange={(e) => setStatus(e.target.value as ProjectStatus | "ALL")}>
-          <option value="ALL">ทุกสถานะ</option>
-          {PROJECT_STATUSES.map((s) => <option key={s} value={s}>{PROJECT_STATUS_LABEL[s]}</option>)}
-        </select>
-        <select className={`${selectCls} sm:w-52`} aria-label="กรองลูกค้า" value={customer} onChange={(e) => setCustomer(e.target.value)}>
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="กรองสถานะ">
+          <Chip active={status === "ALL"} onClick={() => setStatus("ALL")}>ทั้งหมด</Chip>
+          {counts.map((c) => (
+            <Chip key={c.status} active={status === c.status} onClick={() => setStatus(status === c.status ? "ALL" : c.status)}>
+              {PROJECT_STATUS_LABEL[c.status]}
+              <span className="tabular-nums opacity-70">{c.count}</span>
+            </Chip>
+          ))}
+        </div>
+        <select className={`${selectCls} !h-8 !py-0 text-xs sm:w-44`} aria-label="กรองลูกค้า" value={customer} onChange={(e) => setCustomer(e.target.value)}>
           <option value="ALL">ทุกลูกค้า</option>
           {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
+        <Segmented className="sm:ml-auto" size="sm" ariaLabel="เรียงตาม" options={SORT_OPTIONS} value={sort} onChange={setSort} />
       </div>
 
       {rows.length === 0 ? (
@@ -70,21 +81,9 @@ export default function ProjectsClient({ initial, customers, openNew, presetCust
           />
         </Panel>
       ) : (
-        <EntityGrid>
-          {rows.map((p) => (
-            <EntityCard
-              key={p.id}
-              href={`/website-builder/projects/${p.id}`}
-              avatar={<EntityAvatar label={p.name} />}
-              title={p.name}
-              subtitle={p.customerName || "-"}
-              badge={<ProjectStatusChip status={p.status} />}
-              stats={[{ label: "หน้าเว็บ", value: p.pageCount }]}
-              footerLeft={LANGUAGE_LABEL[p.language]}
-              footerRight={fmtDate(p.updatedAt)}
-            />
-          ))}
-        </EntityGrid>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+          {rows.map((p) => <ProjectCard key={p.id} p={p} />)}
+        </div>
       )}
 
       <NewProjectDialog

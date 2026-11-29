@@ -8,9 +8,11 @@ import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { EmptyState, EntityAvatar, PageHeader, Panel } from "@/components/ds";
+import { EmptyState, EntityAvatar, PageHeader, Panel, Segmented } from "@/components/ds";
 import type { BrandColor, CompanyProfileDto, CustomerDetail, CustomerDto } from "@/lib/website-builder/types";
 import { ConfirmDialog, CustomerStatusChip, Field, ProjectStatusChip, api, errMsg, fmtDate } from "./shared";
+import ProfileSourcesPanel from "./ProfileSourcesPanel";
+import type { ProfileDraft, ProfileDraftPatch } from "./profile-sources-logic";
 
 const toLines = (v: string[]) => v.join("\n");
 const fromLines = (v: string) => v.split("\n").map((s) => s.trim()).filter(Boolean);
@@ -83,7 +85,7 @@ export default function CustomerDetailClient({ detail }: { detail: CustomerDetai
             )}
           </Panel>
         </div>
-        <ProfileForm customerId={customer.id} initial={detail.profile} />
+        <ProfileForm customerId={customer.id} website={customer.website} initial={detail.profile} />
       </div>
 
       <ConfirmDialog
@@ -147,7 +149,21 @@ function CustomerForm({ customer }: { customer: CustomerDto }) {
   );
 }
 
-function ProfileForm({ customerId, initial }: { customerId: string; initial: CompanyProfileDto }) {
+type ProfileMode = "manual" | "import" | "ai";
+
+const MODE_OPTIONS: { value: ProfileMode; label: string }[] = [
+  { value: "manual", label: "พิมพ์เอง" },
+  { value: "import", label: "นำเข้าไฟล์ · ลิงก์" },
+  { value: "ai", label: "AI ช่วยเติม" },
+];
+const MODE_HELP: Record<ProfileMode, string> = {
+  manual: "พิมพ์ข้อมูลทุกช่องเอง แล้วกดบันทึกข้อมูลบริษัท",
+  import: "ดึงข้อความจากไฟล์หรือลิงก์มาใส่ช่องที่ตรงหัวข้อ (ไม่ใช้ AI ไม่มีค่าใช้จ่าย)",
+  ai: "พิมพ์บางส่วน หรือใส่ไฟล์/ลิงก์ แล้วให้ AI เติมช่องที่ยังว่าง (มีค่าใช้จ่าย AI)",
+};
+
+function ProfileForm({ customerId, website, initial }: { customerId: string; website: string | null; initial: CompanyProfileDto }) {
+  const [mode, setMode] = useState<ProfileMode>("manual");
   const [summary, setSummary] = useState(initial.businessSummary);
   const [services, setServices] = useState(toLines(initial.services));
   const [audience, setAudience] = useState(initial.targetAudience);
@@ -163,16 +179,34 @@ function ProfileForm({ customerId, initial }: { customerId: string; initial: Com
   const [savedAt, setSavedAt] = useState<string | null>(initial.updatedAt);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  /** The profile as the form shows it now: the body of the PUT. */
+  function currentDraft(): ProfileDraft {
+    return {
+      businessSummary: summary, services: fromLines(services), targetAudience: audience, toneOfVoice: tone,
+      sellingPoints: fromLines(points), brandColors: colors, brandFonts: fromLines(fonts),
+      logoAssetId: logoId, sourceNotes: notes, sourceUrls: fromLines(urls),
+    };
+  }
+
+  /** Puts values into the form only; nothing is saved until the user presses save. */
+  function applyDraft(patch: ProfileDraftPatch) {
+    if (patch.businessSummary !== undefined) setSummary(patch.businessSummary);
+    if (patch.services !== undefined) setServices(toLines(patch.services));
+    if (patch.targetAudience !== undefined) setAudience(patch.targetAudience);
+    if (patch.toneOfVoice !== undefined) setTone(patch.toneOfVoice);
+    if (patch.sellingPoints !== undefined) setPoints(toLines(patch.sellingPoints));
+    if (patch.brandColors !== undefined) setColors(patch.brandColors);
+    if (patch.brandFonts !== undefined) setFonts(toLines(patch.brandFonts));
+    if (patch.sourceUrls !== undefined) setUrls(toLines(patch.sourceUrls));
+    if (patch.sourceNotes !== undefined) setNotes(patch.sourceNotes);
+  }
+
   async function save() {
     setBusy(true);
     try {
       const d = await api<{ profile: CompanyProfileDto }>(`/api/website-builder/customers/${customerId}/profile`, {
         method: "PUT",
-        json: {
-          businessSummary: summary, services: fromLines(services), targetAudience: audience, toneOfVoice: tone,
-          sellingPoints: fromLines(points), brandColors: colors, brandFonts: fromLines(fonts),
-          logoAssetId: logoId, sourceNotes: notes, sourceUrls: fromLines(urls),
-        },
+        json: currentDraft(),
       });
       setSavedAt(d.profile.updatedAt);
       toast.success("บันทึกข้อมูลบริษัทแล้ว");
@@ -211,6 +245,19 @@ function ProfileForm({ customerId, initial }: { customerId: string; initial: Com
       actions={<Button disabled={busy} onClick={save}>{busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}บันทึกข้อมูลบริษัท</Button>}
     >
       <div className="grid gap-4">
+        <div className="grid gap-2">
+          <Segmented<ProfileMode> ariaLabel="วิธีเพิ่มข้อมูลบริษัท" options={MODE_OPTIONS} value={mode} onChange={setMode} />
+          <p className="text-xs text-gray-500">{MODE_HELP[mode]}</p>
+        </div>
+        <div hidden={mode === "manual"}>
+          <ProfileSourcesPanel
+            customerId={customerId}
+            website={website}
+            mode={mode === "ai" ? "ai" : "import"}
+            getCurrent={currentDraft}
+            onApply={applyDraft}
+          />
+        </div>
         <Field label="สรุปธุรกิจ" htmlFor="wb-p-summary">
           <Textarea id="wb-p-summary" rows={5} value={summary} maxLength={8000} onChange={(e) => setSummary(e.target.value)} />
         </Field>

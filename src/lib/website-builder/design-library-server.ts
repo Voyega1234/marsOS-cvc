@@ -34,7 +34,7 @@ const SORTS = ["trending", "popular", "newest"] as const;
 const STOP_WORDS = new Set(["like", "style", "styles", "a", "the", "and", "&", "with", "for"]);
 const MAX_SEARCH_WORDS = 6;
 const SHA_RE = /^[0-9a-f]{64}$/;
-const STYLE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+export const STYLE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 
 const encoder = new TextEncoder();
 
@@ -141,7 +141,32 @@ export function searchWords(q: string | undefined): string[] {
     .slice(0, MAX_SEARCH_WORDS);
 }
 
-/** Active items only. Never selects designMd or tokens. Every remaining search word must match somewhere. */
+/**
+ * Order of one gallery tab. An order imported with the items (the catalogue's own Trending / Popular /
+ * Newest) comes first; items without one follow, ordered by what happened in this library.
+ */
+function listOrder(sort: string) {
+  const asc = "asc" as const;
+  const desc = "desc" as const;
+  const last = "last" as const;
+  const tail = [{ name: asc }, { id: asc }];
+  if (sort === "newest") return [{ sourceCreatedAt: { sort: desc, nulls: last } }, { createdAt: desc }, ...tail];
+  const trendingRank = { sourceTrendingRank: { sort: asc, nulls: last } };
+  const published = { sourceCreatedAt: { sort: desc, nulls: last } };
+  if (sort === "popular") {
+    return [{ sourcePopularRank: { sort: asc, nulls: last } }, { useCount: desc }, { viewCount: desc }, trendingRank, published, ...tail];
+  }
+  return [trendingRank, { viewCount: desc }, { useCount: desc }, published, ...tail];
+}
+
+/**
+ * Active items only. Never selects designMd or tokens. Every remaining search word must match somewhere.
+ *
+ * A search is answered in three groups, best first: every word is in the name; every word is in the
+ * name, description, tags or category; the rest (a word only appears in the document body). The chosen
+ * sort applies inside each group. Without this a word that most documents mention in passing (a font
+ * stack, for example) buries the items that are actually named after it.
+ */
 export async function listDesigns(orgId: string, query: DesignLibraryListQuery): Promise<DesignLibraryListResult> {
   const pageSize = DESIGN_IMPORT_LIMITS.pageSize;
   const page = Math.max(1, Math.floor(Number(query.page) || 1));
@@ -150,31 +175,63 @@ export async function listDesigns(orgId: string, query: DesignLibraryListQuery):
   const category = str(query.category, 60);
   const theme = asTheme(query.theme);
 
-  const where = {
+  const base = {
     organizationId: orgId,
     status: "ACTIVE",
     ...(category ? { category: { equals: category, mode: "insensitive" as const } } : {}),
     ...(theme ? { theme } : {}),
-    ...(words.length
-      ? {
-          AND: words.map((w) => {
-            const c = { contains: w, mode: "insensitive" as const };
-            return { OR: [{ name: c }, { description: c }, { tags: c }, { category: c }, { designMd: c }] };
-          }),
-        }
-      : {}),
   };
-  const orderBy =
-    sort === "newest"
-      ? [{ createdAt: "desc" as const }, { name: "asc" as const }, { id: "asc" as const }]
-      : sort === "popular"
-        ? [{ useCount: "desc" as const }, { viewCount: "desc" as const }, { name: "asc" as const }, { id: "asc" as const }]
-        : [{ viewCount: "desc" as const }, { useCount: "desc" as const }, { name: "asc" as const }, { id: "asc" as const }];
+  const orderBy = listOrder(sort);
+  const skip = (page - 1) * pageSize;
 
-  const [total, rows] = await Promise.all([
-    prisma.wbDesignLibrary.count({ where }),
-    prisma.wbDesignLibrary.findMany({ where, orderBy, skip: (page - 1) * pageSize, take: pageSize, select: CARD_SELECT }),
-  ]);
+  if (!words.length) {
+    const [total, rows] = await Promise.all([
+      prisma.wbDesignLibrary.count({ where: base }),
+      prisma.wbDesignLibrary.findMany({ where: base, orderBy, skip, take: pageSize, select: CARD_SELECT }),
+    ]);
+    return { items: rows.map(toCard), total, page, pageSize, hasMore: page * pageSize < total };
+  }
+
+  const has = (w: string) => ({ contains: w, mode: "insensitive" as const });
+  const inName = words.map((w) => ({ name: has(w) }));
+  const inMeta = words.map((w) => ({ OR: [{ name: has(w) }, { description: has(w) }, { tags: has(w) }, { category: has(w) }] }));
+  const inAny = words.map((w) => ({
+    OR: [{ name: has(w) }, { description: has(w) }, { tags: has(w) }, { category: has(w) }, { designMd: has(w) }],
+  }));
+  // "Some word is in none of the short fields", written out per field: description can be NULL, and a
+  // plain NOT over the whole group would silently drop those rows.
+  const outsideMeta = {
+    OR: words.map((w) => ({
+      AND: [
+        { NOT: { name: has(w) } },
+        { OR: [{ description: null }, { NOT: { description: has(w) } }] },
+        { NOT: { tags: has(w) } },
+        { NOT: { category: has(w) } },
+      ],
+    })),
+  };
+  const groups = [
+    { ...base, AND: inName },
+    { ...base, AND: [...inMeta, { NOT: { AND: inName } }] },
+    { ...base, AND: [...inAny, outsideMeta] },
+  ];
+
+  const sizes = await Promise.all(groups.map((where) => prisma.wbDesignLibrary.count({ where })));
+  const total = sizes[0] + sizes[1] + sizes[2];
+  const rows: CardRow[] = [];
+  let offset = skip;
+  for (let i = 0; i < groups.length && rows.length < pageSize; i++) {
+    if (offset >= sizes[i]) {
+      offset -= sizes[i];
+      continue;
+    }
+    rows.push(
+      ...(await prisma.wbDesignLibrary.findMany({
+        where: groups[i], orderBy, skip: offset, take: pageSize - rows.length, select: CARD_SELECT,
+      })),
+    );
+    offset = 0;
+  }
   return { items: rows.map(toCard), total, page, pageSize, hasMore: page * pageSize < total };
 }
 

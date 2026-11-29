@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { aiCostModuleOf } from "@/lib/ai-cost-modules";
-import { AI_OPERATIONS, aiJobType } from "./types";
+import { AI_OPERATIONS, OP, aiJobType } from "./types";
 
 const ROOT = process.cwd();
 const DIRS = [
@@ -30,6 +30,8 @@ const PAID = [
   /api\.openai\.com/,
   /api\.anthropic\.com/,
   /dataforseo/i,
+  // The raw model caller: using it outside runAiJob would be a paid call with no AI Cost row.
+  /\bopenRouterCaller\s*\(/,
 ];
 
 function walk(dir: string, out: string[]): string[] {
@@ -81,10 +83,27 @@ test("ai/server.ts opens the cost row before the model call and closes it after"
 });
 
 test("every operation lands in the Website Builder group of the AI Cost page", () => {
-  assert.ok(AI_OPERATIONS.length >= 6);
+  assert.ok(AI_OPERATIONS.length >= 7);
   for (let i = 0; i < AI_OPERATIONS.length; i++) {
     const jobType = aiJobType(AI_OPERATIONS[i]);
     assert.match(jobType, /^WEBSITE_BUILDER_[A-Z_]+$/);
     assert.equal(aiCostModuleOf(jobType).key, "website_builder", jobType);
   }
+});
+
+test("every AI operation is started through runAiJob exactly once, and nothing else starts a job", () => {
+  const src = fs.readFileSync(path.join(ROOT, "src/lib/website-builder/ai/routes-server.ts"), "utf8");
+  const keys = Object.keys(OP) as (keyof typeof OP)[];
+  assert.equal(keys.length, AI_OPERATIONS.length, "OP and AI_OPERATIONS list the same operations");
+  // Each runAiJob call names its operation on the line after the context argument.
+  const started = Array.from(src.matchAll(/await runAiJob\(\s*ctx,\s*\{\s*operation: OP\.([A-Za-z]+)/g)).map((m) => m[1]);
+  assert.deepEqual(started.slice().sort(), keys.map(String).sort(), "one runAiJob call per operation");
+  assert.equal((src.match(/\brunAiJob\(/g) || []).length, keys.length, "no runAiJob call without a named operation");
+});
+
+test("the AI Cost row carries the real cost reported by the provider, not an estimate from a price table", () => {
+  const src = fs.readFileSync(path.join(ROOT, ALLOWED), "utf8");
+  assert.match(src, /costUsd: res\.usage\.costUsd/);
+  assert.match(src, /estimatedCost: spent\.costUsd/);
+  assert.match(src, /estimatedCost: usage\.costUsd/);
 });

@@ -5,7 +5,7 @@
 import { prisma } from "@/lib/prisma";
 import {
   PROJECT_LANGUAGES, PROJECT_STATUSES, statusOf,
-  type ProjectDto, type ProjectListItem, type ProjectProgress, type ProjectStatus,
+  type PagePreview, type ProjectDto, type ProjectListItem, type ProjectProgress, type ProjectStatus,
 } from "./types";
 import type { ProjectInput } from "./validate";
 import { WbError } from "./util";
@@ -58,16 +58,38 @@ export async function listProjects(
     take: 500,
   });
   if (rows.length === 0) return [];
-  const [names, pages] = await Promise.all([
+  const ids = rows.map((r) => r.id);
+  const [names, pages, versions] = await Promise.all([
     customerNames(orgId, rows.map((r) => r.customerId)),
-    prisma.wbPage.groupBy({
+    prisma.wbPage.findMany({
+      where: { organizationId: orgId, projectId: { in: ids } },
+      select: { id: true, projectId: true, title: true, isHome: true, sortOrder: true },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    }),
+    prisma.wbPageVersion.groupBy({
       by: ["projectId"],
-      where: { organizationId: orgId, projectId: { in: rows.map((r) => r.id) } },
+      where: { organizationId: orgId, projectId: { in: ids } },
       _count: { _all: true },
     }),
   ]);
-  const pageCount = new Map(pages.map((p) => [p.projectId, p._count._all]));
-  return rows.map((r) => ({ ...toProjectDto(r, names.get(r.customerId) ?? ""), pageCount: pageCount.get(r.id) ?? 0 }));
+  const pagesByProject = new Map<string, PagePreview[]>();
+  for (const p of pages) {
+    const list = pagesByProject.get(p.projectId) ?? [];
+    list.push({ id: p.id, title: p.title, isHome: p.isHome });
+    pagesByProject.set(p.projectId, list);
+  }
+  const versionCount = new Map(versions.map((v) => [v.projectId, v._count._all]));
+  return rows.map((r) => {
+    const list = pagesByProject.get(r.id) ?? [];
+    const homeAt = list.findIndex((p) => p.isHome);
+    const ordered = homeAt > 0 ? [list[homeAt], ...list.slice(0, homeAt), ...list.slice(homeAt + 1)] : list;
+    return {
+      ...toProjectDto(r, names.get(r.customerId) ?? ""),
+      pageCount: list.length,
+      pageVersionCount: versionCount.get(r.id) ?? 0,
+      pagePreviews: ordered.slice(0, 5),
+    };
+  });
 }
 
 /** Number of projects of the organization, without loading them. */

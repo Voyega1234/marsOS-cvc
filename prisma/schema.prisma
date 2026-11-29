@@ -2319,6 +2319,10 @@ model WbDesignLibrary {
   contentSha256    String?
   theme            String?
   preview          String   @default("{}")
+  // Order taken from the catalogue an item was imported from (null = no order known).
+  sourceCreatedAt    DateTime?
+  sourceTrendingRank Int?
+  sourcePopularRank  Int?
   createdById      String
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt

@@ -18,9 +18,7 @@ import { cn } from "@/lib/utils";
 import { motion } from "framer-motion";
 import {
   BarChart2,
-  Calendar,
   Cpu,
-  FileText,
   FolderOpen,
   Globe,
   Image,
@@ -71,7 +69,7 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
     ];
   }
 
-  // เมนูหลัก: News & Update / SEO SME / Upload Article / PBN Backlinks / Keyword Research / Article / Studio / Setting
+  // เมนูหลัก: News & Update / SEO SME / Upload Article / PBN Backlinks / Keyword Research / Website Builder / Studio / Setting
   const base: Route[] = [
     {
       id: "morning-brief",
@@ -156,17 +154,6 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
           },
         ]
       : []),
-    {
-      id: "content",
-      title: "Article",
-      icon: <FileText className="size-4" />,
-      link: "/articles",
-      subs: [
-        { title: "All Articles",  link: "/articles", icon: <FileText       className="size-3.5" /> },
-        { title: "Review Queue",  link: "/review",   icon: <ClipboardCheck className="size-3.5" /> },
-        { title: "Calendar",      link: "/calendar", icon: <Calendar       className="size-3.5" /> },
-      ],
-    },
     {
       id: "studio",
       title: "Studio",

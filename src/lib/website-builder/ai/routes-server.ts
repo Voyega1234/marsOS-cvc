@@ -11,6 +11,8 @@ import { prisma } from "@/lib/prisma";
 import { applyDesignToProject } from "../design-system-server";
 import { applyOverrides, sanitizeOverrides } from "../design-md";
 import { getCustomerRow, getProfile } from "../customers-server";
+import { getSettings } from "../settings-server";
+import { readProfileInput } from "../validate";
 import { TOKEN_VOCABULARY } from "../design-system-resolve";
 import { readPreview } from "../design-library-server";
 import type { DesignOverrides } from "../design-library-types";
@@ -25,10 +27,12 @@ import { WbError, readJson } from "../util";
 import type {
   AiJobsResponse, CompanyAnalysisResponse, DesignDirectionResponse, PageChatEditApplyResponse,
   PageChatEditPreviewResponse, PageCopyApplyResponse, PageCopyPreviewResponse, PageCritiqueResponse,
-  PageSeoApplyResponse, PageSeoPreviewResponse, PageSeoValue, SelectVariantResponse, VariantDto, VariantsResponse,
+  PageSeoApplyResponse, PageSeoPreviewResponse, PageSeoValue, ProfileFillResponse, SelectVariantResponse, VariantDto, VariantsResponse,
 } from "./api-types";
-import { analyseCompany, chatEdit, critiquePage, suggestDesignDirection, writeSeoMeta, writeSiteCopy } from "./operations";
-import type { DesignCandidate } from "./prompts";
+import { analyseCompany, chatEdit, critiquePage, fillCompanyProfile, suggestDesignDirection, writeSeoMeta, writeSiteCopy } from "./operations";
+import { profileFillTargets, profileHasTypedContent } from "./profile-fill";
+import type { DesignCandidate, ProfileFillSource } from "./prompts";
+import { fitFillSources, LIMITS } from "./prompts";
 import { listAiJobs, projectAiTotals, runAiJob } from "./server";
 import type { AiCaller, AiResult } from "./types";
 import { OP } from "./types";
@@ -124,6 +128,55 @@ export async function aiCompanyAnalysis(ctx: AiCtx, projectId: string, body: { w
     deps,
   );
   return { jobId, analysis: unwrap(jobId, result) };
+}
+
+// ---------- 1b. profile fill ----------
+
+const PROFILE_FILL_EMPTY = "ใส่ข้อมูลบางส่วน วางข้อความ หรือเพิ่มลิงก์ก่อนให้ AI ช่วยเติม";
+
+function readFillSources(v: unknown): ProfileFillSource[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw new WbError("รูปแบบแหล่งข้อมูลไม่ถูกต้อง", 400);
+  const out: ProfileFillSource[] = [];
+  for (const item of v) {
+    if (!isRec(item) || typeof item.text !== "string" || !item.text.trim()) continue;
+    out.push({ label: typeof item.label === "string" ? item.label : "", text: item.text });
+  }
+  return out;
+}
+
+/**
+ * AI completes only the missing fields of the company profile. The profile is the one on the screen (`current`);
+ * the server works out the target fields itself and removes anything else from the answer. Nothing is saved.
+ */
+export async function aiProfileFill(ctx: AiCtx, customerId: string, body: unknown, deps: AiDeps = {}): Promise<ProfileFillResponse> {
+  const customer = await getCustomerRow(ctx.orgId, customerId);
+  if (!customer) throw new WbError("ไม่พบลูกค้า", 404);
+  const b = isRec(body) ? body : {};
+  const input = readProfileInput(b.current);
+  if (!input.ok) throw new WbError(input.error, 400);
+  const current = input.value;
+  const sources = readFillSources(b.sources);
+  const note = typeof b.note === "string" ? b.note.trim().slice(0, LIMITS.fillNote) : "";
+  if (b.rewrite !== undefined && b.rewrite !== null && !Array.isArray(b.rewrite)) throw new WbError("รูปแบบรายการที่ให้เขียนใหม่ไม่ถูกต้อง", 400);
+  const rewrite = Array.isArray(b.rewrite) ? b.rewrite.filter((k): k is string => typeof k === "string") : [];
+
+  if (sources.length === 0 && !note && !profileHasTypedContent(current)) throw new WbError(PROFILE_FILL_EMPTY, 400);
+  const targets = profileFillTargets(current, rewrite);
+  if (targets.length === 0) return { jobId: null, analysis: {}, targets: [] };
+
+  const fitted = fitFillSources(sources);
+  const language = (await getSettings(ctx.orgId)).defaultLanguage;
+  const { jobId, result } = await runAiJob(
+    ctx,
+    {
+      operation: OP.profileFill, customerId,
+      inputSummary: `profile fill: ${fitted.length} sources`,
+      run: (call) => fillCompanyProfile({ current, targets, sources: fitted, note, language }, call),
+    },
+    deps,
+  );
+  return { jobId, analysis: unwrap(jobId, result), targets };
 }
 
 // ---------- 2. design direction + variants ----------

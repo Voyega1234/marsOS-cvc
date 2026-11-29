@@ -157,6 +157,56 @@ export interface DesignImportResult {
   results: DesignImportItemResult[];
 }
 
+/** One thumbnail sent to POST /api/website-builder/design-library/thumbnails. */
+export interface DesignThumbnailItem {
+  /** Refero style_id of the library row that gets the image. */
+  styleId: string;
+  /** The image bytes, base64 (no data: prefix). */
+  dataBase64: string;
+}
+
+export type DesignThumbnailOutcome = "set" | "unchanged" | "failed";
+
+export interface DesignThumbnailItemResult {
+  styleId: string;
+  outcome: DesignThumbnailOutcome;
+  /** Set when `outcome` is `failed`. Short, in Thai, no image content. */
+  reason?: string;
+}
+
+export interface DesignThumbnailResult {
+  set: number;
+  unchanged: number;
+  failed: number;
+  results: DesignThumbnailItemResult[];
+}
+
+/** One row of order.csv sent to POST /api/website-builder/design-library/order. A field left out stays as it is. */
+export interface DesignOrderItem {
+  /** Refero style_id of the library row. */
+  styleId: string;
+  /** ISO date-time. */
+  createdAt?: string;
+  trendingRank?: number;
+  popularRank?: number;
+}
+
+export type DesignOrderOutcome = "set" | "unchanged" | "failed";
+
+export interface DesignOrderItemResult {
+  styleId: string;
+  outcome: DesignOrderOutcome;
+  /** Set when `outcome` is `failed`. Short, in Thai. */
+  reason?: string;
+}
+
+export interface DesignOrderResult {
+  set: number;
+  unchanged: number;
+  failed: number;
+  results: DesignOrderItemResult[];
+}
+
 /** One row of GET /api/website-builder/design-library/verify?source=refero */
 export interface DesignVerifyRow {
   styleId: string;
@@ -208,6 +258,49 @@ export const DESIGN_IMPORT_LIMITS = {
   maxDocumentBytes: 400_000,
   pageSize: 24,
 } as const;
+
+/** Limits shared by the thumbnail importer in the browser and the thumbnails route. */
+export const DESIGN_THUMBNAIL_LIMITS = {
+  maxItemsPerBatch: 40,
+  maxBatchBytes: 3_000_000,
+  maxImageBytes: 200_000,
+} as const;
+
+/** Limits shared by the order.csv importer in the browser and the order route. */
+export const DESIGN_ORDER_LIMITS = {
+  maxItemsPerBatch: 500,
+  maxBatchBytes: 200_000,
+} as const;
+
+/** Ranks in order.csv are integers from 1 to this value. */
+export const DESIGN_ORDER_RANK_MAX = 1_000_000;
+
+const ORDER_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
+
+/**
+ * An order.csv created_at as a full ISO string (UTC, `...Z`), or null when it is not a real date-time, is before
+ * the year 2000 or is more than one day in the future. A value without a time zone is read as UTC, so the
+ * browser, the script and the server all agree.
+ */
+export function normalizeDesignOrderDate(text: string, now: number = Date.now()): string | null {
+  const m = ORDER_DATE_RE.exec(text.trim());
+  if (!m) return null;
+  const [, y, mo, d, h = "00", mi = "00", , zone] = m;
+  if (Number(h) > 23 || Number(mi) > 59) return null;
+  const base = text.trim().replace(/\s*(Z|[+-]\d{2}:?\d{2})$/i, "").replace(" ", "T");
+  const withTime = base.includes("T") ? base : `${base}T00:00:00`;
+  const zoneText = zone ? (zone.toUpperCase() === "Z" ? "Z" : zone.length === 5 ? `${zone.slice(0, 3)}:${zone.slice(3)}` : zone) : "Z";
+  const ms = Date.parse(`${withTime}${zoneText}`);
+  if (!Number.isFinite(ms)) return null;
+  const date = new Date(ms);
+  // Reject calendar overflow such as 2024-02-31 (Date would roll it into March) when no zone shifts the day.
+  if (!zone || zone.toUpperCase() === "Z") {
+    if (date.getUTCFullYear() !== Number(y) || date.getUTCMonth() + 1 !== Number(mo) || date.getUTCDate() !== Number(d)) return null;
+  }
+  if (date.getUTCFullYear() < 2000) return null;
+  if (ms > now + 24 * 60 * 60 * 1000) return null;
+  return date.toISOString();
+}
 
 /** Font families offered when a style is applied. Names only: nothing is downloaded by picking one. */
 export const DESIGN_FONT_CHOICES = [

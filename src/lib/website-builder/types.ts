@@ -139,8 +139,17 @@ export interface ProjectDto {
   updatedAt: string;
 }
 
+export interface PagePreview {
+  id: string;
+  title: string;
+  isHome: boolean;
+}
+
 export interface ProjectListItem extends ProjectDto {
   pageCount: number;
+  pageVersionCount: number;
+  /** First 5 pages in sortOrder (home page first when the project has one). */
+  pagePreviews: PagePreview[];
 }
 
 export interface ProjectProgress {

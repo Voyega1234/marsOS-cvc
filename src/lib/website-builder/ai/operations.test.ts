@@ -423,5 +423,6 @@ test("aiJobType: operation name to AI Cost job type", () => {
   assert.equal(aiJobType("website_builder.chat_edit"), "WEBSITE_BUILDER_CHAT_EDIT");
   assert.equal(aiJobType("website_builder.company_analysis"), "WEBSITE_BUILDER_COMPANY_ANALYSIS");
   for (const op of AI_OPERATIONS) assert.ok(/^WEBSITE_BUILDER_[A-Z_]+$/.test(aiJobType(op)));
-  assert.equal(AI_OPERATIONS.length, 6);
+  assert.equal(AI_OPERATIONS.length, 7);
+  assert.equal(aiJobType("website_builder.profile_fill"), "WEBSITE_BUILDER_PROFILE_FILL");
 });

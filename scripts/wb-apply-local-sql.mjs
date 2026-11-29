@@ -1,5 +1,6 @@
-// Applies scripts/sql/add-website-builder-tables.sql to the LOCAL database only.
-// Usage: DATABASE_URL="postgresql://...127.0.0.1..." DIRECT_URL="postgresql://...127.0.0.1..." node scripts/wb-apply-local-sql.mjs
+// Applies one Website Builder SQL file from scripts/sql/ to the LOCAL database only
+// (default: add-website-builder-tables.sql; pass another add-wb-*.sql file name as the first argument).
+// Usage: DATABASE_URL="postgresql://...127.0.0.1..." DIRECT_URL="postgresql://...127.0.0.1..." node scripts/wb-apply-local-sql.mjs [file.sql]
 // Refuses to run unless both URLs point at 127.0.0.1 (the .env files point at production).
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -14,7 +15,12 @@ if (!db.includes('127.0.0.1') || !direct.includes('127.0.0.1')) {
 }
 
 const here = dirname(fileURLToPath(import.meta.url))
-const raw = readFileSync(join(here, 'sql', 'add-website-builder-tables.sql'), 'utf8')
+const file = process.argv[2] || 'add-website-builder-tables.sql'
+if (!/^add-(website-builder|wb)-[a-z0-9-]+\.sql$/.test(file)) {
+  console.error('REFUSED: only Website Builder SQL files in scripts/sql/ can be applied. Nothing was executed.')
+  process.exit(1)
+}
+const raw = readFileSync(join(here, 'sql', file), 'utf8')
 
 // Strip "-- ..." line comments, then split on ";" (the file has no semicolons inside string literals).
 const statements = raw
