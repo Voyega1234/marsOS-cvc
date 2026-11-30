@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/crypto";
 import { runCheck, type CheckResult } from "./check";
 import { applyResult, type MonitorState, type WmEvent } from "./engine";
+import { daysLeft, expiryStage, lookupDomain, shouldAlert } from "./domain";
 import { isSlackWebhook, messageFor, postSlack } from "./slack";
 import type { MonitorStatus } from "./types";
 import { sqlUtc } from "./util";
@@ -102,6 +103,7 @@ export async function runDueChecks(now: Date = new Date()): Promise<RunSummary> 
     summary.claimed = claimed;
     await processClaimed(runId, now, slot, t0, summary);
   }
+  await domainStep(now, t0);
 
   if (new Date(slotMs).getUTCMinutes() === 7) await housekeeping(now);
   summary.ms = Date.now() - t0;
@@ -233,7 +235,7 @@ async function processClaimed(runId: string, now: Date, slot: Date, t0: number, 
 }
 
 interface SlackJob {
-  m: Row;
+  m: Pick<Row, "id" | "organizationId" | "name" | "url" | "notify">;
   event: WmEvent;
   incidentId: string | null;
 }
@@ -289,6 +291,90 @@ async function sendSlack(
         console.warn("[website-monitor] Slack step failed:", e instanceof Error ? e.message : e);
       }
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Domain expiry: each monitor's domain is looked up about once a day, a few per run
+// ---------------------------------------------------------------------------
+
+/** Lookups per run. At one run a minute this covers thousands of monitors a day. */
+const DOMAIN_BATCH = 3;
+/** The step only starts while this much of the run is unused, so the checks and their Slack messages always go first. */
+const DOMAIN_START_LIMIT_MS = 35_000;
+const DOMAIN_LOOKUP_BUDGET_MS = 10_000;
+const DOMAIN_RECHECK_MS = 24 * 3600_000;
+/** A lookup that gave no expiry date at all is tried again sooner. */
+const DOMAIN_RETRY_MS = 6 * 3600_000;
+/** Set when the wm_domains table is not there yet, so the step is not tried on every run. */
+let domainSkipUntil = 0;
+
+/** The table is missing: Prisma reports it as P2021 from a model call and as P2010 / 42P01 from raw SQL. */
+function isMissingDomainTable(e: unknown): boolean {
+  const err = e as { code?: unknown; message?: unknown; meta?: { code?: unknown } | null } | null;
+  if (err?.code === "P2021") return true;
+  return err?.code === "P2010" && (err.meta?.code === "42P01" || (typeof err.message === "string" && err.message.includes("42P01")));
+}
+
+interface DomainDue {
+  id: string;
+  organizationId: string;
+  name: string;
+  url: string;
+  notify: boolean;
+  domain: string | null;
+  expiresAt: Date | null;
+  registrar: string | null;
+  alertStage: number | null;
+}
+
+async function domainStep(now: Date, t0: number): Promise<void> {
+  if (Date.now() < domainSkipUntil || Date.now() - t0 > DOMAIN_START_LIMIT_MS) return;
+  try {
+    const due = await prisma.$queryRaw<DomainDue[]>`
+      SELECT m."id", m."organizationId", m."name", m."url", m."notify",
+             d."domain", d."expiresAt", d."registrar", d."alertStage"
+      FROM "plans_seo_pipeline"."wm_monitors" m
+      LEFT JOIN "plans_seo_pipeline"."wm_domains" d ON d."monitorId" = m."id"
+      WHERE m."paused" = false
+        AND (d."id" IS NULL
+          OR d."checkedAt" <= ${sqlUtc(new Date(now.getTime() - DOMAIN_RECHECK_MS))}::text::timestamp
+          OR (d."expiresAt" IS NULL AND d."error" IS NOT NULL
+              AND d."checkedAt" <= ${sqlUtc(new Date(now.getTime() - DOMAIN_RETRY_MS))}::text::timestamp))
+      ORDER BY d."checkedAt" ASC NULLS FIRST, m."id" ASC
+      LIMIT ${DOMAIN_BATCH}`;
+    if (due.length === 0) return;
+
+    const deadline = Date.now() + DOMAIN_LOOKUP_BUDGET_MS;
+    const results = await Promise.all(due.map((row) => lookupDomain(row.url, deadline)));
+    const jobs: SlackJob[] = [];
+    for (let i = 0; i < due.length; i++) {
+      const row = due[i];
+      const r = results[i];
+      // A failed lookup keeps what was known before, so the countdown and its alerts go on.
+      const domain = r.ok ? r.domain : row.domain;
+      const expiresAt = r.ok ? r.expiresAt : row.expiresAt;
+      const registrar = r.ok ? r.registrar : row.registrar;
+      const error = r.ok ? (r.expiresAt ? null : "Registry does not publish an expiry date") : r.error;
+      const days = expiresAt ? daysLeft(expiresAt, now) : null;
+      const stage = days === null ? null : expiryStage(days);
+      const prevStage = domain === row.domain ? row.alertStage : null;
+      const data = { domain, expiresAt, registrar, checkedAt: now, alertStage: stage, error };
+      await prisma.wmDomain.upsert({ where: { monitorId: row.id }, create: { monitorId: row.id, ...data }, update: data });
+      if (domain && expiresAt && days !== null && shouldAlert(stage, prevStage)) {
+        jobs.push({ m: row, event: { type: "domain", domain, daysLeft: days, expiresAt }, incidentId: null });
+      }
+    }
+    if (jobs.length === 0) return;
+    const orgIds = Array.from(new Set(jobs.map((j) => j.m.organizationId)));
+    const settingsRows = await prisma.wmSettings.findMany({ where: { organizationId: { in: orgIds } } });
+    await sendSlack(jobs, new Map(settingsRows.map((s) => [s.organizationId, s])), t0 + SLACK_DEADLINE_MS);
+  } catch (e) {
+    if (isMissingDomainTable(e)) {
+      domainSkipUntil = Date.now() + 10 * 60_000;
+      return;
+    }
+    console.warn("[website-monitor] Domain step failed:", e instanceof Error ? e.message : e);
   }
 }
 

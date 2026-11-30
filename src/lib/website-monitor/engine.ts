@@ -28,7 +28,9 @@ export type WmEvent =
   | { type: "down"; cause: CauseCode; detail: string; httpStatus: number | null; since: Date }
   | { type: "up"; durationSec: number }
   | { type: "slow"; responseMs: number; thresholdMs: number }
-  | { type: "ssl"; daysLeft: number; expiresAt: Date };
+  | { type: "ssl"; daysLeft: number; expiresAt: Date }
+  /** Raised by the daily domain step of the runner, not by applyResult. */
+  | { type: "domain"; domain: string; daysLeft: number; expiresAt: Date };
 
 export interface IncidentChange {
   open?: { startedAt: Date; cause: CauseCode; causeDetail: string; httpStatus: number | null };

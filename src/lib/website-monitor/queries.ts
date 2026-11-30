@@ -5,7 +5,7 @@ import { decrypt, encrypt } from "@/lib/crypto";
 import { isSlackWebhook } from "./slack";
 import { downtimeInWindow, hourlyBars, mtbfSec, uptimePct, windowStats, type IncidentSpan } from "./stats";
 import { normalizeMonitorUrl, splitUrls } from "./urls";
-import { WmError, sqlUtc, str, strOrNull } from "./util";
+import { WmError, isMissingStorage, sqlUtc, str, strOrNull } from "./util";
 import {
   INTERVAL_OPTIONS,
   TIMEOUT_OPTIONS,
@@ -13,6 +13,7 @@ import {
   type CauseCode,
   type CreateMonitorsBody,
   type CreateMonitorsResponse,
+  type DomainDto,
   type IncidentDto,
   type IncidentsResponse,
   type MaintenanceDto,
@@ -240,11 +241,49 @@ export async function createMonitors(orgId: string, userId: string, body: Partia
   return { created, skipped };
 }
 
+/** While the wm_domains table is not created yet, it is asked for at most once in ten minutes (keeps the error log quiet). */
+let domainTableMissingUntil = 0;
+
+/** The stored domain lookup of a monitor; null before the first lookup or while the wm_domains table is not created. */
+async function loadDomain(monitorId: string): Promise<DomainDto | null> {
+  if (Date.now() < domainTableMissingUntil) return null;
+  try {
+    const d = await prisma.wmDomain.findUnique({ where: { monitorId } });
+    if (!d) return null;
+    return {
+      domain: d.domain,
+      expiresAt: d.expiresAt ? d.expiresAt.toISOString() : null,
+      registrar: d.registrar,
+      checkedAt: d.checkedAt.toISOString(),
+      error: d.error,
+    };
+  } catch (e) {
+    if (isMissingStorage(e)) {
+      domainTableMissingUntil = Date.now() + 10 * 60_000;
+      return null;
+    }
+    throw e;
+  }
+}
+
+/** Removes stored domain lookups. Best effort: a row left behind is only replaced a day later. */
+async function dropDomainRows(monitorIds: string[]): Promise<void> {
+  if (Date.now() < domainTableMissingUntil) return;
+  try {
+    await prisma.wmDomain.deleteMany({ where: { monitorId: { in: monitorIds } } });
+  } catch (e) {
+    if (isMissingStorage(e)) domainTableMissingUntil = Date.now() + 10 * 60_000;
+    else console.warn("[website-monitor] Domain cleanup failed:", e instanceof Error ? e.message : e);
+  }
+}
+
+const MTBF_DAYS = [7, 30, 365];
+
 export async function getMonitorDetail(orgId: string, id: string): Promise<MonitorDetailResponse> {
   const m = await requireMonitor(orgId, id);
   const now = new Date();
   const nowMs = now.getTime();
-  const [incidents, windows, lastCheck] = await Promise.all([
+  const [incidents, maintenance, lastCheck, domain] = await Promise.all([
     prisma.wmIncident.findMany({
       where: {
         monitorId: id,
@@ -253,22 +292,32 @@ export async function getMonitorDetail(orgId: string, id: string): Promise<Monit
       },
       orderBy: { startedAt: "desc" },
     }),
-    activeWindows(orgId, now),
+    // Earliest window that has not ended: the one running now when there is one, else the next one.
+    prisma.wmMaintenance.findFirst({
+      where: { organizationId: orgId, endsAt: { gt: now }, OR: [{ monitorId: null }, { monitorId: id }] },
+      orderBy: { startsAt: "asc" },
+    }),
     prisma.wmCheck.findFirst({ where: { monitorId: id }, orderBy: { checkedAt: "desc" }, select: { responseMs: true, httpStatus: true } }),
+    loadDomain(id),
   ]);
   const spans = incidents.map(span);
   const createdMs = m.createdAt.getTime();
-  const w30 = windowStats(spans, 30, createdMs, nowMs);
-  const monitoredSec = Math.max(0, (nowMs - Math.max(nowMs - 30 * DAY, createdMs)) / 1000);
-  const inMaint = windows.some((w) => w.monitorId === null || w.monitorId === id);
+  const windows = MTBF_DAYS.map((days) => windowStats(spans, days, createdMs, nowMs));
+  const inMaint = !!maintenance && maintenance.startsAt.getTime() <= nowMs;
   return {
     monitor: toMonitorDto(m, spans.filter((s) => (s.resolvedAt ? s.resolvedAt.getTime() : nowMs) > nowMs - DAY), inMaint, nowMs),
-    windows: [windowStats(spans, 7, createdMs, nowMs), w30, windowStats(spans, 365, createdMs, nowMs)],
-    mtbfSec: mtbfSec(monitoredSec, w30.downSec, w30.incidents),
+    windows,
+    last24h: windowStats(spans, 1, createdMs, nowMs),
+    mtbf: windows.map((w) => ({
+      days: w.days,
+      sec: mtbfSec(Math.max(0, (nowMs - Math.max(nowMs - w.days * DAY, createdMs)) / 1000), w.downSec, w.incidents),
+    })),
     incidents: incidents.slice(0, 20).map((i) => toIncidentDto(i, m.name, m.url, nowMs)),
     sslIssuer: m.sslIssuer,
     lastResponseMs: lastCheck?.responseMs ?? null,
     lastHttpStatus: lastCheck?.httpStatus ?? null,
+    nextMaintenance: maintenance ? toMaintenanceDto(maintenance, maintenance.monitorId ? m.name : null) : null,
+    domain,
   };
 }
 
@@ -343,6 +392,8 @@ export async function updateMonitor(orgId: string, id: string, body: Partial<Upd
     await closeOpenIncidents(orgId, [id], now);
     Object.assign(data, RESET_COUNTERS, { sslExpiresAt: null, sslCheckedAt: null, sslIssuer: null, sslAlertStage: null, lastError: null });
     if (!staysPaused) Object.assign(data, { status: "PENDING", statusSince: now, nextCheckAt: now });
+    // The stored lookup belongs to the old address; the daily step reads the new one on its next run.
+    await dropDomainRows([id]);
   }
   if (pausing) {
     await closeOpenIncidents(orgId, [id], now);
@@ -370,6 +421,7 @@ async function deleteMonitors(orgId: string, ids: string[]): Promise<number> {
     prisma.wmMaintenance.deleteMany({ where: { organizationId: orgId, monitorId: { in: owned } } }),
     prisma.wmMonitor.deleteMany({ where: { organizationId: orgId, id: { in: owned } } }),
   ]);
+  await dropDomainRows(owned);
   return owned.length;
 }
 
@@ -415,10 +467,10 @@ export async function getResponseSeries(orgId: string, id: string, q: SeriesQuer
     if (toMs <= fromMs) throw new WmError("ช่วงเวลาไม่ถูกต้อง", 400);
     if (toMs - fromMs > 366 * DAY) throw new WmError("เลือกช่วงเวลาได้ไม่เกิน 366 วัน", 400);
   } else {
-    const r = q.range === "7d" ? "7d" : q.range === "30d" ? "30d" : "24h";
+    const r = q.range === "1h" ? "1h" : q.range === "7d" ? "7d" : q.range === "30d" ? "30d" : "24h";
     toMs = nowMs;
-    fromMs = nowMs - (r === "24h" ? 1 : r === "7d" ? 7 : 30) * DAY;
-    bucket = r === "24h" ? 300 : r === "7d" ? 3600 : 21600;
+    fromMs = nowMs - (r === "1h" ? DAY / 24 : r === "24h" ? DAY : r === "7d" ? 7 * DAY : 30 * DAY);
+    bucket = r === "1h" ? 60 : r === "24h" ? 300 : r === "7d" ? 3600 : 21600;
   }
   // Raw checks are kept 30 days; whole UTC days before that come from the daily summaries.
   const rawFloor = Math.floor((nowMs - 30 * DAY) / DAY) * DAY + DAY;

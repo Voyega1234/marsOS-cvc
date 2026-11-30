@@ -16,7 +16,16 @@ import {
   api, errMsg, fmtDate, fmtDateTime, statusText, useApiData,
 } from "./shared";
 
-type RangeKey = "24h" | "7d" | "30d" | "custom";
+type RangeKey = "1h" | "24h" | "7d" | "30d" | "custom";
+type MtbfKey = "7" | "30" | "365";
+
+const MTBF_OPTIONS: { value: MtbfKey; label: string }[] = [
+  { value: "7", label: "7d" }, { value: "30", label: "30d" }, { value: "365", label: "1y" },
+];
+
+function expiryTone(days: number | null): "muted" | "bad" | "warn" | "ok" {
+  return days === null ? "muted" : days <= 7 ? "bad" : days <= 30 ? "warn" : "ok";
+}
 
 export default function MonitorDetailClient({ id }: { id: string }) {
   const router = useRouter();
@@ -38,6 +47,7 @@ export default function MonitorDetailClient({ id }: { id: string }) {
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [mtbfDays, setMtbfDays] = useState<MtbfKey>("30");
 
   if (detail.storageMissing) return <StorageMissingNotice title="Monitor" />;
   if (detail.notFound) {
@@ -58,7 +68,7 @@ export default function MonitorDetailClient({ id }: { id: string }) {
     );
   }
 
-  const { monitor: m, windows, mtbfSec, incidents, sslIssuer, lastResponseMs, lastHttpStatus } = detail.data;
+  const { monitor: m, windows, last24h, mtbf, incidents, sslIssuer, lastResponseMs, lastHttpStatus, nextMaintenance, domain } = detail.data;
   const paused = m.status === "PAUSED";
 
   async function togglePause() {
@@ -109,14 +119,16 @@ export default function MonitorDetailClient({ id }: { id: string }) {
   }
 
   const rangeOptions: { value: RangeKey; label: string }[] = [
-    { value: "24h", label: "24h" }, { value: "7d", label: "7d" }, { value: "30d", label: "30d" },
+    { value: "1h", label: "1h" }, { value: "24h", label: "24h" }, { value: "7d", label: "7d" }, { value: "30d", label: "30d" },
     ...(custom ? [{ value: "custom" as RangeKey, label: "Custom" }] : []),
   ];
 
   const sData = series.data;
   const chartPoints = (sData?.points ?? []).map((p) => ({ label: fmtDateTime(p.t), value: p.ms }));
   const ssl = m.sslExpiresAt ? daysUntil(m.sslExpiresAt) : null;
-  const sslTone = ssl === null ? "muted" : ssl <= 7 ? "bad" : ssl <= 30 ? "warn" : "ok";
+  const domainDays = domain?.expiresAt ? daysUntil(domain.expiresAt) : null;
+  const mtbfSec = mtbf.find((x) => String(x.days) === mtbfDays)?.sec ?? null;
+  const maintenanceRunning = !!nextMaintenance && new Date(nextMaintenance.startsAt).getTime() <= Date.now();
 
   return (
     <div>
@@ -157,6 +169,7 @@ export default function MonitorDetailClient({ id }: { id: string }) {
         <KpiTile
           label="Last 24 hours"
           value={formatUptime(m.uptime24h)}
+          hint={`${last24h.incidents} incidents · down ${formatDuration(last24h.downSec)}`}
           footer={<HourStrip bars={m.bars} />}
         />
       </div>
@@ -182,7 +195,8 @@ export default function MonitorDetailClient({ id }: { id: string }) {
         ) : null}
       </Panel>
 
-      <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="flex min-w-0 flex-col gap-4">
         <Panel title="Response time" actions={<Segmented<RangeKey> ariaLabel="Range" size="sm" value={range} onChange={setRange} options={rangeOptions} />}>
           <div className="mt-3">
             {series.error && !sData ? (
@@ -205,10 +219,37 @@ export default function MonitorDetailClient({ id }: { id: string }) {
           </div>
         </Panel>
 
+        <Panel
+          title="Latest incidents"
+          actions={<Link href={`/website-monitor/incidents?monitorId=${id}`} className={buttonVariants({ variant: "outline", size: "sm" })}>ดูทั้งหมด</Link>}
+        >
+          {incidents.length === 0 ? (
+            <p className="mt-3 text-sm text-gray-500">ยังไม่มี incident</p>
+          ) : (
+            <ul className="mt-3 grid gap-2">
+              {incidents.map((i) => (
+                <li key={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-sm">
+                  <Chip tone={i.resolvedAt ? "ok" : "bad"} dot>{i.resolvedAt ? "Resolved" : "Ongoing"}</Chip>
+                  <span className="min-w-0 flex-1 basis-48 break-words text-brand-navy">{i.causeDetail}</span>
+                  <span className="text-xs text-gray-500">{fmtDateTime(i.startedAt)}</span>
+                  <span className="text-xs font-medium tabular-nums text-brand-navy">{formatDuration(i.durationSec)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+        </div>
+
         <div className="grid content-start gap-4">
           <Panel title="Details">
             <dl className="mt-3 grid gap-2 text-sm">
-              <Row label="MTBF (30 days)" value={mtbfSec === null ? "–" : formatDuration(mtbfSec)} />
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <dt className="flex shrink-0 items-center gap-2 text-gray-500">
+                  MTBF
+                  <Segmented<MtbfKey> ariaLabel="MTBF range" size="sm" value={mtbfDays} onChange={setMtbfDays} options={MTBF_OPTIONS} />
+                </dt>
+                <dd className="min-w-0 break-words text-right font-medium text-brand-navy">{mtbfSec === null ? "–" : formatDuration(mtbfSec)}</dd>
+              </div>
               <Row label="Keyword" value={m.keyword ? `${m.keyword} (${m.keywordMode === "present" ? "must be present" : "must be absent"})` : "–"} />
               <Row label="Slow threshold" value={m.slowThresholdMs ? `${m.slowThresholdMs} ms` : "–"} />
               <Row label="Alerts" value={m.notify ? "On" : "Off"} />
@@ -219,36 +260,55 @@ export default function MonitorDetailClient({ id }: { id: string }) {
             {m.sslExpiresAt && ssl !== null ? (
               <dl className="mt-3 grid gap-2 text-sm">
                 <Row label="Valid until" value={fmtDate(m.sslExpiresAt)} />
-                <Row label="Days left" value={<Chip tone={sslTone}>{ssl < 0 ? "Expired" : `${ssl} days`}</Chip>} />
+                <Row label="Days left" value={<Chip tone={expiryTone(ssl)}>{ssl < 0 ? "Expired" : `${ssl} days`}</Chip>} />
                 <Row label="Issuer" value={sslIssuer ?? "–"} />
               </dl>
             ) : (
               <p className="mt-3 text-sm text-gray-500">–</p>
             )}
           </Panel>
+          <Panel title="Domain">
+            {!domain ? (
+              <p className="mt-3 text-sm text-gray-500">ยังไม่ได้ตรวจ ระบบตรวจวันหมดอายุโดเมนวันละครั้ง</p>
+            ) : (
+              <>
+                <dl className="mt-3 grid gap-2 text-sm">
+                  <Row label="Domain" value={domain.domain ?? "–"} />
+                  {domain.expiresAt && domainDays !== null ? (
+                    <>
+                      <Row label="Valid until" value={fmtDate(domain.expiresAt)} />
+                      <Row label="Days left" value={<Chip tone={expiryTone(domainDays)}>{domainDays < 0 ? "Expired" : `${domainDays} days`}</Chip>} />
+                    </>
+                  ) : null}
+                  <Row label="Registrar" value={domain.registrar ?? "–"} />
+                  <Row label="Checked" value={fmtDateTime(domain.checkedAt)} />
+                </dl>
+                {domain.error ? (
+                  <p className="mt-3 text-xs text-gray-500">
+                    {domain.expiresAt ? "ตรวจครั้งล่าสุดไม่สำเร็จ ใช้ข้อมูลเดิม: " : "ไม่พบวันหมดอายุ: "}{domain.error}
+                  </p>
+                ) : null}
+              </>
+            )}
+          </Panel>
+          <Panel
+            title="Next maintenance"
+            actions={<Link href="/website-monitor/settings" className={buttonVariants({ variant: "outline", size: "sm" })}>ตั้งค่า</Link>}
+          >
+            {nextMaintenance ? (
+              <dl className="mt-3 grid gap-2 text-sm">
+                <Row label="Title" value={nextMaintenance.title} />
+                <Row label="Starts" value={fmtDateTime(nextMaintenance.startsAt)} />
+                <Row label="Ends" value={fmtDateTime(nextMaintenance.endsAt)} />
+                <Row label="Scope" value={nextMaintenance.monitorId ? "This monitor" : "All monitors"} />
+                {maintenanceRunning ? <Row label="Status" value={<Chip tone="warn">In progress</Chip>} /> : null}
+              </dl>
+            ) : (
+              <p className="mt-3 text-sm text-gray-500">ยังไม่มี maintenance ที่ตั้งไว้</p>
+            )}
+          </Panel>
         </div>
       </div>
-
-      <Panel
-        title="Latest incidents"
-        className="mt-4"
-        actions={<Link href={`/website-monitor/incidents?monitorId=${id}`} className={buttonVariants({ variant: "outline", size: "sm" })}>ดูทั้งหมด</Link>}
-      >
-        {incidents.length === 0 ? (
-          <p className="mt-3 text-sm text-gray-500">ยังไม่มี incident</p>
-        ) : (
-          <ul className="mt-3 grid gap-2">
-            {incidents.map((i) => (
-              <li key={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-sm">
-                <Chip tone={i.resolvedAt ? "ok" : "bad"} dot>{i.resolvedAt ? "Resolved" : "Ongoing"}</Chip>
-                <span className="min-w-0 flex-1 basis-48 break-words text-brand-navy">{i.causeDetail}</span>
-                <span className="text-xs text-gray-500">{fmtDateTime(i.startedAt)}</span>
-                <span className="text-xs font-medium tabular-nums text-brand-navy">{formatDuration(i.durationSec)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Panel>
 
       <EditMonitorDialog monitor={editing ? m : null} onOpenChange={(v) => setEditing(v)} onSaved={() => void detail.reload()} />
       <ConfirmDialog

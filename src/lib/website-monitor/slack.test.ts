@@ -26,3 +26,14 @@ test("IPv4-compatible IPv6 addresses are blocked", () => {
   assert.equal(isBlockedAddress("::"), true);
   assert.equal(isBlockedAddress("2606:4700:4700::1111"), false);
 });
+
+test("Domain expiry text: days left, and a different line once it has expired", () => {
+  const monitor = { id: "m1", name: "Shop", url: "https://shop.example" };
+  const soon = messageFor({ type: "domain", domain: "shop.example", daysLeft: 14, expiresAt: new Date("2026-01-15T07:05:09Z") }, monitor, null);
+  assert.match(soon, /:warning: \*DOMAIN\* Shop \(https:\/\/shop\.example\)/);
+  assert.match(soon, /Domain shop\.example expires in 14 days \(2026-01-15 14:05:09 \(Asia\/Bangkok\)\)/);
+  const one = messageFor({ type: "domain", domain: "shop.example", daysLeft: 1, expiresAt: new Date("2026-01-15T07:05:09Z") }, monitor, null);
+  assert.match(one, /expires in 1 day \(/);
+  const gone = messageFor({ type: "domain", domain: "shop.example", daysLeft: -2, expiresAt: new Date("2026-01-15T07:05:09Z") }, monitor, null);
+  assert.match(gone, /Domain shop\.example expired on 2026-01-15 14:05:09 \(Asia\/Bangkok\)/);
+});

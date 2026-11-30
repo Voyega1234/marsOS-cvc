@@ -70,6 +70,14 @@ export function messageFor(
         `Certificate expires in ${event.daysLeft} day${event.daysLeft === 1 ? "" : "s"} (${formatBangkok(event.expiresAt)})`,
       ];
       break;
+    case "domain":
+      lines = [
+        `:warning: *DOMAIN* ${head}`,
+        event.daysLeft < 0
+          ? `Domain ${esc(event.domain)} expired on ${formatBangkok(event.expiresAt)}`
+          : `Domain ${esc(event.domain)} expires in ${event.daysLeft} day${event.daysLeft === 1 ? "" : "s"} (${formatBangkok(event.expiresAt)})`,
+      ];
+      break;
     case "slow":
       lines = [`:warning: *SLOW* ${head}`, `Response time ${event.responseMs} ms (limit ${event.thresholdMs} ms)`];
       break;

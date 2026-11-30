@@ -100,13 +100,29 @@ export interface MonitorDetailResponse {
   monitor: MonitorDto;
   /** 7, 30 and 365 days, in this order. */
   windows: UptimeWindow[];
-  /** Over the last 30 days, seconds; null when there was no incident. */
-  mtbfSec: number | null;
+  /** The last 24 hours, same shape as a window (days = 1). */
+  last24h: UptimeWindow;
+  /** Mean time between failures over 7, 30 and 365 days, in this order; sec is null when there was no incident. */
+  mtbf: { days: number; sec: number | null }[];
   /** Latest 20, newest first. */
   incidents: IncidentDto[];
   sslIssuer: string | null;
   lastResponseMs: number | null;
   lastHttpStatus: number | null;
+  /** The maintenance window that is running now or starts next for this monitor; null when none is planned. */
+  nextMaintenance: MaintenanceDto | null;
+  /** Domain registration; null until the first daily lookup has run (or the table is not created yet). */
+  domain: DomainDto | null;
+}
+
+export interface DomainDto {
+  /** The registered domain the dates belong to, e.g. "example.co.th". */
+  domain: string | null;
+  expiresAt: string | null;
+  registrar: string | null;
+  checkedAt: string;
+  /** Why the last lookup gave no answer; null when it worked. */
+  error: string | null;
 }
 
 export interface ResponsePoint {

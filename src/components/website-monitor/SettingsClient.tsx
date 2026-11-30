@@ -94,7 +94,7 @@ export default function SettingsClient() {
       {header}
 
       <div className="grid gap-4 xl:grid-cols-2">
-        <Panel title="Slack" subtitle="แจ้งเตือนเมื่อเว็บล่ม กลับมาปกติ หรือ SSL ใกล้หมดอายุ">
+        <Panel title="Slack" subtitle="แจ้งเตือนเมื่อเว็บล่ม กลับมาปกติ หรือ SSL / โดเมนใกล้หมดอายุ">
           <div className="mt-3 grid gap-3">
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <Chip tone={s.slackConfigured ? "ok" : "muted"} dot>{s.slackConfigured ? "Webhook saved" : "No webhook saved"}</Chip>
@@ -120,7 +120,7 @@ export default function SettingsClient() {
             <div className="grid gap-2">
               <Toggle label="แจ้งเมื่อเว็บล่ม" checked={notifyDown} onChange={setNotifyDown} />
               <Toggle label="แจ้งเมื่อเว็บกลับมาปกติ" checked={notifyUp} onChange={setNotifyUp} />
-              <Toggle label="แจ้งเมื่อ SSL ใกล้หมดอายุ" checked={notifySsl} onChange={setNotifySsl} />
+              <Toggle label="แจ้งเมื่อ SSL หรือโดเมนใกล้หมดอายุ" checked={notifySsl} onChange={setNotifySsl} />
             </div>
           </div>
         </Panel>

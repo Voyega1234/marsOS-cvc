@@ -2781,3 +2781,18 @@ model WmSettings {
   @@map("wm_settings")
   @@schema("plans_seo_pipeline")
 }
+
+/// Website Monitor: domain registration expiry of a monitor's site, read from RDAP once a day.
+model WmDomain {
+  id         String    @id @default(cuid())
+  monitorId  String    @unique
+  domain     String?
+  expiresAt  DateTime?
+  registrar  String?
+  checkedAt  DateTime
+  alertStage Int?
+  error      String?
+
+  @@map("wm_domains")
+  @@schema("plans_seo_pipeline")
+}
