@@ -38,13 +38,13 @@ export function makeCopy(lang: Lang) {
   };
   const pageSubtitles: Record<PageKey, string> = {
     home: "",
-    about: tt("รู้จักเรามากขึ้น", "Get to know us"),
-    services: tt("สิ่งที่เราทำให้คุณได้", "What we do for you"),
+    about: tt("เราเป็นใครและทำอะไร", "Who we are and what we do"),
+    services: tt("บริการทั้งหมดของเรา", "All our services"),
     products: tt("เลือกดูสินค้าของเรา", "Browse what we offer"),
     portfolio: tt("ตัวอย่างงานที่ผ่านมา", "Selected work"),
-    blog: tt("ข่าวสารและความรู้", "News and insights"),
+    blog: tt("ข่าวและบทความ", "News and articles"),
     faq: tt("คำตอบสำหรับข้อสงสัยที่พบบ่อย", "Answers to common questions"),
-    contact: tt("ยินดีตอบทุกคำถามของคุณ", "We are happy to answer your questions"),
+    contact: tt("ติดต่อเราได้ตามช่องทางด้านล่าง", "Reach us through the channels below"),
   };
 
   return {
@@ -62,14 +62,14 @@ export function makeCopy(lang: Lang) {
     servicesBtn: tt("ดูบริการของเรา", "See our services"),
     productsBtn: tt("ดูสินค้าของเรา", "Browse our products"),
     inquireBtn: tt("สอบถามรายละเอียด", "Ask for details"),
-    featuresHeading: tt("ทำไมต้องเลือกเรา", "Why choose us"),
+    featuresHeading: tt("จุดเด่นของเรา", "What we do well"),
     servicesHeading: tt("บริการของเรา", "Our services"),
     productsHeading: tt("สินค้าของเรา", "Our products"),
     aboutHeading: tt("เกี่ยวกับเรา", "About us"),
     audienceLabel: tt("กลุ่มลูกค้า", "Who we serve"),
     aboutPlaceholder: ph("เล่าเรื่องราวของธุรกิจ จุดเริ่มต้น และสิ่งที่ลูกค้าจะได้รับ", "Tell the story of the business: how it started and what customers get"),
-    ctaHeading: tt("พร้อมเริ่มต้นกับเราหรือยัง", "Ready to get started?"),
-    ctaBody: tt("ติดต่อเราวันนี้เพื่อพูดคุยความต้องการของคุณ", "Get in touch today to talk about what you need."),
+    ctaHeading: tt("คุยกับเรา", "Talk to us"),
+    ctaBody: tt("มีคำถามหรืออยากรู้รายละเอียดเพิ่ม ส่งข้อความหาเราได้", "Send us a message if you have a question or need details."),
     faqHeading: tt("คำถามที่พบบ่อย", "Frequently asked questions"),
     contactHeading: tt("ช่องทางติดต่อ", "Get in touch"),
     portfolioHeading: tt("ผลงานของเรา", "Our work"),

@@ -4,6 +4,7 @@ import type { DocBuilder } from "./builder";
 import type { Copy } from "./copy";
 import type { Bg, Look } from "./layout";
 import type { GenerateImage, PageKey } from "./types";
+import { stripDecorationIn } from "../humanizer";
 import { clean, plain } from "./text-utils";
 
 /** The company facts we may state: only what the profile really holds, cleaned. */
@@ -18,19 +19,20 @@ function list(values: unknown, max: number, len: number): string[] {
   if (!Array.isArray(values)) return [];
   const out: string[] = [];
   for (const v of values) {
-    const t = plain(v, len);
+    const t = plain(stripDecorationIn(v), len);
     if (t.length > 0 && out.indexOf(t) < 0) out.push(t);
     if (out.length >= max) break;
   }
   return out;
 }
 
+/** Emoji, decorative symbols and em or en dashes in a stored profile never reach a generated page (see ../humanizer). */
 export function viewProfile(p: CompanyProfileDto | null): ProfileView {
   if (!p) return { summary: "", services: [], audience: "", points: [] };
   return {
-    summary: clean(p.businessSummary).replace(/[<>]/g, ""),
+    summary: clean(stripDecorationIn(p.businessSummary)).replace(/[<>]/g, ""),
     services: list(p.services, 6, 80),
-    audience: plain(p.targetAudience, 300),
+    audience: plain(stripDecorationIn(p.targetAudience), 300),
     points: list(p.sellingPoints, 6, 120),
   };
 }
@@ -52,9 +54,10 @@ export interface Ctx {
   icon(i: number): string;
 }
 
+/** Plain, literal icons. Star, rocket, bolt, lightbulb, gem and heart are left out: they are the stock set of a generated page. */
 const ICONS = [
-  "fas fa-check-circle", "fas fa-star", "fas fa-bolt", "fas fa-shield-alt", "fas fa-lightbulb", "fas fa-users",
-  "fas fa-chart-line", "fas fa-cog", "fas fa-heart", "fas fa-gem", "fas fa-handshake", "fas fa-rocket",
+  "fas fa-check-circle", "fas fa-clipboard-check", "fas fa-comments", "fas fa-shield-alt", "fas fa-tools", "fas fa-users",
+  "fas fa-chart-line", "fas fa-cog", "fas fa-briefcase", "fas fa-calendar-check", "fas fa-handshake", "fas fa-file-alt",
 ];
 
 export function iconAt(i: number): string {

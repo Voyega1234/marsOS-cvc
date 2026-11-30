@@ -5,6 +5,7 @@
  */
 import type { DesignOverrides } from "../design-library-types";
 import { DESIGN_FONT_CHOICES } from "../design-library-types";
+import { stripDecorationIn } from "../humanizer";
 import type { BrandColor, CompanyProfileDto } from "../types";
 
 export type Validated<T> = { ok: true; value: T; dropped: string[] } | { ok: false; problems: string[] };
@@ -68,7 +69,7 @@ export function validateCompanyAnalysis(data: unknown): Validated<CompanyAnalysi
   const out: CompanyAnalysis = { unknown: strList(data.unknown, 20, 120) };
   const dropped: string[] = [];
   const text = (key: "businessSummary" | "targetAudience" | "toneOfVoice", min: number, max: number): void => {
-    const s = capStr(data[key], max);
+    const s = capStr(stripDecorationIn(data[key]), max);
     if (s.length >= min) out[key] = s;
     else if (data[key] !== undefined) dropped.push(key);
   };
@@ -81,7 +82,9 @@ export function validateCompanyAnalysis(data: unknown): Validated<CompanyAnalysi
     ["brandFonts", 4, 60],
   ];
   for (const [key, n, len] of lists) {
-    const l = strList(data[key], n, len);
+    // Font names are identifiers and stay as they are; services and selling points are copy.
+    const raw = key !== "brandFonts" && Array.isArray(data[key]) ? (data[key] as unknown[]).map((x) => stripDecorationIn(x)) : data[key];
+    const l = strList(raw, n, len);
     if (l.length) out[key] = l;
     else if (data[key] !== undefined) dropped.push(key);
   }
@@ -229,9 +232,9 @@ const plain = (v: unknown, max: number): string => capStr(typeof v === "string" 
 
 export function validateSeoMeta(data: unknown): Validated<SeoMeta> {
   if (!isObj(data)) return fail("answer is not an object");
-  const title = plain(data.title, 60);
-  const metadesc = plain(data.metadesc, 155);
-  const focuskw = plain(data.focuskw, 60);
+  const title = plain(stripDecorationIn(data.title, { dash: "title" }), 60);
+  const metadesc = plain(stripDecorationIn(data.metadesc), 155);
+  const focuskw = plain(stripDecorationIn(data.focuskw), 60);
   const problems: string[] = [];
   if (!title) problems.push("'title' is missing");
   if (!metadesc) problems.push("'metadesc' is missing");

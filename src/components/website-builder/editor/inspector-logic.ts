@@ -163,7 +163,7 @@ export function defaultValueFor(spec: FieldSpec): unknown {
     case "border": return { style: "solid", width: 1 };
     case "shadow": return { x: 0, y: 4, blur: 12, spread: 0, color: "#00000033" };
     case "link": return { url: "#" };
-    case "icon": return { value: "fas fa-star", library: "fa-solid" };
+    case "icon": return { value: "fas fa-check-circle", library: "fa-solid" };
     case "boolean": return false;
     case "number": return Math.min(Math.max(0, k.min), k.max);
     case "cssId": return "";
@@ -365,7 +365,7 @@ function buildButton(ctx: BuildCtx, text = "กดที่นี่"): NewNode 
 
 function buildIconBox(ctx: BuildCtx, title = "หัวข้อ", description = "คำอธิบายสั้น ๆ"): NewNode {
   const n = draft("icon-box");
-  n.content = { icon: { value: "fas fa-star", library: "fa-solid" }, title: escapeText(title), description: escapeText(description), titleTag: "h3" };
+  n.content = { icon: { value: "fas fa-check-circle", library: "fa-solid" }, title: escapeText(title), description: escapeText(description), titleTag: "h3" };
   n.style = { position: "block-start", textAlign: "start", iconSize: { value: 32, unit: "px" } };
   globalColor(n, "iconColor", ["color.accent", "color.primary"], ctx);
   globalColor(n, "titleColor", ["color.primary", "color.text"], ctx);
@@ -464,8 +464,8 @@ export function blockOps(kind: BlockKind, pos: InsertPosition, ctx: BuildCtx): P
     });
   } else {
     const root = add(pos.parentId, pos.index, buildContainer(ctx, { role: "section" }));
-    add(root, 0, buildHeading(ctx, "พร้อมเริ่มต้นแล้วหรือยัง", "h2"));
-    add(root, 1, buildButton(ctx, "เริ่มเลย"));
+    add(root, 0, buildHeading(ctx, "คุยกับเรา", "h2"));
+    add(root, 1, buildButton(ctx, "ติดต่อเรา"));
   }
   return ops;
 }

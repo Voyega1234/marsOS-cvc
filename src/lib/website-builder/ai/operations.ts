@@ -12,6 +12,7 @@ import { hasOwn } from "../tree/guards";
 import { collectDocumentIds } from "../tree/ids";
 import { applyPatch } from "../tree/patch";
 import type { NewNode, PatchOp, PatchSuccess, WbPatch } from "../tree/patch-types";
+import { stripAiDecoration } from "../humanizer";
 import { findTextViolations, isAllowedUrl } from "../tree/text";
 import { isTokenId, parseTokenId } from "../tree/tokens";
 import type { WbDocument, WbNode } from "../tree/types";
@@ -191,7 +192,8 @@ export async function writeSiteCopy(input: WriteSiteCopyInput, call: AiCaller): 
       dropped.push(`update ${u.nodeId}.${u.field}: not an existing text field`);
       continue;
     }
-    const text = u.text.trim();
+    // Emoji, decorative symbols and dashes are removed before the length and markup checks (see ../humanizer).
+    const text = stripAiDecoration(u.text).trim();
     if (!text || text.length > spec.kind.max) {
       dropped.push(`update ${u.nodeId}.${u.field}: empty or longer than ${spec.kind.max}`);
       continue;
@@ -337,7 +339,7 @@ function buildNewNode(spec: InsertSpec, ctx: PlanCtx): NewNode | string {
     if (!f) continue;
     if (f.kind.k === "text") {
       if (typeof v !== "string") return `content.${key} must be text`;
-      const t = v.trim();
+      const t = stripAiDecoration(v).trim();
       if (t.length > f.kind.max || findTextViolations(t, f.kind.cls).length > 0) return `content.${key} fails the text rules`;
       content[key] = t;
     } else if (f.kind.k === "link") {
@@ -377,8 +379,9 @@ function buildNewNode(spec: InsertSpec, ctx: PlanCtx): NewNode | string {
     }
   }
   if (spec.type === "image") {
-    if (!spec.assetId || !ctx.assetIds.has(spec.assetId) || !spec.alt) return "an image needs a known assetId and alt text";
-    node.assets = { "content.image": { assetId: spec.assetId, alt: spec.alt } };
+    const alt = typeof spec.alt === "string" ? stripAiDecoration(spec.alt).trim() : "";
+    if (!spec.assetId || !ctx.assetIds.has(spec.assetId) || !alt) return "an image needs a known assetId and alt text";
+    node.assets = { "content.image": { assetId: spec.assetId, alt } };
   }
   if (Object.keys(content).length) node.content = content;
   if (Object.keys(style).length) node.style = style;
@@ -475,7 +478,7 @@ function planChatEdits(edits: ChatEdit[], ctx: PlanCtx): ChatPlan {
         const entry = getEntry(n.type);
         const f = entry ? getField(entry.content, e.field) : undefined;
         if (!f || f.kind.k !== "text") return `'${e.field}' is not a text field of ${n.type}`;
-        const t = e.text.trim();
+        const t = stripAiDecoration(e.text).trim();
         if (!t || t.length > f.kind.max || findTextViolations(t, f.kind.cls).length > 0) return "text fails the text rules";
         return planSet(n, `content.${e.field}`, t);
       }
