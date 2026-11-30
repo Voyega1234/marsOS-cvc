@@ -2,6 +2,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { decrypt, encrypt } from "@/lib/crypto";
+import { dropOwnerRows, loadOwnersByMonitor, resolveOwnerIds, setOwners } from "./owners";
 import { isSlackWebhook } from "./slack";
 import { downtimeInWindow, hourlyBars, mtbfSec, uptimePct, windowStats, type IncidentSpan } from "./stats";
 import { normalizeMonitorUrl, splitUrls } from "./urls";
@@ -20,6 +21,7 @@ import {
   type MonitorDetailResponse,
   type MonitorDto,
   type MonitorStatus,
+  type OwnerDto,
   type MonitorsResponse,
   type ResponsePoint,
   type ResponseSeriesResponse,
@@ -40,7 +42,7 @@ type IncidentRow = NonNullable<Awaited<ReturnType<typeof prisma.wmIncident.findF
 
 const span = (i: { startedAt: Date; resolvedAt: Date | null }): IncidentSpan => ({ startedAt: i.startedAt, resolvedAt: i.resolvedAt });
 
-function toMonitorDto(m: MonitorRow, incidents: IncidentSpan[], inMaintenance: boolean, nowMs: number): MonitorDto {
+function toMonitorDto(m: MonitorRow, incidents: IncidentSpan[], inMaintenance: boolean, nowMs: number, owners: OwnerDto[] = []): MonitorDto {
   const createdMs = m.createdAt.getTime();
   const downSec = downtimeInWindow(incidents, nowMs - DAY, nowMs, nowMs);
   return {
@@ -62,6 +64,7 @@ function toMonitorDto(m: MonitorRow, incidents: IncidentSpan[], inMaintenance: b
     bars: hourlyBars(incidents, createdMs, nowMs),
     uptime24h: uptimePct(downSec, nowMs - DAY, nowMs, createdMs),
     createdAt: m.createdAt.toISOString(),
+    owners,
   };
 }
 
@@ -93,6 +96,8 @@ async function requireMonitor(orgId: string, id: string): Promise<MonitorRow> {
   return m;
 }
 
+export { createPerson, deletePerson, listPeople } from "./owners";
+
 // ---------------------------------------------------------------------------
 // Monitors
 // ---------------------------------------------------------------------------
@@ -112,6 +117,7 @@ export async function listMonitors(orgId: string): Promise<MonitorsResponse> {
     activeWindows(orgId, now),
     prisma.wmSettings.findUnique({ where: { organizationId: orgId }, select: { slackWebhookEnc: true } }),
   ]);
+  const ownersByMonitor = await loadOwnersByMonitor(monitors.map((m) => m.id));
   const byMonitor = new Map<string, IncidentSpan[]>();
   for (const i of incidents) {
     const list = byMonitor.get(i.monitorId) ?? [];
@@ -126,7 +132,7 @@ export async function listMonitors(orgId: string): Promise<MonitorsResponse> {
   let downSecTotal = 0;
   const dtos = monitors.map((m) => {
     const spans = byMonitor.get(m.id) ?? [];
-    const dto = toMonitorDto(m, spans, allWindow || windowIds.has(m.id), nowMs);
+    const dto = toMonitorDto(m, spans, allWindow || windowIds.has(m.id), nowMs, ownersByMonitor.get(m.id) ?? []);
     if (m.status === "UP") summary.up++;
     else if (m.status === "DOWN") summary.down++;
     else if (m.status === "PAUSED") summary.paused++;
@@ -196,6 +202,8 @@ export async function createMonitors(orgId: string, userId: string, body: Partia
     }
   }
   if (!clean.length) return { created: 0, skipped };
+  // Checked before anything is created, so a missing owner table cannot leave half-done work behind.
+  const ownerIds = await resolveOwnerIds(orgId, body.ownerIds);
 
   const [existing, count] = await Promise.all([
     prisma.wmMonitor.findMany({ where: { organizationId: orgId, url: { in: clean } }, select: { url: true } }),
@@ -234,6 +242,10 @@ export async function createMonitors(orgId: string, userId: string, body: Partia
   if (rows.length) {
     const r = await prisma.wmMonitor.createMany({ data: rows, skipDuplicates: true });
     created = r.count;
+    if (created > 0 && ownerIds.length) {
+      const made = await prisma.wmMonitor.findMany({ where: { organizationId: orgId, url: { in: rows.map((r2) => r2.url as string) } }, select: { id: true } });
+      await setOwners(made.map((x) => x.id), ownerIds);
+    }
     if (created < rows.length) {
       for (let k = 0; k < rows.length - created; k++) skipped.push({ url: "", reason: "มีอยู่ในระบบแล้ว" });
     }
@@ -283,7 +295,7 @@ export async function getMonitorDetail(orgId: string, id: string): Promise<Monit
   const m = await requireMonitor(orgId, id);
   const now = new Date();
   const nowMs = now.getTime();
-  const [incidents, maintenance, lastCheck, domain] = await Promise.all([
+  const [incidents, maintenance, lastCheck, domain, ownersByMonitor] = await Promise.all([
     prisma.wmIncident.findMany({
       where: {
         monitorId: id,
@@ -299,13 +311,14 @@ export async function getMonitorDetail(orgId: string, id: string): Promise<Monit
     }),
     prisma.wmCheck.findFirst({ where: { monitorId: id }, orderBy: { checkedAt: "desc" }, select: { responseMs: true, httpStatus: true } }),
     loadDomain(id),
+    loadOwnersByMonitor([id]),
   ]);
   const spans = incidents.map(span);
   const createdMs = m.createdAt.getTime();
   const windows = MTBF_DAYS.map((days) => windowStats(spans, days, createdMs, nowMs));
   const inMaint = !!maintenance && maintenance.startsAt.getTime() <= nowMs;
   return {
-    monitor: toMonitorDto(m, spans.filter((s) => (s.resolvedAt ? s.resolvedAt.getTime() : nowMs) > nowMs - DAY), inMaint, nowMs),
+    monitor: toMonitorDto(m, spans.filter((s) => (s.resolvedAt ? s.resolvedAt.getTime() : nowMs) > nowMs - DAY), inMaint, nowMs, ownersByMonitor.get(id) ?? []),
     windows,
     last24h: windowStats(spans, 1, createdMs, nowMs),
     mtbf: windows.map((w) => ({
@@ -355,6 +368,7 @@ async function resumeMonitors(orgId: string, ids: string[]): Promise<number> {
 
 export async function updateMonitor(orgId: string, id: string, body: Partial<UpdateMonitorBody>): Promise<MonitorDto> {
   const m = await requireMonitor(orgId, id);
+  const ownerIds = body.ownerIds !== undefined ? await resolveOwnerIds(orgId, body.ownerIds) : null;
   const data: Record<string, unknown> = {};
   if (body.name !== undefined) {
     const name = str(body.name, 200);
@@ -402,13 +416,15 @@ export async function updateMonitor(orgId: string, id: string, body: Partial<Upd
     Object.assign(data, RESET_COUNTERS, { paused: false, status: "PENDING", statusSince: now, nextCheckAt: now });
   }
   const updated = Object.keys(data).length ? await prisma.wmMonitor.update({ where: { id }, data }) : m;
-  const [incidents, windows] = await Promise.all([
+  if (ownerIds) await setOwners([id], ownerIds);
+  const [incidents, windows, ownersByMonitor] = await Promise.all([
     prisma.wmIncident.findMany({
       where: { monitorId: id, OR: [{ resolvedAt: null }, { resolvedAt: { gt: new Date(now.getTime() - DAY) } }] },
     }),
     activeWindows(orgId, now),
+    loadOwnersByMonitor([id]),
   ]);
-  return toMonitorDto(updated, incidents.map(span), windows.some((w) => w.monitorId === null || w.monitorId === id), now.getTime());
+  return toMonitorDto(updated, incidents.map(span), windows.some((w) => w.monitorId === null || w.monitorId === id), now.getTime(), ownersByMonitor.get(id) ?? []);
 }
 
 async function deleteMonitors(orgId: string, ids: string[]): Promise<number> {
@@ -422,6 +438,7 @@ async function deleteMonitors(orgId: string, ids: string[]): Promise<number> {
     prisma.wmMonitor.deleteMany({ where: { organizationId: orgId, id: { in: owned } } }),
   ]);
   await dropDomainRows(owned);
+  await dropOwnerRows(owned);
   return owned.length;
 }
 

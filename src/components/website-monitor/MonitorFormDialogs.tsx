@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -11,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { intervalLabel } from "@/lib/website-monitor/format";
 import {
   INTERVAL_OPTIONS, TIMEOUT_OPTIONS,
-  type CreateMonitorsBody, type CreateMonitorsResponse, type MonitorDto, type UpdateMonitorBody,
+  type CreateMonitorsBody, type CreateMonitorsResponse, type MonitorDto, type PersonDto, type UpdateMonitorBody,
 } from "@/lib/website-monitor/types";
 import { API, Field, api, errMsg, selectCls } from "./shared";
 
@@ -57,6 +58,52 @@ function KeywordFields({ idp, keyword, mode, slow, onKeyword, onMode, onSlow }: 
   );
 }
 
+/** The people list for the owner picker; loaded each time the dialog opens. A failure just shows an empty list. */
+function usePeople(open: boolean): PersonDto[] | null {
+  const [people, setPeople] = useState<PersonDto[] | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    api<{ people: PersonDto[] }>(`${API}/people`)
+      .then((r) => { if (alive) setPeople(r.people); })
+      .catch(() => { if (alive) setPeople([]); });
+    return () => { alive = false; };
+  }, [open]);
+  return people;
+}
+
+function OwnerPicker({ idp, people, value, onChange }: { idp: string; people: PersonDto[] | null; value: string[]; onChange: (v: string[]) => void }) {
+  return (
+    <Field label="ผู้ดูแล (แท็กใน Slack)" htmlFor={`${idp}-owners`}>
+      {people === null ? (
+        <p className="text-xs text-gray-500">กำลังโหลด…</p>
+      ) : people.length === 0 ? (
+        <p className="text-xs text-gray-500">
+          ยังไม่มีผู้ดูแล เพิ่มได้ที่หน้า{" "}
+          <Link href="/website-monitor/settings" className="font-medium text-brand-navy underline">Settings</Link>
+        </p>
+      ) : (
+        <div id={`${idp}-owners`} className="flex flex-wrap gap-2" role="group" aria-label="ผู้ดูแล (แท็กใน Slack)">
+          {people.map((p) => {
+            const on = value.includes(p.id);
+            return (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => onChange(on ? value.filter((x) => x !== p.id) : [...value, p.id])}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition ${on ? "border-brand-navy bg-brand-navy text-white" : "border-gray-200 bg-brand-mist/60 text-brand-navy hover:bg-brand-mist"}`}
+              >
+                {p.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </Field>
+  );
+}
+
 function parseSlow(v: string): number | null {
   const n = Number(v);
   return v.trim() && Number.isFinite(n) && n > 0 ? Math.round(n) : null;
@@ -78,10 +125,13 @@ export function AddMonitorsDialog({ open, onOpenChange, defaults, onDone }: {
   const [slow, setSlow] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CreateMonitorsResponse | null>(null);
+  const [ownerIds, setOwnerIds] = useState<string[]>([]);
+  const people = usePeople(open);
 
   useEffect(() => {
     if (!open) return;
     setResult(null);
+    setOwnerIds([]);
     if (defaults) { setIntervalSec(defaults.intervalSec); setTimeoutMs(defaults.timeoutMs); }
   }, [open, defaults]);
 
@@ -93,6 +143,7 @@ export function AddMonitorsDialog({ open, onOpenChange, defaults, onDone }: {
       if (keyword.trim()) { body.keyword = keyword.trim(); body.keywordMode = mode; }
       const sl = parseSlow(slow);
       if (sl !== null) body.slowThresholdMs = sl;
+      if (ownerIds.length) body.ownerIds = ownerIds;
       const r = await api<CreateMonitorsResponse>(`${API}/monitors`, { method: "POST", json: body });
       toast.success(`เพิ่มแล้ว ${r.created} รายการ`);
       onDone();
@@ -126,6 +177,7 @@ export function AddMonitorsDialog({ open, onOpenChange, defaults, onDone }: {
             <Field label="Timeout" htmlFor="wm-add-to"><TimeoutSelect id="wm-add-to" value={timeoutMs} onChange={setTimeoutMs} /></Field>
           </div>
           <KeywordFields idp="wm-add" keyword={keyword} mode={mode} slow={slow} onKeyword={setKeyword} onMode={setMode} onSlow={setSlow} />
+          <OwnerPicker idp="wm-add" people={people} value={ownerIds} onChange={setOwnerIds} />
           {result ? (
             <div className="rounded-2xl bg-brand-mist/60 p-3 text-sm">
               <p className="font-medium text-brand-navy">เพิ่มแล้ว {result.created} รายการ ข้าม {result.skipped.length} รายการ</p>
@@ -164,7 +216,9 @@ export function EditMonitorDialog({ monitor, onOpenChange, onSaved }: {
   const [mode, setMode] = useState<Mode>("present");
   const [slow, setSlow] = useState("");
   const [notify, setNotify] = useState(true);
+  const [ownerIds, setOwnerIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const people = usePeople(monitor !== null);
 
   useEffect(() => {
     if (!monitor) return;
@@ -176,6 +230,7 @@ export function EditMonitorDialog({ monitor, onOpenChange, onSaved }: {
     setMode(monitor.keywordMode);
     setSlow(monitor.slowThresholdMs ? String(monitor.slowThresholdMs) : "");
     setNotify(monitor.notify);
+    setOwnerIds(monitor.owners.map((o) => o.id));
   }, [monitor]);
 
   async function submit() {
@@ -192,6 +247,7 @@ export function EditMonitorDialog({ monitor, onOpenChange, onSaved }: {
         keywordMode: mode,
         slowThresholdMs: parseSlow(slow),
         notify,
+        ownerIds,
       };
       await api(`${API}/monitors/${monitor.id}`, { method: "PATCH", json: body });
       toast.success("บันทึกแล้ว");
@@ -219,6 +275,7 @@ export function EditMonitorDialog({ monitor, onOpenChange, onSaved }: {
             <Field label="Timeout" htmlFor="wm-ed-to"><TimeoutSelect id="wm-ed-to" value={timeoutMs} onChange={setTimeoutMs} /></Field>
           </div>
           <KeywordFields idp="wm-ed" keyword={keyword} mode={mode} slow={slow} onKeyword={setKeyword} onMode={setMode} onSlow={setSlow} />
+          <OwnerPicker idp="wm-ed" people={people} value={ownerIds} onChange={setOwnerIds} />
           <label className="flex items-center justify-between gap-3 rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-sm text-brand-navy">
             แจ้งเตือนเมื่อเว็บนี้มีปัญหา
             <Switch checked={notify} onCheckedChange={setNotify} />

@@ -2796,3 +2796,27 @@ model WmDomain {
   @@map("wm_domains")
   @@schema("plans_seo_pipeline")
 }
+
+model WmPerson {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  slackMemberId  String
+  createdAt      DateTime @default(now())
+
+  @@unique([organizationId, slackMemberId])
+  @@index([organizationId])
+  @@map("wm_people")
+  @@schema("plans_seo_pipeline")
+}
+
+model WmMonitorOwner {
+  id        String @id @default(cuid())
+  monitorId String
+  personId  String
+
+  @@unique([monitorId, personId])
+  @@index([personId])
+  @@map("wm_monitor_owners")
+  @@schema("plans_seo_pipeline")
+}

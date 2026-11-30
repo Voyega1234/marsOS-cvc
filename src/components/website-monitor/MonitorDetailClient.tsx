@@ -254,6 +254,7 @@ export default function MonitorDetailClient({ id }: { id: string }) {
               <Row label="Slow threshold" value={m.slowThresholdMs ? `${m.slowThresholdMs} ms` : "–"} />
               <Row label="Alerts" value={m.notify ? "On" : "Off"} />
               <Row label="Timeout" value={`${m.timeoutMs / 1000} s`} />
+              <Row label="ผู้ดูแล" value={m.owners.length ? m.owners.map((o) => o.name).join(", ") : "ไม่ได้ตั้ง"} />
             </dl>
           </Panel>
           <Panel title="SSL certificate">

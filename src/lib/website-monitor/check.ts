@@ -32,6 +32,19 @@ export interface CheckResult {
 }
 
 const MAX_REDIRECTS = 5;
+
+/**
+ * A bot-protection layer in front of the site answered instead of the site (the site itself is up for real visitors,
+ * the monitor is simply not a browser). Returns the note to show, or null when the response is not such a block page.
+ *   Cloudflare: 403/503 with "cf-mitigated: challenge".
+ *   DataDome:   403 with "x-datadome: protected" and the block marker "x-dd-b" (a 403 from the site itself has no "x-dd-b").
+ */
+export function botChallenge(status: number, headers: Record<string, string | string[] | undefined>): string | null {
+  const h = (name: string) => String(headers[name] ?? "").toLowerCase();
+  if ((status === 403 || status === 503) && h("cf-mitigated") === "challenge") return "Cloudflare bot challenge";
+  if (status === 403 && h("x-datadome") === "protected" && h("x-dd-b") !== "") return "DataDome bot challenge";
+  return null;
+}
 const MAX_BODY_BYTES = 512 * 1024;
 
 // ---------------------------------------------------------------------------
@@ -331,13 +344,13 @@ export async function runCheck(target: CheckTarget): Promise<CheckResult> {
       }
 
       const status = res.status;
-      const challenge =
-        (status === 403 || status === 503) && String(res.headers["cf-mitigated"] || "").toLowerCase() === "challenge";
+      const challengeNote = botChallenge(status, res.headers);
+      const challenge = challengeNote !== null;
       let ok = status < 400;
       let note: string | null = null;
       if (challenge) {
         ok = true;
-        note = "Cloudflare bot challenge";
+        note = challengeNote;
       }
       if (!ok) {
         return {

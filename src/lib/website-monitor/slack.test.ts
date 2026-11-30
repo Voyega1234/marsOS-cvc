@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isBlockedAddress } from "./check";
-import { messageFor } from "./slack";
+import { downMeaning, messageFor, normalizeSlackMemberId } from "./slack";
 import { sqlUtc } from "./util";
 
 test("Slack text from a monitor is escaped, the app link is not", () => {
@@ -36,4 +36,98 @@ test("Domain expiry text: days left, and a different line once it has expired", 
   assert.match(one, /expires in 1 day \(/);
   const gone = messageFor({ type: "domain", domain: "shop.example", daysLeft: -2, expiresAt: new Date("2026-01-15T07:05:09Z") }, monitor, null);
   assert.match(gone, /Domain shop\.example expired on 2026-01-15 14:05:09 \(Asia\/Bangkok\)/);
+});
+
+test("normalizeSlackMemberId accepts the usual spellings and rejects the rest", () => {
+  assert.equal(normalizeSlackMemberId("U012ABCDEF"), "U012ABCDEF");
+  assert.equal(normalizeSlackMemberId("  @U012ABCDEF "), "U012ABCDEF");
+  assert.equal(normalizeSlackMemberId("<@u012abcdef>"), "U012ABCDEF");
+  assert.equal(normalizeSlackMemberId("W0123456"), "W0123456");
+  assert.equal(normalizeSlackMemberId("C012ABCDEF"), null);
+  assert.equal(normalizeSlackMemberId("U01"), null);
+  assert.equal(normalizeSlackMemberId("somchai@example.com"), null);
+  assert.equal(normalizeSlackMemberId("<!channel>"), null);
+  assert.equal(normalizeSlackMemberId(""), null);
+});
+
+test("messageFor tags the owners and addresses them by name, before the link", () => {
+  const monitor = { id: "m1", name: "Shop", url: "https://shop.example" };
+  const event = { type: "up", durationSec: 120 } as const;
+  const plain = messageFor(event, monitor, "mars.example.com");
+  assert.equal(messageFor(event, monitor, "mars.example.com", []), plain);
+
+  const one = messageFor(event, monitor, "mars.example.com", [{ memberId: "U012ABCDEF", name: "กิ๊ก" }]).split("\n");
+  assert.equal(one[one.length - 2], "<@U012ABCDEF> พี่กิ๊กค้าบ");
+  assert.match(one[one.length - 1], /Open in Mars/);
+
+  // Repeats and invalid ids are dropped; a name that already starts with "พี่" or "คุณ" is used as typed.
+  const many = messageFor(event, monitor, null, [
+    { memberId: "U012ABCDEF", name: "กิ๊ก" },
+    { memberId: "<@u012abcdef>", name: "กิ๊กอีกคน" },
+    { memberId: "bad id", name: "ไม่มีตัวตน" },
+    { memberId: "W0123456", name: "พี่บอย" },
+    { memberId: "U0PREFIX01", name: "คุณเอ" },
+  ]).split("\n");
+  assert.equal(many[many.length - 1], "<@U012ABCDEF> พี่กิ๊ก <@W0123456> พี่บอย <@U0PREFIX01> คุณเอค้าบ");
+
+  // A name in Latin letters is set apart with spaces; a Thai name is not.
+  const latin = messageFor(event, monitor, null, [{ memberId: "U06CAFEQ621", name: "Giggs" }]).split("\n");
+  assert.equal(latin[latin.length - 1], "<@U06CAFEQ621> พี่ Giggs ค้าบ");
+  const mixed = messageFor(event, monitor, null, [
+    { memberId: "U06CAFEQ621", name: "Giggs" },
+    { memberId: "U012ABCDEF", name: "กิ๊ก" },
+  ]).split("\n");
+  assert.equal(mixed[mixed.length - 1], "<@U06CAFEQ621> พี่ Giggs <@U012ABCDEF> พี่กิ๊กค้าบ");
+
+  // A name is typed by a user: it cannot smuggle in a channel-wide tag or a link.
+  const sneaky = messageFor(event, monitor, null, [{ memberId: "U012ABCDEF", name: "<!channel>" }]);
+  assert.match(sneaky, /<@U012ABCDEF> พี่&lt;!channel&gt;ค้าบ$/);
+  assert.ok(!sneaky.includes("<!channel>"));
+
+  assert.equal(messageFor(event, monitor, null, [{ memberId: "nope", name: "x" }]), messageFor(event, monitor, null));
+  const down = messageFor({ type: "down", cause: "timeout", detail: "x", httpStatus: null, since: new Date("2026-01-01T07:05:09Z") }, monitor, null, [{ memberId: "U012ABCDEF", name: "กิ๊ก" }]);
+  assert.match(down, /Since: .*\n<@U012ABCDEF> พี่กิ๊กค้าบ$/);
+});
+
+test("downMeaning follows the owner's status table", () => {
+  const warn = [401, 403, 429];
+  for (const s of warn) assert.equal(downMeaning("http_4xx", s).level, "warn", `status ${s}`);
+  assert.match(downMeaning("http_4xx", 403).text ?? "", /ไฟร์วอลล์บล็อก/);
+  assert.match(downMeaning("http_4xx", 429).text ?? "", /ยิงถี่เกินไป/);
+  assert.deepEqual(downMeaning("http_4xx", 404), { level: "down", text: "ไม่พบหน้า" });
+  assert.match(downMeaning("http_5xx", 500).text ?? "", /PHP หรือฐานข้อมูล/);
+  for (const s of [502, 503, 504]) assert.match(downMeaning("http_5xx", s).text ?? "", /server ล่ม/, `status ${s}`);
+  for (const s of [520, 521, 522, 523, 524, 525, 526]) assert.match(downMeaning("http_5xx", s).text ?? "", /Cloudflare/, `status ${s}`);
+  assert.match(downMeaning("http_5xx", 507).text ?? "", /5xx/);
+  assert.match(downMeaning("http_4xx", 418).text ?? "", /4xx/);
+  for (const c of ["timeout", "dns", "refused", "reset", "tls"] as const) {
+    const m = downMeaning(c, null);
+    assert.equal(m.level, "down", c);
+    assert.match(m.text ?? "", /^ไม่มีรหัสตอบกลับ/, c);
+  }
+  assert.match(downMeaning("keyword", 200).text ?? "", /keyword/);
+  // A redirect failure carries the 3xx status of the last hop: the cause decides, not the status.
+  assert.match(downMeaning("redirect", 301).text ?? "", /redirect/);
+  assert.deepEqual(downMeaning("unknown", null), { level: "down", text: null });
+});
+
+test("DOWN message says what the problem is; 401, 403 and 429 are yellow, the rest red", () => {
+  const monitor = { id: "m1", name: "Shop", url: "https://shop.example/" };
+  const since = new Date("2026-01-01T07:05:09Z");
+  const blocked = messageFor({ type: "down", cause: "http_4xx", detail: "HTTP 403 (Forbidden)", httpStatus: 403, since }, monitor, null);
+  assert.deepEqual(blocked.split("\n"), [
+    ":large_yellow_circle: *WARNING* Shop (https://shop.example/)",
+    "Cause: HTTP 403 (Forbidden)",
+    "อาการ: เว็บยังทำงานอยู่ แต่ติดสิทธิ์ หรือโดนไฟร์วอลล์บล็อก",
+    "Since: 2026-01-01 14:05:09 (Asia/Bangkok)",
+  ]);
+  const gateway = messageFor({ type: "down", cause: "http_5xx", detail: "HTTP 502 (Bad Gateway)", httpStatus: 502, since }, monitor, null);
+  assert.deepEqual(gateway.split("\n"), [
+    ":red_circle: *DOWN* Shop (https://shop.example/)",
+    "Cause: HTTP 502 (Bad Gateway)",
+    "อาการ: server ล่ม รับโหลดไม่ไหว หรือ timeout",
+    "Since: 2026-01-01 14:05:09 (Asia/Bangkok)",
+  ]);
+  const odd = messageFor({ type: "down", cause: "unknown", detail: "Unexpected error", httpStatus: null, since }, monitor, null);
+  assert.equal(odd.split("\n").length, 3);
 });

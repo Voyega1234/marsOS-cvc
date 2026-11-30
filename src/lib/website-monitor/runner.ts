@@ -9,7 +9,8 @@ import { decrypt } from "@/lib/crypto";
 import { runCheck, type CheckResult } from "./check";
 import { applyResult, type MonitorState, type WmEvent } from "./engine";
 import { daysLeft, expiryStage, lookupDomain, shouldAlert } from "./domain";
-import { isSlackWebhook, messageFor, postSlack } from "./slack";
+import { loadMentions } from "./owners";
+import { isSlackWebhook, messageFor, postSlack, type SlackMention } from "./slack";
 import type { MonitorStatus } from "./types";
 import { sqlUtc } from "./util";
 
@@ -261,6 +262,15 @@ async function sendSlack(
     else byOrg.set(job.m.organizationId, [job]);
   }
 
+  // Who to tag, per monitor: one lookup for the whole run. Any failure only means the alerts go out without a mention.
+  let mentionsByMonitor = new Map<string, SlackMention[]>();
+  try {
+    const ids = Array.from(new Set(Array.from(byOrg.values()).flatMap((l) => l.map((j) => j.m.id))));
+    mentionsByMonitor = await loadMentions(ids);
+  } catch (e) {
+    console.warn("[website-monitor] Could not load the owners to tag, sending without mentions:", e instanceof Error ? e.message : e);
+  }
+
   for (const [orgId, list] of Array.from(byOrg.entries())) {
     let url: string | null = null;
     try {
@@ -278,7 +288,7 @@ async function sendSlack(
       if (i > 0) await pause(1100);
       const chunk = list.slice(i, i + SLACK_CHUNK);
       try {
-        const res = await postSlack(url, chunk.map((j) => messageFor(j.event, j.m, appUrl)).join("\n\n"));
+        const res = await postSlack(url, chunk.map((j) => messageFor(j.event, j.m, appUrl, mentionsByMonitor.get(j.m.id) ?? [])).join("\n\n"));
         if (!res.ok) {
           console.warn(`[website-monitor] Slack message (${chunk.length} event(s)) failed: ${res.error}`);
           continue;

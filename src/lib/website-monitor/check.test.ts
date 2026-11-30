@@ -1,7 +1,7 @@
 /** Run: npx tsx --test src/lib/website-monitor/check.test.ts (no network: only IP literals and localhost are used) */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyError, describeHttp, isBlockedAddress, runCheck } from "./check";
+import { botChallenge, classifyError, describeHttp, isBlockedAddress, runCheck } from "./check";
 
 test("isBlockedAddress blocks private, loopback, link-local and metadata addresses", () => {
   for (const ip of [
@@ -51,4 +51,16 @@ test("runCheck refuses blocked IP literals and localhost without connecting", as
     assert.equal(r.ok, false, url);
     assert.equal(r.cause, "blocked_target", url);
   }
+});
+
+test("botChallenge recognises a block page of a bot-protection layer, not a real 403", () => {
+  assert.equal(botChallenge(403, { "cf-mitigated": "challenge" }), "Cloudflare bot challenge");
+  assert.equal(botChallenge(503, { "cf-mitigated": "Challenge" }), "Cloudflare bot challenge");
+  assert.equal(botChallenge(403, { "x-datadome": "protected", "x-dd-b": "1" }), "DataDome bot challenge");
+  // A site behind DataDome that answers 403 by itself carries no block marker: still a real failure.
+  assert.equal(botChallenge(403, { "x-datadome": "protected" }), null);
+  assert.equal(botChallenge(500, { "x-datadome": "protected", "x-dd-b": "1" }), null);
+  assert.equal(botChallenge(404, { "cf-mitigated": "challenge" }), null);
+  assert.equal(botChallenge(403, {}), null);
+  assert.equal(botChallenge(200, { "x-datadome": "protected" }), null);
 });

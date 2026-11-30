@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Chip, EmptyState, PageHeader, Panel } from "@/components/ds";
-import type { MaintenanceDto, MonitorsResponse, SettingsDto } from "@/lib/website-monitor/types";
+import type { MaintenanceDto, MonitorsResponse, PersonDto, SettingsDto } from "@/lib/website-monitor/types";
 import { IntervalSelect, TimeoutSelect } from "./MonitorFormDialogs";
 import {
   API, ConfirmDialog, Field, LoadError, LoadingBlock, StorageMissingNotice,
@@ -143,6 +143,8 @@ export default function SettingsClient() {
         </Panel>
       </div>
 
+      <PeopleSection />
+
       <MaintenanceSection />
 
       <ConfirmDialog
@@ -164,6 +166,101 @@ function Toggle({ label, checked, onChange, disabled }: { label: string; checked
       {label}
       <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </label>
+  );
+}
+
+/* ───────── people tagged in Slack ───────── */
+
+function PeopleSection() {
+  const list = useApiData<{ people: PersonDto[] }>(`${API}/people`);
+  const [name, setName] = useState("");
+  const [memberId, setMemberId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+
+  async function add() {
+    if (!name.trim() || !memberId.trim()) { toast.error("กรุณากรอกชื่อและ Slack Member ID"); return; }
+    setBusy(true);
+    try {
+      await api(`${API}/people`, { method: "POST", json: { name: name.trim(), slackMemberId: memberId.trim() } });
+      toast.success("เพิ่มผู้ดูแลแล้ว");
+      setName(""); setMemberId("");
+      await list.reload();
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(id: string) {
+    setBusy(true);
+    try {
+      await api(`${API}/people/${id}`, { method: "DELETE" });
+      toast.success("ลบแล้ว");
+      setDeleteId(null);
+      await list.reload();
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const people = list.data?.people ?? [];
+
+  return (
+    <Panel
+      title="ผู้ดูแล (แท็กใน Slack)"
+      subtitle="เพิ่มคนที่ดูแลเว็บ แล้วเลือกให้แต่ละ monitor ระบบจะแท็กคนนั้นในข้อความแจ้งเตือน หา Member ID ได้ที่ Slack: เปิดโปรไฟล์ของคนนั้น กดปุ่มสามจุด แล้วเลือก Copy member ID (ขึ้นต้นด้วย U) คนที่ถูกแท็กต้องอยู่ใน channel ที่รับแจ้งเตือน"
+      className="mt-4"
+    >
+      <div className="mt-3 grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+        <div>
+          {list.loading && !list.data ? (
+            <LoadingBlock />
+          ) : list.error && !list.data ? (
+            <p className="text-sm text-gray-500">{list.error}</p>
+          ) : people.length === 0 ? (
+            <EmptyState title="ยังไม่มีผู้ดูแล" className="py-6" />
+          ) : (
+            <ul className="grid gap-2">
+              {people.map((p) => (
+                <li key={p.id} className="flex items-start justify-between gap-3 rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-sm">
+                  <div className="min-w-0">
+                    <div className="font-medium text-brand-navy">{p.name}</div>
+                    <div className="break-all text-xs text-gray-500">{p.slackMemberId}</div>
+                    <div className="text-xs text-gray-500">ดูแล {p.monitorCount} monitor</div>
+                  </div>
+                  <Button variant="outline" size="sm" className="shrink-0" disabled={busy} onClick={() => setDeleteId(p.id)}>ลบ</Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="grid content-start gap-3">
+          <Field label="ชื่อ" htmlFor="wm-pp-name"><Input id="wm-pp-name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></Field>
+          <Field label="Slack Member ID" htmlFor="wm-pp-id">
+            <Input id="wm-pp-id" value={memberId} maxLength={40} autoComplete="off" onChange={(e) => setMemberId(e.target.value)} placeholder="U012ABCDEF" />
+          </Field>
+          <div>
+            <Button disabled={busy} onClick={add}>
+              {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}เพิ่ม
+            </Button>
+          </div>
+        </div>
+      </div>
+      <ConfirmDialog
+        open={deleteId !== null}
+        onOpenChange={(v) => { if (!v) setDeleteId(null); }}
+        title="ลบผู้ดูแล"
+        description="จะเอาคนนี้ออกจากทุก monitor และไม่ถูกแท็กในข้อความแจ้งเตือนอีก"
+        confirmLabel="ลบ"
+        busy={busy}
+        onConfirm={() => deleteId && remove(deleteId)}
+      />
+    </Panel>
   );
 }
 
