@@ -97,9 +97,22 @@ function ownerLine(mentions: SlackMention[]): string | null {
   return `${parts.join(" ")}${lastName && latin.test(lastName[lastName.length - 1]) ? " " : ""}ค้าบ`;
 }
 
+const MEANING_REFUSED = "เว็บยังทำงานอยู่ แต่ติดสิทธิ์ หรือโดนไฟร์วอลล์บล็อก";
+const MEANING_RATE_LIMITED = "เว็บยังทำงานอยู่ แต่จำกัดจำนวนคำขอ (ยิงถี่เกินไป)";
+
+/** What a refused check means (the yellow rows of the owner's status table), for the "blocked" warning. */
+export function blockedMeaning(httpStatus: number | null): string {
+  if (httpStatus === 429) return MEANING_RATE_LIMITED;
+  if (httpStatus === 401 || httpStatus === 403) return MEANING_REFUSED;
+  return "เว็บยังทำงานอยู่ แต่ระบบกันบอตของเว็บบล็อกตัวตรวจ";
+}
+
 /**
  * What a failed check means, in plain words, following the status table the owner gave on 2026-11-30.
  * level "warn" = the site itself still answers but refuses the monitor (401, 403, 429): shown yellow, not red.
+ * Since 2026-11-30 the checker passes those three statuses with a note (blockedNote in check.ts) and they are
+ * reported by the "blocked" event instead, so they no longer reach this function from a live check; the branch
+ * stays for incidents opened before that change.
  * text null = nothing useful to add beyond the cause line.
  */
 export function downMeaning(cause: CauseCode, httpStatus: number | null): { level: "warn" | "down"; text: string | null } {
@@ -129,8 +142,8 @@ export function downMeaning(cause: CauseCode, httpStatus: number | null): { leve
       return down(null);
   }
   const s = httpStatus ?? 0;
-  if (s === 401 || s === 403) return warn("เว็บยังทำงานอยู่ แต่ติดสิทธิ์ หรือโดนไฟร์วอลล์บล็อก");
-  if (s === 429) return warn("เว็บยังทำงานอยู่ แต่จำกัดจำนวนคำขอ (ยิงถี่เกินไป)");
+  if (s === 401 || s === 403) return warn(MEANING_REFUSED);
+  if (s === 429) return warn(MEANING_RATE_LIMITED);
   if (s === 404 || s === 410) return down("ไม่พบหน้า");
   if (s === 500) return down("ระบบหลังบ้าน error เช่น PHP หรือฐานข้อมูล");
   if (s === 502 || s === 503 || s === 504) return down("server ล่ม รับโหลดไม่ไหว หรือ timeout");
@@ -160,6 +173,15 @@ export function messageFor(
       lines.push(`Since: ${formatBangkok(event.since)}`);
       break;
     }
+    case "blocked":
+      lines = [
+        `:large_yellow_circle: *WARNING* ${head}`,
+        `Cause: ${esc(event.detail)}`,
+        `อาการ: ${blockedMeaning(event.httpStatus)}`,
+        "Mars ยังนับว่าเว็บ Up แต่ตรวจหน้าเว็บจริงไม่ได้ จนกว่าผู้ดูแลเว็บจะอนุญาต User-Agent MarsWebsiteMonitor/1.0",
+        `Since: ${formatBangkok(event.since)}`,
+      ];
+      break;
     case "up":
       lines = [`:large_green_circle: *UP* ${head}`, `Down for ${formatDuration(event.durationSec)}`];
       break;

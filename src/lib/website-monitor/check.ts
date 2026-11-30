@@ -26,7 +26,7 @@ export interface CheckResult {
   cause: CauseCode | null;
   /** Human text of the failure, or null when the check passed. */
   detail: string | null;
-  /** A warning on a passing check, for example "Cloudflare bot challenge". */
+  /** A warning on a passing check, for example "Cloudflare bot challenge" or "Monitor blocked: HTTP 403 (Forbidden), server cloudflare". */
   note: string | null;
   ssl: { expiresAt: Date; issuer: string | null } | null;
 }
@@ -44,6 +44,26 @@ export function botChallenge(status: number, headers: Record<string, string | st
   if ((status === 403 || status === 503) && h("cf-mitigated") === "challenge") return "Cloudflare bot challenge";
   if (status === 403 && h("x-datadome") === "protected" && h("x-dd-b") !== "") return "DataDome bot challenge";
   return null;
+}
+
+/**
+ * The site answered, but it refuses the monitor instead of serving the page: a bot challenge, or 401, 403 or 429
+ * (the owner's status table, 2026-11-30: "the site still works, but access is denied or a firewall blocks it").
+ * Such a check passes with this note, so a site that works for visitors is never shown as Down because of its protection
+ * (owner's order, 2026-11-30, after goodmoneybygsb.com was shown Down while it worked in a browser).
+ * The note names the status and the "server" header, so the source of the refusal can be told from the screen.
+ * Known blind spot: a 401 or 403 that every visitor gets too (suspended hosting, missing index page) passes as well.
+ * Returns null for every other response.
+ */
+export function blockedNote(status: number, headers: Record<string, string | string[] | undefined>): string | null {
+  const challenge = botChallenge(status, headers);
+  if (challenge) return challenge;
+  if (status !== 401 && status !== 403 && status !== 429) return null;
+  const server = String(headers["server"] ?? "")
+    .replace(/[^A-Za-z0-9._/ -]/g, "")
+    .trim()
+    .slice(0, 40);
+  return `Monitor blocked: ${describeHttp(status)}${server ? `, server ${server}` : ""}`;
 }
 const MAX_BODY_BYTES = 512 * 1024;
 
@@ -344,15 +364,9 @@ export async function runCheck(target: CheckTarget): Promise<CheckResult> {
       }
 
       const status = res.status;
-      const challengeNote = botChallenge(status, res.headers);
-      const challenge = challengeNote !== null;
-      let ok = status < 400;
-      let note: string | null = null;
-      if (challenge) {
-        ok = true;
-        note = challengeNote;
-      }
-      if (!ok) {
+      // A refusal aimed at the monitor passes with a note. Its body is a block page, not the site's page, so the keyword is not checked.
+      const note = blockedNote(status, res.headers);
+      if (status >= 400 && note === null) {
         return {
           ok: false,
           httpStatus: status,
@@ -363,7 +377,7 @@ export async function runCheck(target: CheckTarget): Promise<CheckResult> {
           ssl: res.ssl,
         };
       }
-      if (wantKeyword && !challenge && res.body !== null) {
+      if (wantKeyword && note === null && res.body !== null) {
         const found = res.body.toLowerCase().includes((target.keyword as string).toLowerCase());
         const bad = target.keywordMode === "absent" ? found : !found;
         if (bad) {

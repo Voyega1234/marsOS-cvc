@@ -223,6 +223,9 @@ export function StatusDot({ status, className }: { status: MonitorStatus; classN
 
 export const STATUS_TONE: Record<MonitorStatus, ChipTone> = { UP: "ok", DOWN: "bad", PAUSED: "muted", PENDING: "warn" };
 
+/** Explains the "Blocked" chip: the monitor is Up, but its last check was refused by the site (see blockedNote in check.ts). */
+export const BLOCKED_HINT = "เว็บตอบกลับ แต่บล็อกตัวตรวจของ Mars จึงยืนยันได้แค่ว่าเว็บยังตอบ ไม่ได้ยืนยันว่าหน้าเว็บใช้งานได้";
+
 /** "Up 25d", "Down 3m", "Paused", "Pending first check". */
 export function statusText(status: MonitorStatus, statusSince: string, verbs = { up: "Up", down: "Down" }): string {
   if (status === "PAUSED") return "Paused";

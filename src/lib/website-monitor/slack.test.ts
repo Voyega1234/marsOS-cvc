@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isBlockedAddress } from "./check";
-import { downMeaning, messageFor, normalizeSlackMemberId } from "./slack";
+import { blockedMeaning, downMeaning, messageFor, normalizeSlackMemberId } from "./slack";
 import { sqlUtc } from "./util";
 
 test("Slack text from a monitor is escaped, the app link is not", () => {
@@ -130,4 +130,32 @@ test("DOWN message says what the problem is; 401, 403 and 429 are yellow, the re
   ]);
   const odd = messageFor({ type: "down", cause: "unknown", detail: "Unexpected error", httpStatus: null, since }, monitor, null);
   assert.equal(odd.split("\n").length, 3);
+});
+
+test("blocked warning: yellow, says the site is still counted as Up, text follows the status", () => {
+  const monitor = { id: "m1", name: "Shop <b>", url: "https://shop.example/" };
+  const since = new Date("2026-01-01T07:05:09Z");
+  const text = messageFor(
+    { type: "blocked", detail: "Monitor blocked: HTTP 403 (Forbidden), server <x>", httpStatus: 403, since },
+    monitor,
+    "mars.example.com",
+    [{ memberId: "U0TESTTEST1", name: "กิ๊ก" }],
+  );
+  const lines = text.split("\n");
+  assert.equal(lines[0], ":large_yellow_circle: *WARNING* Shop &lt;b&gt; (https://shop.example/)");
+  assert.equal(lines[1], "Cause: Monitor blocked: HTTP 403 (Forbidden), server &lt;x&gt;");
+  assert.equal(lines[2], "อาการ: เว็บยังทำงานอยู่ แต่ติดสิทธิ์ หรือโดนไฟร์วอลล์บล็อก");
+  assert.match(lines[3], /ยังนับว่าเว็บ Up/);
+  assert.match(lines[3], /MarsWebsiteMonitor\/1\.0/);
+  assert.equal(lines[4], "Since: 2026-01-01 14:05:09 (Asia/Bangkok)");
+  assert.equal(lines[5], "<@U0TESTTEST1> พี่กิ๊กค้าบ");
+  assert.equal(lines[6], "<https://mars.example.com/website-monitor/m1|Open in Mars>");
+  assert.doesNotMatch(text, /DOWN/);
+
+  assert.equal(blockedMeaning(401), blockedMeaning(403));
+  assert.match(blockedMeaning(429), /ยิงถี่เกินไป/);
+  assert.match(blockedMeaning(503), /ระบบกันบอต/);
+  assert.match(blockedMeaning(null), /ระบบกันบอต/);
+  const rate = messageFor({ type: "blocked", detail: "Monitor blocked: HTTP 429 (Too Many Requests)", httpStatus: 429, since }, monitor, null);
+  assert.match(rate, /อาการ: เว็บยังทำงานอยู่ แต่จำกัดจำนวนคำขอ \(ยิงถี่เกินไป\)/);
 });

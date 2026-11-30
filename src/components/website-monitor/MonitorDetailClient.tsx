@@ -12,7 +12,7 @@ import { daysUntil, formatDuration, formatUptime, intervalLabel } from "@/lib/we
 import type { MonitorDetailResponse, ResponseSeriesResponse, UpdateMonitorBody, UptimeWindow } from "@/lib/website-monitor/types";
 import { EditMonitorDialog } from "./MonitorFormDialogs";
 import {
-  API, BackLink, ConfirmDialog, HourStrip, LoadError, LoadingBlock, StatusChip, StorageMissingNotice,
+  API, BLOCKED_HINT, BackLink, ConfirmDialog, HourStrip, LoadError, LoadingBlock, StatusChip, StorageMissingNotice,
   api, errMsg, fmtDate, fmtDateTime, statusText, useApiData,
 } from "./shared";
 
@@ -143,6 +143,7 @@ export default function MonitorDetailClient({ id }: { id: string }) {
             </a>
             <StatusChip status={m.status}>{statusText(m.status, m.statusSince, { up: "Up for", down: "Down for" })}</StatusChip>
             {m.inMaintenance ? <Chip tone="warn">Maintenance</Chip> : null}
+            {m.status === "UP" && m.lastNote ? <Chip tone="warn" title={BLOCKED_HINT}>Blocked</Chip> : null}
             <span className="text-xs text-gray-500">Last check {fmtDateTime(m.lastCheckedAt)} · every {intervalLabel(m.intervalSec)}</span>
           </span>
         }
@@ -160,7 +161,12 @@ export default function MonitorDetailClient({ id }: { id: string }) {
       />
 
       <div className="grid gap-3 md:grid-cols-3">
-        <KpiTile label="Current status" value={m.status === "UP" ? "Up" : m.status === "DOWN" ? "Down" : m.status === "PAUSED" ? "Paused" : "Pending"} hint={statusText(m.status, m.statusSince, { up: "Up for", down: "Down for" })} />
+        <KpiTile
+          label="Current status"
+          value={m.status === "UP" ? "Up" : m.status === "DOWN" ? "Down" : m.status === "PAUSED" ? "Paused" : "Pending"}
+          hint={statusText(m.status, m.statusSince, { up: "Up for", down: "Down for" })}
+          footer={m.status === "UP" && m.lastNote ? <div className="text-xs text-gray-500">{m.lastNote}. {BLOCKED_HINT}</div> : undefined}
+        />
         <KpiTile
           label="Last check"
           value={lastResponseMs === null ? "–" : `${lastResponseMs} ms`}

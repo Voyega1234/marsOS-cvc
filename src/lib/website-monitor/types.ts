@@ -60,7 +60,7 @@ export interface MonitorDto {
   slowThresholdMs: number | null;
   notify: boolean;
   lastCheckedAt: string | null;
-  /** Human text of the last failure or warning (for example "Bot challenge"), or null. */
+  /** While DOWN: human text of the failure. While UP: the note of a check that passed although the site refused the monitor (for example "Monitor blocked: HTTP 403 (Forbidden), server cloudflare"). Otherwise null. */
   lastNote: string | null;
   sslExpiresAt: string | null;
   inMaintenance: boolean;

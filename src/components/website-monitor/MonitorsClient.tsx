@@ -10,7 +10,7 @@ import { formatDuration, formatUptime, intervalLabel } from "@/lib/website-monit
 import type { BulkActionBody, MonitorDto, MonitorsResponse, SettingsDto, UpdateMonitorBody } from "@/lib/website-monitor/types";
 import { AddMonitorsDialog, EditMonitorDialog } from "./MonitorFormDialogs";
 import {
-  API, ConfirmDialog, HourStrip, LoadError, LoadingBlock, StatusDot, StorageMissingNotice,
+  API, BLOCKED_HINT, ConfirmDialog, HourStrip, LoadError, LoadingBlock, StatusDot, StorageMissingNotice,
   api, errMsg, selectCls, statusText, useApiData,
 } from "./shared";
 
@@ -274,9 +274,11 @@ function MonitorRow({ m, ticked, busy, onTick, onPause, onEdit, onDelete }: {
           <StatusDot status={m.status} />
           <Link href={`/website-monitor/${m.id}`} className="truncate text-sm font-medium text-brand-navy hover:underline">{m.name}</Link>
           {m.inMaintenance ? <Chip tone="warn">Maintenance</Chip> : null}
+          {m.status === "UP" && m.lastNote ? <Chip tone="warn" title={BLOCKED_HINT}>Blocked</Chip> : null}
         </div>
         <div className="truncate pl-[18px] text-xs text-gray-500">{m.url}</div>
         {m.status === "DOWN" && m.lastNote ? <div className="truncate pl-[18px] text-xs text-red-600">{m.lastNote}</div> : null}
+        {m.status === "UP" && m.lastNote ? <div className="truncate pl-[18px] text-xs text-gray-500" title={m.lastNote}>{m.lastNote}</div> : null}
       </div>
       <div className="col-start-3 row-start-1 flex items-center justify-end gap-0.5 lg:col-start-7">
         <Button size="icon" variant="ghost" className="h-8 w-8" disabled={busy} aria-label={paused ? "Resume" : "Pause"} title={paused ? "Resume" : "Pause"} onClick={onPause}>

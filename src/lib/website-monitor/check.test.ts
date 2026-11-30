@@ -1,7 +1,7 @@
 /** Run: npx tsx --test src/lib/website-monitor/check.test.ts (no network: only IP literals and localhost are used) */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { botChallenge, classifyError, describeHttp, isBlockedAddress, runCheck } from "./check";
+import { blockedNote, botChallenge, classifyError, describeHttp, isBlockedAddress, runCheck } from "./check";
 
 test("isBlockedAddress blocks private, loopback, link-local and metadata addresses", () => {
   for (const ip of [
@@ -63,4 +63,21 @@ test("botChallenge recognises a block page of a bot-protection layer, not a real
   assert.equal(botChallenge(404, { "cf-mitigated": "challenge" }), null);
   assert.equal(botChallenge(403, {}), null);
   assert.equal(botChallenge(200, { "x-datadome": "protected" }), null);
+});
+
+test("blockedNote: a site that answers 401, 403 or 429 refuses the monitor, it is not down", () => {
+  // The case that started this rule: Cloudflare answers the monitor a plain 403, with no challenge header.
+  assert.equal(blockedNote(403, { server: "cloudflare" }), "Monitor blocked: HTTP 403 (Forbidden), server cloudflare");
+  assert.equal(blockedNote(403, {}), "Monitor blocked: HTTP 403 (Forbidden)");
+  assert.equal(blockedNote(401, { server: "nginx/1.24.0" }), "Monitor blocked: HTTP 401 (Unauthorized), server nginx/1.24.0");
+  assert.equal(blockedNote(429, { server: ["a", "b"] }), "Monitor blocked: HTTP 429 (Too Many Requests), server ab");
+  // A recognised challenge keeps its own note.
+  assert.equal(blockedNote(403, { "cf-mitigated": "challenge", server: "cloudflare" }), "Cloudflare bot challenge");
+  assert.equal(blockedNote(503, { "cf-mitigated": "challenge" }), "Cloudflare bot challenge");
+  // The server header comes from the checked site: markup is stripped and the length is capped.
+  assert.equal(blockedNote(403, { server: "<b>x</b>&y" }), "Monitor blocked: HTTP 403 (Forbidden), server bx/by");
+  assert.equal(blockedNote(403, { server: "s".repeat(200) }), `Monitor blocked: HTTP 403 (Forbidden), server ${"s".repeat(40)}`);
+  // Everything else is judged as before: real failures stay failures, a normal page carries no note.
+  for (const s of [400, 404, 410, 500, 502, 503, 520, 522]) assert.equal(blockedNote(s, { server: "cloudflare" }), null, `status ${s}`);
+  for (const s of [200, 204, 301]) assert.equal(blockedNote(s, { server: "cloudflare" }), null, `status ${s}`);
 });

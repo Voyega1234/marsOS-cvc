@@ -115,3 +115,49 @@ test("SSL stages 30/14/7 fire once each and reset after renewal", () => {
   assert.equal(st.sslAlertStage, null);
   assert.equal(fire(80, 30).events.length, 1);
 });
+
+const NOTE = "Monitor blocked: HTTP 403 (Forbidden), server cloudflare";
+const refused = (over: Partial<CheckResult> = {}): CheckResult => good({ httpStatus: 403, note: NOTE, ...over });
+
+test("a refused check keeps the monitor UP and raises blocked once, when the refusals begin", () => {
+  const a = applyResult(state(), refused(), opts(1));
+  assert.equal(a.patch?.status, undefined);
+  assert.equal(a.patch?.lastError, NOTE);
+  assert.deepEqual(a.events, [{ type: "blocked", detail: NOTE, httpStatus: 403, since: min(1) }]);
+  assert.equal(a.incident.open, undefined);
+  // Still refused on the next check: nothing to save, nothing to send.
+  const b = applyResult(state({ lastError: NOTE }), refused(), opts(2));
+  assert.equal(b.patch, null);
+  assert.equal(b.events.length, 0);
+  // The wording of the note changes while still refused: saved, not announced again.
+  const c = applyResult(state({ lastError: NOTE }), refused({ httpStatus: 429, note: "Monitor blocked: HTTP 429 (Too Many Requests)" }), opts(3));
+  assert.equal(c.patch?.lastError, "Monitor blocked: HTTP 429 (Too Many Requests)");
+  assert.equal(c.events.length, 0);
+});
+
+test("DOWN to a refused check: up first, then blocked, incident resolved", () => {
+  const s = state({ status: "DOWN", statusSince: min(1), consecutiveFailures: 2, firstFailureAt: min(1), lastError: "HTTP 403 (Forbidden)", openIncidentId: "inc1" });
+  const out = applyResult(s, refused(), opts(44));
+  assert.equal(out.patch?.status, "UP");
+  assert.equal(out.patch?.lastError, NOTE);
+  assert.equal(out.incident.resolve?.id, "inc1");
+  assert.deepEqual(out.events.map((e) => e.type), ["up", "blocked"]);
+});
+
+test("a clean check clears the note silently; PENDING to refused raises blocked", () => {
+  const cleared = applyResult(state({ lastError: NOTE }), good(), opts(5));
+  assert.equal(cleared.patch?.lastError, null);
+  assert.equal(cleared.events.length, 0);
+  const first = applyResult(state({ status: "PENDING" }), refused(), opts(1));
+  assert.equal(first.patch?.status, "UP");
+  assert.deepEqual(first.events.map((e) => e.type), ["blocked"]);
+});
+
+test("a refused check after one unconfirmed failure is a new refusal, not an old one", () => {
+  // lastError holds the failure text here, not a note, so the monitor does not count as already blocked.
+  const s = state({ consecutiveFailures: 1, firstFailureAt: min(1), lastError: "HTTP 500 (Internal Server Error)" });
+  const out = applyResult(s, refused(), opts(2));
+  assert.equal(out.patch?.consecutiveFailures, 0);
+  assert.equal(out.patch?.lastError, NOTE);
+  assert.deepEqual(out.events.map((e) => e.type), ["blocked"]);
+});

@@ -21,6 +21,8 @@ const CHECK_DEADLINE_MS = 40_000;
 const SLACK_DEADLINE_MS = 55_000;
 /** Events per Slack message. One message per event would hit Slack's limit of about one message a second. */
 const SLACK_CHUNK = 20;
+/** A "blocked" warning is not repeated while the site refused the monitor at any time in this period before the check. */
+const BLOCKED_QUIET_MS = 24 * 3600_000;
 
 export interface RunSummary {
   claimed: number;
@@ -221,7 +223,10 @@ async function processClaimed(runId: string, now: Date, slot: Date, t0: number, 
       ops.push(prisma.wmMonitor.update({ where: { id: m.id }, data }));
       await prisma.$transaction(ops);
       summary.events += out.events.length;
-      for (const event of out.events) slackJobs.push({ m, event, incidentId });
+      for (const event of out.events) {
+        if (event.type === "blocked" && (await blockedRecently(m.id, checkedAt))) continue;
+        slackJobs.push({ m, event, incidentId });
+      }
     } catch (e) {
       console.warn("[website-monitor] could not save a result:", e instanceof Error ? e.message : e);
     }
@@ -233,6 +238,30 @@ async function processClaimed(runId: string, now: Date, slot: Date, t0: number, 
   }
 
   await sendSlack(slackJobs, settings, t0 + SLACK_DEADLINE_MS);
+}
+
+/**
+ * True when the site already refused the monitor in the 24 hours before this check, so the warning was sent then.
+ * A refused check is stored as a passing check with an HTTP status of 400 or more (see blockedNote in check.ts);
+ * the row of the current check is not written yet when this runs. A site that flips between refusing and answering
+ * therefore warns once, and again only after a full quiet day. If the lookup fails the warning is sent.
+ */
+async function blockedRecently(monitorId: string, checkedAt: Date): Promise<boolean> {
+  try {
+    const earlier = await prisma.wmCheck.findFirst({
+      where: {
+        monitorId,
+        ok: true,
+        httpStatus: { gte: 400 },
+        checkedAt: { gte: new Date(checkedAt.getTime() - BLOCKED_QUIET_MS), lt: checkedAt },
+      },
+      select: { id: true },
+    });
+    return earlier !== null;
+  } catch (e) {
+    console.warn("[website-monitor] could not look up earlier blocked checks:", e instanceof Error ? e.message : e);
+    return false;
+  }
 }
 
 interface SlackJob {
@@ -255,7 +284,7 @@ async function sendSlack(
     const s = settings.get(job.m.organizationId);
     if (!s || !s.slackWebhookEnc || !job.m.notify) continue;
     const t = job.event.type;
-    const wanted = t === "down" || t === "slow" ? s.notifyDown : t === "up" ? s.notifyUp : s.notifySsl;
+    const wanted = t === "down" || t === "slow" || t === "blocked" ? s.notifyDown : t === "up" ? s.notifyUp : s.notifySsl;
     if (!wanted) continue;
     const list = byOrg.get(job.m.organizationId);
     if (list) list.push(job);

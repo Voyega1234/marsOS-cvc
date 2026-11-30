@@ -27,6 +27,11 @@ export type MonitorPatch = Partial<MonitorState> & { nextCheckAt?: Date };
 export type WmEvent =
   | { type: "down"; cause: CauseCode; detail: string; httpStatus: number | null; since: Date }
   | { type: "up"; durationSec: number }
+  /**
+   * The site answers but refuses the monitor (401, 403, 429 or a bot challenge): the check passes, the monitor stays UP,
+   * and this is raised once when the refusals begin. detail is the note of the check (see blockedNote in check.ts).
+   */
+  | { type: "blocked"; detail: string; httpStatus: number | null; since: Date }
   | { type: "slow"; responseMs: number; thresholdMs: number }
   | { type: "ssl"; daysLeft: number; expiresAt: Date }
   /** Raised by the daily domain step of the runner, not by applyResult. */
@@ -93,6 +98,8 @@ export function applyResult(state: MonitorState, result: CheckResult, opts: Appl
 
   // ---- success ----
   const nextOk = new Date(slot.getTime() + state.intervalSec * 1000);
+  // While UP with no failure being counted, lastError holds the note of a refused check and nothing else.
+  const wasBlocked = state.status === "UP" && state.consecutiveFailures === 0 && state.lastError !== null;
   if (state.status === "DOWN") {
     const durationSec = Math.max(0, Math.round((now.getTime() - state.statusSince.getTime()) / 1000));
     patch.status = "UP";
@@ -114,6 +121,11 @@ export function applyResult(state: MonitorState, result: CheckResult, opts: Appl
     if (state.consecutiveFailures > 0) patch.consecutiveFailures = 0;
     if (state.firstFailureAt) patch.firstFailureAt = null;
     if (state.lastError !== result.note) patch.lastError = result.note;
+  }
+
+  // The site started refusing the monitor. After a recovery this comes second, so Slack reads "UP" and then the warning.
+  if (result.note !== null && !wasBlocked) {
+    events.push({ type: "blocked", detail: result.note, httpStatus: result.httpStatus, since: now });
   }
 
   // Slow responses.
