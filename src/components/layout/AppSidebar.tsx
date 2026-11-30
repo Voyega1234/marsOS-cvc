@@ -41,9 +41,12 @@ import {
   LayoutTemplate,
   Palette,
   PackageCheck,
+  Activity,
+  AlertTriangle,
 } from "lucide-react";
 import { canUseLineTracking } from "@/lib/line-tracking/access";
 import { canUseWebsiteBuilder } from "@/lib/website-builder/access";
+import { canUseWebsiteMonitor } from "@/lib/website-monitor/access";
 import type { Route } from "./nav-main";
 import DashboardNavigation from "./nav-main";
 import SidebarClients from "./SidebarClients";
@@ -133,6 +136,22 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
       icon: <SearchCheck className="size-4" />,
       link: "/keyword-research",
     },
+    // Website Monitor: uptime monitoring of client websites. Roles in lib/website-monitor/access.ts
+    ...(canUseWebsiteMonitor(role)
+      ? [
+          {
+            id: "website-monitor",
+            title: "Website Monitor",
+            icon: <Activity className="size-4" />,
+            link: "/website-monitor",
+            subs: [
+              { title: "Monitors",  link: "/website-monitor",           icon: <Activity      className="size-3.5" /> },
+              { title: "Incidents", link: "/website-monitor/incidents", icon: <AlertTriangle className="size-3.5" /> },
+              { title: "Settings",  link: "/website-monitor/settings",  icon: <Settings      className="size-3.5" /> },
+            ],
+          },
+        ]
+      : []),
     // Website Builder: its own module (own tables, own API). Shown to the roles in lib/website-builder/access.ts
     ...(canUseWebsiteBuilder(role)
       ? [

@@ -3,6 +3,7 @@
   "buildCommand": "npm run vercel-build",
   "crons": [
     { "path": "/api/brand-radar/cron", "schedule": "*/10 * * * *" },
-    { "path": "/api/conversions/process", "schedule": "*/10 * * * *" }
+    { "path": "/api/conversions/process", "schedule": "*/10 * * * *" },
+    { "path": "/api/website-monitor/cron", "schedule": "* * * * *" }
   ]
 }

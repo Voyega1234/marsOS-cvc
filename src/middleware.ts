@@ -62,6 +62,8 @@ export async function middleware(request: NextRequest) {
   // Scheduled scan of Brand Radar (Vercel Cron has no login cookie): only GET on this exact path.
   // The route itself refuses every call that does not carry "Authorization: Bearer <CRON_SECRET>".
   const isBrandRadarCron = request.method === "GET" && pathname === "/api/brand-radar/cron";
+  // Website Monitor cron (once a minute): only GET on this exact path; the route checks "Bearer <CRON_SECRET>" itself.
+  const isWebsiteMonitorCron = request.method === "GET" && pathname === "/api/website-monitor/cron";
   // หน้า login มี 2 หน้า (ตรงตัวเท่านั้น ไม่ใช่ prefix): /login ของทีม กับ /client-login ของลูกค้า
   const onLoginPage = isLoginPath(pathname);
   const loginHint = request.cookies.get(LOGIN_KIND_COOKIE)?.value;
@@ -73,6 +75,7 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/auth/") ||
     isAsanaHook ||
     isBrandRadarCron ||
+    isWebsiteMonitorCron ||
     isLineTrackingPublic;
   const isApi = pathname.startsWith("/api/");
 

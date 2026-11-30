@@ -52,6 +52,8 @@ const ALLOWED_EMAILS = new Set([
   "tata@convertcake.com",
   "pond@convertcake.com",
   "bank.n@convertcake.com",
+  "boat.k@convertcake.com",
+  "fah@convertcake.com",
 ]);
 
 /**

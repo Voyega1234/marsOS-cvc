@@ -2658,3 +2658,126 @@ model WbInterchange {
   @@map("wb_interchanges")
   @@schema("plans_seo_pipeline")
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Website Monitor module — uptime checks of client websites. SQL: scripts/sql/add-website-monitor-tables.sql
+// No @relation anywhere: every link is a plain String id column.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model WmMonitor {
+  id                  String    @id @default(cuid())
+  organizationId      String
+  name                String
+  url                 String
+  keyword             String?
+  keywordMode         String    @default("present")
+  intervalSec         Int       @default(60)
+  timeoutMs           Int       @default(10000)
+  slowThresholdMs     Int?
+  paused              Boolean   @default(false)
+  status              String    @default("PENDING")
+  statusSince         DateTime
+  consecutiveFailures Int       @default(0)
+  firstFailureAt      DateTime?
+  lastCheckedAt       DateTime?
+  nextCheckAt         DateTime
+  lastError           String?
+  sslExpiresAt        DateTime?
+  sslCheckedAt        DateTime?
+  sslIssuer           String?
+  sslAlertStage       Int?
+  openIncidentId      String?
+  slowStreak          Int       @default(0)
+  notify              Boolean   @default(true)
+  claimToken          String?
+  createdById         String
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@unique([organizationId, url])
+  @@index([paused, nextCheckAt])
+  @@index([organizationId])
+  @@index([claimToken])
+  @@map("wm_monitors")
+  @@schema("plans_seo_pipeline")
+}
+
+model WmCheck {
+  id         BigInt   @id @default(autoincrement())
+  monitorId  String
+  checkedAt  DateTime
+  ok         Boolean
+  httpStatus Int?
+  responseMs Int?
+  cause      String?
+
+  @@index([monitorId, checkedAt])
+  @@index([checkedAt])
+  @@map("wm_checks")
+  @@schema("plans_seo_pipeline")
+}
+
+model WmIncident {
+  id             String    @id @default(cuid())
+  organizationId String
+  monitorId      String
+  cause          String
+  causeDetail    String?
+  httpStatus     Int?
+  startedAt      DateTime
+  resolvedAt     DateTime?
+  durationSec    Int?
+  alertedAt      DateTime?
+
+  @@index([organizationId, startedAt])
+  @@index([monitorId, startedAt])
+  @@map("wm_incidents")
+  @@schema("plans_seo_pipeline")
+}
+
+model WmDailyStat {
+  id        String @id @default(cuid())
+  monitorId String
+  day       String
+  checks    Int
+  okChecks  Int
+  avgMs     Int?
+  minMs     Int?
+  maxMs     Int?
+
+  @@unique([monitorId, day])
+  @@map("wm_daily_stats")
+  @@schema("plans_seo_pipeline")
+}
+
+model WmMaintenance {
+  id             String   @id @default(cuid())
+  organizationId String
+  monitorId      String?
+  title          String
+  startsAt       DateTime
+  endsAt         DateTime
+  createdById    String
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, endsAt])
+  @@map("wm_maintenance")
+  @@schema("plans_seo_pipeline")
+}
+
+model WmSettings {
+  id                 String   @id @default(cuid())
+  organizationId     String   @unique
+  slackWebhookEnc    String?
+  defaultIntervalSec Int      @default(60)
+  defaultTimeoutMs   Int      @default(10000)
+  confirmFailures    Int      @default(2)
+  notifyDown         Boolean  @default(true)
+  notifyUp           Boolean  @default(true)
+  notifySsl          Boolean  @default(true)
+  updatedById        String?
+  updatedAt          DateTime @updatedAt
+
+  @@map("wm_settings")
+  @@schema("plans_seo_pipeline")
+}

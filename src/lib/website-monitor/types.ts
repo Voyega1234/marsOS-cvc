@@ -1,0 +1,190 @@
+/**
+ * Website Monitor: the contract between the API routes and the pages.
+ * Every date is an ISO string. No field here ever carries the Slack webhook URL in full.
+ */
+
+export type MonitorStatus = "UP" | "DOWN" | "PAUSED" | "PENDING";
+
+/** Root cause codes written by the checker (src/lib/website-monitor/check.ts). */
+export type CauseCode =
+  | "timeout"
+  | "dns"
+  | "refused"
+  | "reset"
+  | "tls"
+  | "http_4xx"
+  | "http_5xx"
+  | "keyword"
+  | "redirect"
+  | "blocked_target"
+  | "unknown";
+
+export const INTERVAL_OPTIONS = [60, 300, 600, 1800, 3600] as const;
+export const TIMEOUT_OPTIONS = [5000, 10000, 15000, 30000] as const;
+
+/** One segment of the 24-hour strip (oldest first, 24 items). */
+export interface HourBar {
+  start: string;
+  /** Seconds of downtime inside this hour. */
+  downSec: number;
+  state: "up" | "partial" | "down" | "nodata";
+}
+
+export interface MonitorDto {
+  id: string;
+  name: string;
+  url: string;
+  status: MonitorStatus;
+  /** When the current status began. "Up 25 days" is counted from here. */
+  statusSince: string;
+  intervalSec: number;
+  timeoutMs: number;
+  keyword: string | null;
+  /** "present" = the keyword must be on the page; "absent" = it must not. */
+  keywordMode: "present" | "absent";
+  slowThresholdMs: number | null;
+  notify: boolean;
+  lastCheckedAt: string | null;
+  /** Human text of the last failure or warning (for example "Bot challenge"), or null. */
+  lastNote: string | null;
+  sslExpiresAt: string | null;
+  inMaintenance: boolean;
+  bars: HourBar[];
+  /** Uptime over the last 24 hours, 0–100, or null when there is no monitored time yet. */
+  uptime24h: number | null;
+  createdAt: string;
+}
+
+export interface MonitorsSummary {
+  up: number;
+  down: number;
+  paused: number;
+  pending: number;
+  /** Across every monitor, last 24 hours. */
+  uptime24h: number | null;
+  incidents24h: number;
+  /** Mean time between failures over the last 24 hours, in seconds; null when there was no incident. */
+  mtbfSec: number | null;
+}
+
+export interface MonitorsResponse {
+  monitors: MonitorDto[];
+  summary: MonitorsSummary;
+  /** False until someone saves a Slack webhook URL in Settings. */
+  slackConfigured: boolean;
+}
+
+export interface IncidentDto {
+  id: string;
+  monitorId: string;
+  monitorName: string;
+  monitorUrl: string;
+  cause: CauseCode;
+  /** Human text, for example "HTTP 522 (Cloudflare: Connection Timed Out)". */
+  causeDetail: string;
+  httpStatus: number | null;
+  startedAt: string;
+  resolvedAt: string | null;
+  /** Seconds. For an open incident: seconds from startedAt until now. */
+  durationSec: number;
+}
+
+export interface UptimeWindow {
+  days: number;
+  uptime: number | null;
+  incidents: number;
+  downSec: number;
+}
+
+export interface MonitorDetailResponse {
+  monitor: MonitorDto;
+  /** 7, 30 and 365 days, in this order. */
+  windows: UptimeWindow[];
+  /** Over the last 30 days, seconds; null when there was no incident. */
+  mtbfSec: number | null;
+  /** Latest 20, newest first. */
+  incidents: IncidentDto[];
+  sslIssuer: string | null;
+  lastResponseMs: number | null;
+  lastHttpStatus: number | null;
+}
+
+export interface ResponsePoint {
+  t: string;
+  /** Milliseconds; null when the check failed. */
+  ms: number | null;
+}
+
+export interface ResponseSeriesResponse {
+  points: ResponsePoint[];
+  avgMs: number | null;
+  minMs: number | null;
+  maxMs: number | null;
+  /** Uptime, incidents and downtime for the requested range (used by the custom date range). */
+  range: UptimeWindow & { from: string; to: string };
+}
+
+export interface IncidentsResponse {
+  incidents: IncidentDto[];
+  /** True when the 500-row cap cut the list. */
+  truncated: boolean;
+}
+
+export interface SettingsDto {
+  /** True when a webhook URL is stored. */
+  slackConfigured: boolean;
+  /** Last 6 characters only, for example "…a1B2c3", or null. */
+  slackWebhookHint: string | null;
+  defaultIntervalSec: number;
+  defaultTimeoutMs: number;
+  /** Consecutive failed checks before a site counts as down and Slack is notified. */
+  confirmFailures: number;
+  notifyDown: boolean;
+  notifyUp: boolean;
+  notifySsl: boolean;
+}
+
+export interface MaintenanceDto {
+  id: string;
+  title: string;
+  /** null = every monitor. */
+  monitorId: string | null;
+  monitorName: string | null;
+  startsAt: string;
+  endsAt: string;
+}
+
+/** Body of POST /api/website-monitor/monitors. */
+export interface CreateMonitorsBody {
+  /** One URL per line (bulk add). A missing scheme means https. */
+  urls: string;
+  intervalSec?: number;
+  timeoutMs?: number;
+  keyword?: string;
+  keywordMode?: "present" | "absent";
+  slowThresholdMs?: number | null;
+}
+
+export interface CreateMonitorsResponse {
+  created: number;
+  /** URLs that were not added, each with the reason (duplicate, invalid). */
+  skipped: { url: string; reason: string }[];
+}
+
+/** Body of PATCH /api/website-monitor/monitors/[id]. Every field is optional. */
+export interface UpdateMonitorBody {
+  name?: string;
+  url?: string;
+  intervalSec?: number;
+  timeoutMs?: number;
+  keyword?: string | null;
+  keywordMode?: "present" | "absent";
+  slowThresholdMs?: number | null;
+  notify?: boolean;
+  paused?: boolean;
+}
+
+export interface BulkActionBody {
+  ids: string[];
+  action: "pause" | "resume" | "delete";
+}
