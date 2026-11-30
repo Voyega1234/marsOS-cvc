@@ -57,7 +57,7 @@ test("messageFor tags the owners and addresses them by name, before the link", (
   assert.equal(messageFor(event, monitor, "mars.example.com", []), plain);
 
   const one = messageFor(event, monitor, "mars.example.com", [{ memberId: "U012ABCDEF", name: "กิ๊ก" }]).split("\n");
-  assert.equal(one[one.length - 2], "<@U012ABCDEF> พี่กิ๊กค้าบ");
+  assert.equal(one[one.length - 2], "<@U012ABCDEF> พี่กิ๊กครับ");
   assert.match(one[one.length - 1], /Open in Mars/);
 
   // Repeats and invalid ids are dropped; a name that already starts with "พี่" or "คุณ" is used as typed.
@@ -68,25 +68,25 @@ test("messageFor tags the owners and addresses them by name, before the link", (
     { memberId: "W0123456", name: "พี่บอย" },
     { memberId: "U0PREFIX01", name: "คุณเอ" },
   ]).split("\n");
-  assert.equal(many[many.length - 1], "<@U012ABCDEF> พี่กิ๊ก <@W0123456> พี่บอย <@U0PREFIX01> คุณเอค้าบ");
+  assert.equal(many[many.length - 1], "<@U012ABCDEF> พี่กิ๊ก <@W0123456> พี่บอย <@U0PREFIX01> คุณเอครับ");
 
   // A name in Latin letters is set apart with spaces; a Thai name is not.
   const latin = messageFor(event, monitor, null, [{ memberId: "U06CAFEQ621", name: "Giggs" }]).split("\n");
-  assert.equal(latin[latin.length - 1], "<@U06CAFEQ621> พี่ Giggs ค้าบ");
+  assert.equal(latin[latin.length - 1], "<@U06CAFEQ621> พี่ Giggs ครับ");
   const mixed = messageFor(event, monitor, null, [
     { memberId: "U06CAFEQ621", name: "Giggs" },
     { memberId: "U012ABCDEF", name: "กิ๊ก" },
   ]).split("\n");
-  assert.equal(mixed[mixed.length - 1], "<@U06CAFEQ621> พี่ Giggs <@U012ABCDEF> พี่กิ๊กค้าบ");
+  assert.equal(mixed[mixed.length - 1], "<@U06CAFEQ621> พี่ Giggs <@U012ABCDEF> พี่กิ๊กครับ");
 
   // A name is typed by a user: it cannot smuggle in a channel-wide tag or a link.
   const sneaky = messageFor(event, monitor, null, [{ memberId: "U012ABCDEF", name: "<!channel>" }]);
-  assert.match(sneaky, /<@U012ABCDEF> พี่&lt;!channel&gt;ค้าบ$/);
+  assert.match(sneaky, /<@U012ABCDEF> พี่&lt;!channel&gt;ครับ$/);
   assert.ok(!sneaky.includes("<!channel>"));
 
   assert.equal(messageFor(event, monitor, null, [{ memberId: "nope", name: "x" }]), messageFor(event, monitor, null));
   const down = messageFor({ type: "down", cause: "timeout", detail: "x", httpStatus: null, since: new Date("2026-01-01T07:05:09Z") }, monitor, null, [{ memberId: "U012ABCDEF", name: "กิ๊ก" }]);
-  assert.match(down, /Since: .*\n<@U012ABCDEF> พี่กิ๊กค้าบ$/);
+  assert.match(down, /Since: .*\n<@U012ABCDEF> พี่กิ๊กครับ$/);
 });
 
 test("downMeaning follows the owner's status table", () => {
@@ -148,7 +148,7 @@ test("blocked warning: yellow, says the site is still counted as Up, text follow
   assert.match(lines[3], /ยังนับว่าเว็บ Up/);
   assert.match(lines[3], /MarsWebsiteMonitor\/1\.0/);
   assert.equal(lines[4], "Since: 2026-01-01 14:05:09 (Asia/Bangkok)");
-  assert.equal(lines[5], "<@U0TESTTEST1> พี่กิ๊กค้าบ");
+  assert.equal(lines[5], "<@U0TESTTEST1> พี่กิ๊กครับ");
   assert.equal(lines[6], "<https://mars.example.com/website-monitor/m1|Open in Mars>");
   assert.doesNotMatch(text, /DOWN/);
 

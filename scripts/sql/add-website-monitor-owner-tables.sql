@@ -37,7 +37,7 @@ CREATE INDEX IF NOT EXISTS "wm_monitor_owners_personId_idx" ON "plans_seo_pipeli
 
 -- Starting list of people, for every organization that already uses Website Monitor.
 -- More people can be added, and any of these removed, on the Settings page of the module.
--- Names are in Thai because the alert addresses each person as "พี่" + name + "ค้าบ" (owner's order, 2026-11-30).
+-- Names are in Thai because the alert addresses each person as "พี่" + name + "ครับ" (owner's order, 2026-11-30).
 -- Given as Giggs, Boat, Bank, Fah, Masia, Mild, Nut, Pran, Tata; only "กิ๊ก" was spelled by the owner, the other Thai spellings are a best guess.
 INSERT INTO "plans_seo_pipeline"."wm_people" ("id", "organizationId", "name", "slackMemberId")
 SELECT 'wmp_' || md5(o."organizationId" || ':' || v."slackMemberId"), o."organizationId", v."name", v."slackMemberId"

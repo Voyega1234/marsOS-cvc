@@ -67,9 +67,9 @@ export interface SlackMention {
 }
 
 /**
- * The line that tags the owners and addresses them by name, for example "<@U012ABCDEF> พี่กิ๊กค้าบ"
- * (wording set by the owner on 2026-11-30: "พี่" + name + "ค้าบ", names stored in Thai).
- * A name in Latin letters gets a space on each side ("พี่ Giggs ค้าบ"), a Thai name does not.
+ * The line that tags the owners and addresses them by name, for example "<@U012ABCDEF> พี่กิ๊กครับ"
+ * (wording set by the owner on 2026-11-30: "พี่" + name + "ครับ", names stored in Thai; the ending was "ค้าบ" at first and the owner changed it to "ครับ" the same day).
+ * A name in Latin letters gets a space on each side ("พี่ Giggs ครับ"), a Thai name does not.
  * A name that already starts with "พี่" or "คุณ" is used as typed.
  * The tag itself must stay unescaped; the name is typed by a user, so it is escaped. Invalid ids and repeats are dropped.
  */
@@ -94,7 +94,7 @@ function ownerLine(mentions: SlackMention[]): string | null {
     parts.push(called ? `<@${id}> ${esc(called)}` : `<@${id}>`);
   }
   if (!parts.length) return null;
-  return `${parts.join(" ")}${lastName && latin.test(lastName[lastName.length - 1]) ? " " : ""}ค้าบ`;
+  return `${parts.join(" ")}${lastName && latin.test(lastName[lastName.length - 1]) ? " " : ""}ครับ`;
 }
 
 const MEANING_REFUSED = "เว็บยังทำงานอยู่ แต่ติดสิทธิ์ หรือโดนไฟร์วอลล์บล็อก";
@@ -151,6 +151,25 @@ export function downMeaning(cause: CauseCode, httpStatus: number | null): { leve
   if (s >= 500) return down("server ตอบ error (5xx)");
   if (s >= 400) return down("เว็บปฏิเสธคำขอ (4xx)");
   return down(null);
+}
+
+/**
+ * The message of the "Test notification" buttons. Without a monitor: one line.
+ * With a monitor: the site, then its owners tagged exactly as a real alert tags them, or a line saying that nobody
+ * is chosen, so a run over every monitor shows which projects are still without an owner (owner's order, 2026-11-30).
+ * position = "project 3 of 25" for such a run.
+ */
+export function testMessageFor(
+  monitor: { name: string; url: string } | null,
+  mentions: SlackMention[] = [],
+  position: { index: number; total: number } | null = null,
+): string {
+  const lines = [":white_check_mark: *TEST* Test notification from Mars Website Monitor"];
+  if (!monitor) return lines[0];
+  lines.push(`Website: ${esc(monitor.name)} (${esc(monitor.url)})`);
+  if (position) lines.push(`โปรเจกต์ที่ ${position.index} จาก ${position.total}`);
+  lines.push(ownerLine(mentions) ?? "ผู้ดูแล: ยังไม่ได้เลือก");
+  return lines.join("\n");
 }
 
 /** appUrl = host of the app, for example "mars.example.com" (VERCEL_PROJECT_PRODUCTION_URL), or null for no link. */

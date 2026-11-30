@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Chip, EmptyState, PageHeader, Panel } from "@/components/ds";
+import { WM_SAMPLES } from "@/lib/website-monitor/samples";
 import type { MaintenanceDto, MonitorsResponse, PersonDto, SettingsDto } from "@/lib/website-monitor/types";
 import { IntervalSelect, TimeoutSelect } from "./MonitorFormDialogs";
 import {
@@ -24,6 +25,31 @@ interface SettingsPut {
   notifySsl: boolean;
 }
 
+/** A run of test messages waiting for the user's yes: one request body per message. */
+interface TestRun {
+  title: string;
+  description: string;
+  bodies: Record<string, unknown>[];
+}
+
+/** Slack accepts about one message a second on one webhook, so a run leaves a little more than that between sends. */
+const TEST_GAP_MS = 1100;
+const TEST_RETRY_MS = 3000;
+/** A run stops after this many messages in a row could not be sent: something is wrong with the webhook. */
+const TEST_MAX_FAILS_IN_ROW = 3;
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** null = sent; otherwise the reason it was not. */
+async function sendTest(body: Record<string, unknown>): Promise<string | null> {
+  try {
+    const r = await api<{ ok: boolean; error?: string }>(`${API}/settings/test`, { method: "POST", json: body });
+    return r.ok ? null : r.error ?? "ส่งไม่สำเร็จ";
+  } catch (e) {
+    return errMsg(e);
+  }
+}
+
 export default function SettingsClient() {
   const settings = useApiData<{ settings: SettingsDto }>(`${API}/settings`);
 
@@ -36,6 +62,16 @@ export default function SettingsClient() {
   const [notifySsl, setNotifySsl] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [pendingRun, setPendingRun] = useState<TestRun | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number; failed: number } | null>(null);
+  const [runNote, setRunNote] = useState<string | null>(null);
+  const stopRun = useRef(false);
+  useEffect(() => {
+    stopRun.current = false;
+    return () => {
+      stopRun.current = true;
+    };
+  }, []);
 
   const s = settings.data?.settings ?? null;
   useEffect(() => {
@@ -89,6 +125,80 @@ export default function SettingsClient() {
     }
   }
 
+  function askSamples() {
+    setPendingRun({
+      title: "ส่งตัวอย่างข้อความทุกรูปแบบ",
+      description: `จะส่ง ${WM_SAMPLES.length} ข้อความเข้า Slack (DOWN, WARNING, UP, SLOW, SSL, DOMAIN) เป็นเว็บสมมติ ไม่ tag ใคร ใช้เวลาประมาณ ${Math.ceil((WM_SAMPLES.length * 1.5) / 60)} นาที`,
+      bodies: WM_SAMPLES.map((x) => ({ sample: x.key })),
+    });
+  }
+
+  async function askProjects() {
+    setBusy(true);
+    try {
+      const r = await api<MonitorsResponse>(`${API}/monitors`);
+      const total = r.monitors.length;
+      if (!total) {
+        toast.error("ยังไม่มีเว็บไซต์ในระบบ");
+        return;
+      }
+      setPendingRun({
+        title: "ส่งข้อความทดสอบรายโปรเจกต์",
+        description: `จะส่ง ${total} ข้อความเข้า Slack ข้อความละ 1 เว็บไซต์ และ tag ผู้ดูแลตัวจริงของแต่ละเว็บ (คนที่ดูแลหลายเว็บจะโดน tag หลายครั้ง) เว็บที่ยังไม่ได้เลือกผู้ดูแลจะขึ้นว่า "ผู้ดูแล: ยังไม่ได้เลือก" ใช้เวลาประมาณ ${Math.ceil((total * 1.5) / 60)} นาที`,
+        bodies: r.monitors.map((m, i) => ({ monitorId: m.id, index: i + 1, total })),
+      });
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Sends the messages one at a time; the page must stay open until it ends. */
+  async function runTests(bodies: Record<string, unknown>[]) {
+    setPendingRun(null);
+    setRunNote(null);
+    stopRun.current = false;
+    setBusy(true);
+    const total = bodies.length;
+    let sent = 0;
+    let failed = 0;
+    let failsInRow = 0;
+    let lastError = "";
+    setProgress({ done: 0, total, failed });
+    for (let i = 0; i < total && !stopRun.current; i++) {
+      let error = await sendTest(bodies[i]);
+      if (error && !stopRun.current) {
+        await pause(TEST_RETRY_MS);
+        error = await sendTest(bodies[i]);
+      }
+      if (error) {
+        failed++;
+        failsInRow++;
+        lastError = error;
+      } else {
+        sent++;
+        failsInRow = 0;
+      }
+      setProgress({ done: i + 1, total, failed });
+      if (failsInRow >= TEST_MAX_FAILS_IN_ROW) break;
+      if (i < total - 1) await pause(TEST_GAP_MS);
+    }
+    const note =
+      sent === total
+        ? `ส่งครบ ${total} ข้อความแล้ว`
+        : failsInRow >= TEST_MAX_FAILS_IN_ROW
+          ? `ส่งได้ ${sent} จาก ${total} ข้อความ หยุดเพราะส่งไม่สำเร็จ ${TEST_MAX_FAILS_IN_ROW} ครั้งติดกัน (${lastError})`
+          : failed
+            ? `ส่งได้ ${sent} จาก ${total} ข้อความ ไม่สำเร็จ ${failed} (${lastError})`
+            : `ส่งได้ ${sent} จาก ${total} ข้อความ (กดหยุด)`;
+    if (sent === total) toast.success(note);
+    else toast.error(note);
+    setRunNote(note);
+    setProgress(null);
+    setBusy(false);
+  }
+
   return (
     <div>
       {header}
@@ -116,6 +226,27 @@ export default function SettingsClient() {
               </Button>
               <Button variant="outline" disabled={busy || !s.slackConfigured} onClick={() => setConfirmRemove(true)}>Remove</Button>
               <Button variant="outline" disabled={busy} onClick={testSlack}>Test notification</Button>
+            </div>
+            <div className="grid gap-2 rounded-2xl bg-brand-mist/60 px-3 py-2.5">
+              <div className="text-sm text-brand-navy">ทดสอบการแจ้งเตือนทั้งชุด</div>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" disabled={busy || !s.slackConfigured} onClick={askSamples}>ส่งตัวอย่างทุกรูปแบบ ({WM_SAMPLES.length})</Button>
+                <Button variant="outline" disabled={busy || !s.slackConfigured} onClick={askProjects}>ส่งทดสอบรายโปรเจกต์ + tag ผู้ดูแล</Button>
+              </div>
+              {progress ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>
+                    กำลังส่ง {progress.done}/{progress.total}
+                    {progress.failed ? ` (ไม่สำเร็จ ${progress.failed})` : ""} อย่าปิดหน้านี้จนกว่าจะส่งครบ
+                  </span>
+                  <Button variant="outline" size="sm" onClick={() => { stopRun.current = true; }}>หยุด</Button>
+                </div>
+              ) : runNote ? (
+                <div className="text-xs text-gray-500">{runNote}</div>
+              ) : (
+                <div className="text-xs text-gray-500">ตัวอย่างทุกรูปแบบใช้เว็บสมมติและไม่ tag ใคร ส่วนรายโปรเจกต์จะ tag ผู้ดูแลตัวจริงของแต่ละเว็บ</div>
+              )}
             </div>
             <div className="grid gap-2">
               <Toggle label="แจ้งเมื่อเว็บล่ม" checked={notifyDown} onChange={setNotifyDown} />
@@ -155,6 +286,16 @@ export default function SettingsClient() {
         confirmLabel="ลบ"
         busy={busy}
         onConfirm={() => save({ slackWebhookUrl: null }, "ลบ webhook แล้ว")}
+      />
+
+      <ConfirmDialog
+        open={pendingRun !== null}
+        onOpenChange={(open) => { if (!open) setPendingRun(null); }}
+        title={pendingRun?.title ?? ""}
+        description={pendingRun?.description ?? ""}
+        confirmLabel="ส่งเลย"
+        busy={busy}
+        onConfirm={() => { if (pendingRun) void runTests(pendingRun.bodies); }}
       />
     </div>
   );
