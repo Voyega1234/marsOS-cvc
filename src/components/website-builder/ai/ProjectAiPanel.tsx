@@ -29,10 +29,11 @@ function Section({ id, title, open, opened, onToggle, children }: {
   );
 }
 
-/** "ผู้ช่วย AI" on the project page. Collapsed by default; nothing is fetched or called until a section is opened. */
-export default function ProjectAiPanel({ projectId, customerId }: { projectId: string; customerId: string }) {
-  const [open, setOpen] = useState<Record<SectionId, boolean>>({ company: false, design: false, jobs: false });
-  const [opened, setOpened] = useState<Record<SectionId, boolean>>({ company: false, design: false, jobs: false });
+/** "ผู้ช่วย AI" on the design stage. Collapsed by default unless defaultOpen; nothing is fetched or called until a section is opened. */
+export default function ProjectAiPanel({ projectId, customerId, defaultOpen = false }: { projectId: string; customerId: string; defaultOpen?: boolean }) {
+  const start = { company: defaultOpen, design: defaultOpen, jobs: false };
+  const [open, setOpen] = useState<Record<SectionId, boolean>>(start);
+  const [opened, setOpened] = useState<Record<SectionId, boolean>>(start);
 
   const toggle = (id: SectionId) => {
     setOpen((o) => ({ ...o, [id]: !o[id] }));

@@ -388,6 +388,13 @@ function buildImage(ctx: BuildCtx): NewNode {
   return n;
 }
 
+/** Sample URL a new video widget starts with. Nothing marks it as a sample, so the user must replace it with their own video. */
+const SAMPLE_VIDEO_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+
+function buildVideo(): NewNode {
+  return { type: "video", content: { youtubeUrl: SAMPLE_VIDEO_URL, aspect: "16:9" } };
+}
+
 function buildSpacer(): NewNode {
   return { type: "spacer", style: { height: { value: 40, unit: "px" } } };
 }
@@ -399,6 +406,7 @@ export function newNodeFor(type: string, ctx: BuildCtx): NewNode {
     case "heading": return buildHeading(ctx);
     case "text": return buildText(ctx);
     case "image": return buildImage(ctx);
+    case "video": return buildVideo();
     case "button": return buildButton(ctx);
     case "icon-box": return buildIconBox(ctx);
     case "spacer": return buildSpacer();

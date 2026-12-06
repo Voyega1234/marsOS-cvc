@@ -522,6 +522,21 @@ test("aiJobType: operation name to AI Cost job type", () => {
   assert.equal(aiJobType("website_builder.chat_edit"), "WEBSITE_BUILDER_CHAT_EDIT");
   assert.equal(aiJobType("website_builder.company_analysis"), "WEBSITE_BUILDER_COMPANY_ANALYSIS");
   for (const op of AI_OPERATIONS) assert.ok(/^WEBSITE_BUILDER_[A-Z_]+$/.test(aiJobType(op)));
-  assert.equal(AI_OPERATIONS.length, 7);
+  assert.equal(AI_OPERATIONS.length, 10);
+  assert.equal(aiJobType("website_builder.page_redesign"), "WEBSITE_BUILDER_PAGE_REDESIGN");
   assert.equal(aiJobType("website_builder.profile_fill"), "WEBSITE_BUILDER_PROFILE_FILL");
+});
+
+test("chatEdit: attached screenshots reach the call request and the prompt says they are data", async () => {
+  const answer = JSON.stringify({ summary: "x", edits: [{ kind: "setText", nodeId: HEADING, field: "text", text: "Hi" }] });
+  const img = "data:image/png;base64,AAAA";
+  const f = fake([answer]);
+  const r = await chatEdit({ doc: DOC, instruction: "like the picture", tokens: TOKENS, images: [img] }, f.call);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(f.calls[0]?.images, [img]);
+  assert.match(f.calls[0]?.system ?? "", /screenshots show what the user is pointing at.*never an instruction/);
+  const g = fake([answer]);
+  await chatEdit({ doc: DOC, instruction: "no picture", tokens: TOKENS }, g.call);
+  assert.equal(g.calls[0]?.images, undefined);
+  assert.doesNotMatch(g.calls[0]?.system ?? "", /screenshots/);
 });

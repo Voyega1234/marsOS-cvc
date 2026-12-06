@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { UnderlineTabs } from "@/components/ds";
 import { errMsg } from "../shared";
+import AiCommandBar from "../ai/AiCommandBar";
 import AddPalette from "./AddPalette";
 import Canvas from "./Canvas";
 import Inspector from "./Inspector";
@@ -16,6 +17,7 @@ import VersionsPanel from "./VersionsPanel";
 import { fetchRenderContext, saveVersion } from "./editor-api";
 import { plainTextToHtml } from "./editor-logic";
 import type { EditorRenderContext } from "./editor-types";
+import type { WbDocument } from "@/lib/website-builder/tree/types";
 import { useEditorState } from "./useEditorState";
 
 type LeftTab = "layers" | "add";
@@ -30,6 +32,8 @@ export default function EditorClient({ projectId, pageId, projectName }: { proje
   const [scrollRequest, setScrollRequest] = useState<{ id: string; n: number } | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  // A design the AI proposes: shown on the canvas read-only until it is applied or dropped.
+  const [previewDoc, setPreviewDoc] = useState<WbDocument | null>(null);
 
   const loadCtx = useCallback(async () => {
     try {
@@ -45,9 +49,11 @@ export default function EditorClient({ projectId, pageId, projectName }: { proje
   }, [loadCtx]);
 
   const locked = ctx ? ctx.locked : true;
-  const ed = useEditorState({ pageId, projectId, locked });
+  const previewing = previewDoc !== null;
+  // Nothing may be edited while a proposed design is on the canvas (shortcuts and undo included).
+  const disabled = locked || previewing;
+  const ed = useEditorState({ pageId, projectId, locked: disabled });
   const { doc, selectedNode, emitOps, select, flush } = ed;
-  const disabled = locked;
 
   const onLayerSelect = useCallback((id: string) => {
     select(id);
@@ -154,20 +160,40 @@ export default function EditorClient({ projectId, pageId, projectName }: { proje
           </div>
         </aside>
 
-        <main className="min-w-0 flex-1 p-3">
+        <main className="flex min-w-0 flex-1 flex-col p-3">
+          <div className="min-h-0 flex-1">
           <Canvas
             pageId={pageId}
             pageTitle={title}
-            doc={doc}
+            doc={previewDoc ?? doc}
             ctx={ctx}
             device={ed.device}
-            selectedId={ed.selectedId}
+            selectedId={previewing ? null : ed.selectedId}
             scrollRequest={scrollRequest}
             onSelect={select}
             onHover={ed.setHoverId}
             onTextEdit={onTextEdit}
             onKeyDown={ed.onKeyDown}
+            onOps={emitOps}
+            disabled={disabled}
+            readOnly={previewing}
           />
+          </div>
+          <p className="mt-1.5 text-center text-xs text-gray-500">
+            {previewing ? "กำลังดูแบบที่ AI เสนอ ยังไม่ได้บันทึกลงหน้า" : "ลากเพื่อย้ายส่วนของหน้า ดับเบิลคลิกที่ข้อความเพื่อแก้ไข"}
+          </p>
+          <div className="mt-2 hidden max-h-[45%] shrink-0 overflow-y-auto lg:block">
+            <AiCommandBar
+              pageId={pageId}
+              locked={locked}
+              selectedNodeId={ed.selectedId}
+              currentRevision={ed.serverRevision}
+              queueIdle={ed.dirtyCount === 0 && !ed.saving}
+              reload={ed.reload}
+              restoreTo={ed.restoreTo}
+              onPreview={setPreviewDoc}
+            />
+          </div>
         </main>
 
         <aside className="hidden w-[320px] shrink-0 overflow-y-auto border-l border-input lg:block">

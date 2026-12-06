@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ds";
 import { canvasUrl } from "./editor-api";
 import { DEVICE_LABEL, DEVICE_WIDTH, type Device } from "./editor-types";
+import StageChip from "./StageChip";
 
 const DEVICES: Device[] = ["desktop", "tablet", "mobile"];
 
@@ -63,11 +64,12 @@ export default function Toolbar(p: ToolbarProps) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-input px-3 py-2">
       <Link
-        href={`/website-builder/projects/${p.projectId}`}
+        href={`/website-builder/projects/${p.projectId}/pages`}
         className="inline-flex shrink-0 items-center gap-1 text-sm text-gray-600 hover:text-brand-blue"
       >
-        <ArrowLeft className="h-4 w-4" />โปรเจกต์
+        <ArrowLeft className="h-4 w-4" />หน้าทั้งหมด
       </Link>
+      <StageChip projectId={p.projectId} />
       <h1 className="min-w-0 max-w-[16rem] truncate text-[15px] font-semibold text-brand-navy" title={p.title}>{p.title}</h1>
 
       <Segmented<Device>

@@ -359,3 +359,14 @@ test("fields without noPrune are still pruned when mobile equals desktop", () =>
   assert.equal(heading.align, "center");
   assert.equal(heading.align_mobile, undefined);
 });
+
+test("video widget writes video_type, youtube_url and the Elementor aspect ratio code", () => {
+  const wide = settingsOfAdded("1b0a0a1", "video", { content: { youtubeUrl: "https://youtu.be/dQw4w9WgXcQ" } });
+  assert.equal(wide.video_type, "youtube");
+  assert.equal(wide.youtube_url, "https://youtu.be/dQw4w9WgXcQ");
+  assert.equal(wide.aspect_ratio, "169");
+  const std = settingsOfAdded("1b0a0a2", "video", { content: { youtubeUrl: "https://youtu.be/dQw4w9WgXcQ", aspect: "4:3" } });
+  assert.equal(std.aspect_ratio, "43");
+  const sq = settingsOfAdded("1b0a0a3", "video", { content: { youtubeUrl: "https://youtu.be/dQw4w9WgXcQ", aspect: "1:1" } });
+  assert.equal(sq.aspect_ratio, "11");
+});

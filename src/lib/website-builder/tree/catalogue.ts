@@ -173,6 +173,21 @@ const image: CatalogueEntry = {
   },
 };
 
+const video: CatalogueEntry = {
+  type: "video",
+  el: { elType: "widget", widgetType: "video" },
+  tier: "P0",
+  requires: ["container"],
+  children: "none",
+  content: {
+    // The YouTube URL shape (11-character id) is checked in validate-tree.ts (E-020).
+    youtubeUrl: text("plain", 200, true),
+    aspect: { kind: { k: "enum", values: ["16:9", "4:3", "1:1"] }, default: "16:9" },
+  },
+  // Elementor's video widget has no width, max-width, radius or align control of its own, so none are offered here.
+  style: {},
+};
+
 const button: CatalogueEntry = {
   type: "button",
   el: { elType: "widget", widgetType: "button" },
@@ -244,6 +259,7 @@ export const CATALOGUE: Catalogue = {
   heading,
   text: textWidget,
   image,
+  video,
   button,
   "icon-box": iconBox,
   spacer,

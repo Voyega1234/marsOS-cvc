@@ -4,9 +4,7 @@ import StorageMissing from "@/components/website-builder/StorageMissing";
 import { getWbCtx } from "@/lib/website-builder/server";
 import { isMissingStorage } from "@/lib/website-builder/util";
 import { getProject, getProjectProgress } from "@/lib/website-builder/projects-server";
-import { listPages } from "@/lib/website-builder/pages-server";
-import type { PageDto } from "@/lib/website-builder/pages-types";
-import { computeProjectSteps, projectStepHrefs, type StepView } from "@/lib/website-builder/steps";
+import { flowStages, type FlowStageView } from "@/lib/website-builder/flow-logic";
 import type { ProjectDto } from "@/lib/website-builder/types";
 
 export const dynamic = "force-dynamic";
@@ -16,20 +14,17 @@ export default async function ProjectDetailPage({ params }: { params: { id: stri
   if (!ctx) redirect("/");
 
   let project: ProjectDto | null;
-  let steps: StepView[] = [];
-  let pages: PageDto[] = [];
+  let stages: FlowStageView[] = flowStages({
+    hasProfile: false, variantCount: 0, critiqueCount: 0, hasSelectedVariant: false, hasDesignMd: false,
+    pageCount: 0, pageVersionCount: 0, previewCount: 0, approved: false, deployedCount: 0, handoverCompleted: false,
+  });
   try {
     project = await getProject(ctx.orgId, params.id);
-    if (project) {
-      const [progress, list] = await Promise.all([getProjectProgress(ctx.orgId, project), listPages(ctx.orgId, project.id)]);
-      pages = list;
-      const first = pages.find((p) => p.isHome) ?? pages[0];
-      steps = computeProjectSteps(progress, projectStepHrefs({ projectId: project.id, customerId: project.customerId, firstPageId: first ? first.id : null }));
-    }
+    if (project) stages = flowStages(await getProjectProgress(ctx.orgId, project));
   } catch (e) {
     if (isMissingStorage(e)) return <StorageMissing title="Website Projects" />;
     throw e;
   }
   if (!project) notFound();
-  return <ProjectDetailClient project={project} steps={steps} pages={pages} />;
+  return <ProjectDetailClient project={project} stages={stages} />;
 }

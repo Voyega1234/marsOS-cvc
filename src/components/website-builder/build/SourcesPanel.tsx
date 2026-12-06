@@ -1,0 +1,303 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { Loader2, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Chip, Panel } from "@/components/ds";
+import { SOURCE_FILES_PER_PROJECT, SOURCE_LIMITS, SCREENSHOT_LIMITS, type ChannelLinks, type SourceDto, type SourcesAnswer } from "@/lib/website-builder/sources/types";
+import { ConfirmDialog, Field, api, errMsg } from "../shared";
+import AssetsPanel from "./AssetsPanel";
+import ChannelsForm from "./ChannelsForm";
+import DropZone from "./DropZone";
+import { checkScreenshotFile, checkSourceFile, sourcesReady } from "./build-logic";
+import { sliceImageFile } from "./slice-image";
+
+export interface SourcesState {
+  ready: boolean;
+  dirty: boolean;
+}
+
+const base = (projectId: string) => `/api/website-builder/projects/${projectId}/sources`;
+
+function fmtSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function SubTitle({ children, hint }: { children: React.ReactNode; hint?: string }) {
+  return (
+    <div className="mb-2">
+      <h3 className="text-sm font-semibold text-brand-navy">{children}</h3>
+      {hint ? <p className="text-xs text-gray-500">{hint}</p> : null}
+    </div>
+  );
+}
+
+export default function SourcesPanel({ projectId, disabled, onChange }: {
+  projectId: string;
+  disabled?: boolean;
+  onChange: (s: SourcesState) => void;
+}) {
+  const [data, setData] = useState<SourcesAnswer | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [shotBusy, setShotBusy] = useState("");
+  const [deleting, setDeleting] = useState<SourceDto | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
+  const [channelsDirty, setChannelsDirty] = useState(false);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [noteBusy, setNoteBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const d = await api<SourcesAnswer>(base(projectId));
+      setData(d);
+      setNoteDraft(d.note);
+    } catch (e) {
+      setLoadError(errMsg(e, "โหลดข้อมูลไม่สำเร็จ"));
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  /** Refreshes the source list only; unsaved text in the note box stays. */
+  const refreshSources = useCallback(async () => {
+    try {
+      const d = await api<SourcesAnswer>(base(projectId));
+      setData((prev) => (prev ? { ...prev, sources: d.sources } : d));
+    } catch (e) {
+      toast.error(errMsg(e));
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const noteDirty = data !== null && noteDraft.trim() !== data.note.trim();
+  const ready = data ? sourcesReady(data) : false;
+  const dirty = channelsDirty || noteDirty;
+  useEffect(() => {
+    onChange({ ready, dirty });
+  }, [ready, dirty, onChange]);
+
+  const files = data ? data.sources.filter((s) => s.kind === "doc" || s.kind === "figma") : [];
+  const shots = data ? data.sources.filter((s) => s.kind === "screenshot") : [];
+  const shotsFull = shots.length >= SCREENSHOT_LIMITS.perProject;
+
+  async function uploadFiles(list: File[]) {
+    setUploading(true);
+    let count = files.length;
+    let ok = 0;
+    for (const file of list) {
+      const problem = checkSourceFile(file, count);
+      if (problem) {
+        toast.error(`${file.name}: ${problem}`);
+        continue;
+      }
+      try {
+        const form = new FormData();
+        form.append("file", file);
+        const res = await fetch(base(projectId), { method: "POST", body: form, cache: "no-store" });
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(body.error ?? `เกิดข้อผิดพลาด (${res.status})`);
+        count += 1;
+        ok += 1;
+      } catch (e) {
+        toast.error(`${file.name}: ${errMsg(e)}`);
+      }
+    }
+    if (ok > 0) {
+      toast.success("อ่านไฟล์แล้ว");
+      await refreshSources();
+    }
+    setUploading(false);
+  }
+
+  async function uploadShot(list: File[]) {
+    const file = list[0];
+    if (!file) return;
+    const problem = checkScreenshotFile(file, shots.length);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    try {
+      setShotBusy("กำลังย่อและตัดรูป...");
+      const sliced = await sliceImageFile(file);
+      setShotBusy("กำลังอัปโหลดรูป...");
+      await api(base(projectId), {
+        method: "POST",
+        json: { kind: "screenshot", name: file.name, images: sliced.images, width: sliced.width, height: sliced.height },
+      });
+      toast.success("เพิ่มรูปหน้าเว็บแล้ว");
+      await refreshSources();
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setShotBusy("");
+    }
+  }
+
+  async function remove() {
+    if (!deleting) return;
+    setDelBusy(true);
+    try {
+      await api(`${base(projectId)}/${deleting.id}`, { method: "DELETE" });
+      toast.success("ลบแล้ว");
+      setDeleting(null);
+      await refreshSources();
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setDelBusy(false);
+    }
+  }
+
+  async function saveNote() {
+    setNoteBusy(true);
+    try {
+      const d = await api<{ note: string }>(`${base(projectId)}/note`, { method: "PUT", json: { text: noteDraft } });
+      setData((prev) => (prev ? { ...prev, note: d.note } : prev));
+      setNoteDraft(d.note);
+      toast.success("บันทึกข้อความแล้ว");
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setNoteBusy(false);
+    }
+  }
+
+  const onSavedChannels = useCallback((c: ChannelLinks) => {
+    setData((prev) => (prev ? { ...prev, channels: c } : prev));
+  }, []);
+
+  return (
+    <Panel title="ข้อมูลที่ให้ AI ใช้" subtitle="ยิ่งมีข้อมูลมาก AI ยิ่งวางโครงและเขียนเนื้อหาได้ตรง ใส่เท่าที่มีได้เลย">
+      {loading ? (
+        <div className="flex items-center gap-2 py-6 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" />กำลังโหลดข้อมูล...</div>
+      ) : loadError || !data ? (
+        <div className="grid gap-2 py-2">
+          <p className="text-sm text-red-600">{loadError || "โหลดข้อมูลไม่สำเร็จ"}</p>
+          <div><Button type="button" variant="outline" onClick={() => void load()}>ลองอีกครั้ง</Button></div>
+        </div>
+      ) : (
+        <div className="grid gap-6">
+          <section aria-label="ไฟล์ข้อมูล">
+            <SubTitle hint={`ไฟล์ Word, Excel, PowerPoint, CSV, ข้อความ (.txt, .md) หรือ Figma (.json) ไม่เกิน 4 MB สูงสุด ${SOURCE_FILES_PER_PROJECT} ไฟล์`}>ไฟล์ข้อมูล</SubTitle>
+            <DropZone
+              accept=".docx,.xlsx,.pptx,.csv,.txt,.md,.json"
+              multiple
+              disabled={disabled}
+              busy={uploading}
+              buttonLabel="เพิ่มไฟล์"
+              hint="ลากไฟล์มาวางที่นี่ได้"
+              onFiles={uploadFiles}
+            />
+            {uploading ? <p className="mt-2 flex items-center gap-2 text-xs text-gray-500"><Loader2 className="h-3.5 w-3.5 animate-spin" />กำลังอ่านไฟล์...</p> : null}
+            {files.length > 0 ? (
+              <ul className="mt-3 grid gap-2">
+                {files.map((s) => (
+                  <li key={s.id} className="flex items-start justify-between gap-2 rounded-2xl border border-gray-200 bg-white/70 p-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="min-w-0 break-all text-sm font-medium text-brand-navy">{s.name}</span>
+                        <Chip tone="info">{s.kind === "figma" ? "Figma" : "เอกสาร"}</Chip>
+                        {s.meta.truncated ? <Chip tone="warn">ยาวเกิน ตัดบางส่วน</Chip> : null}
+                      </div>
+                      <p className="mt-0.5 text-xs text-gray-500">{fmtSize(s.sizeBytes)} · อ่านได้ {s.chars.toLocaleString("th-TH")} ตัวอักษร</p>
+                      {s.chars === 0 ? <p className="mt-1 text-xs text-red-600">อ่านข้อความจากไฟล์นี้ไม่ได้</p> : null}
+                      {s.preview ? <p className="mt-1 break-words text-xs text-gray-500">{s.preview.slice(0, 160)}{s.preview.length > 160 ? "..." : ""}</p> : null}
+                    </div>
+                    <Button type="button" variant="ghost" size="icon" disabled={disabled} aria-label={`ลบไฟล์ ${s.name}`} onClick={() => setDeleting(s)}>
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+
+          <section aria-label="รูปหน้าเว็บตัวอย่าง">
+            <SubTitle hint="มีรูปหน้าเว็บที่ชอบ ให้ AI ดูแล้วสร้างตามได้ ระบบย่อและตัดรูปให้เอง">รูปหน้าเว็บตัวอย่าง</SubTitle>
+            <DropZone
+              accept="image/png,image/jpeg,image/webp"
+              disabled={disabled || shotsFull}
+              busy={shotBusy !== ""}
+              buttonLabel="เพิ่มรูปหน้าเว็บ"
+              hint={shotsFull ? `ครบ ${SCREENSHOT_LIMITS.perProject} ชุดแล้ว ลบอันเก่าก่อนจึงเพิ่มได้` : "PNG, JPEG หรือ WebP ลากมาวางได้"}
+              onFiles={uploadShot}
+            />
+            {shotBusy ? <p className="mt-2 flex items-center gap-2 text-xs text-gray-500"><Loader2 className="h-3.5 w-3.5 animate-spin" />{shotBusy}</p> : null}
+            {shots.length > 0 ? (
+              <ul className="mt-3 grid gap-2">
+                {shots.map((s) => (
+                  <li key={s.id} className="flex items-start justify-between gap-2 rounded-2xl border border-gray-200 bg-white/70 p-3">
+                    <div className="min-w-0">
+                      <span className="break-all text-sm font-medium text-brand-navy">{s.name}</span>
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        {s.meta.imageCount ? `แบ่งเป็น ${s.meta.imageCount} ส่วน` : "รูปหน้าเว็บ"}
+                        {s.meta.width && s.meta.height ? ` · ${s.meta.width}×${s.meta.height}` : ""}
+                      </p>
+                    </div>
+                    <Button type="button" variant="ghost" size="icon" disabled={disabled} aria-label={`ลบรูปหน้าเว็บ ${s.name}`} onClick={() => setDeleting(s)}>
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+
+          <section aria-label="รูปที่จะใช้ในเว็บ">
+            <SubTitle hint="โลโก้และรูปถ่ายที่ AI เลือกวางในหน้าต่าง ๆ ได้">รูปที่จะใช้ในเว็บ</SubTitle>
+            <AssetsPanel projectId={projectId} disabled={disabled} />
+          </section>
+
+          <section aria-label="ลิงก์และช่องทางติดต่อ">
+            <SubTitle hint="AI จะใส่ปุ่มและบล็อกติดต่อให้ตรงกับลิงก์เหล่านี้ ไม่แต่งลิงก์ขึ้นเอง">ลิงก์และช่องทางติดต่อ</SubTitle>
+            <ChannelsForm projectId={projectId} saved={data.channels} disabled={disabled} onSaved={onSavedChannels} onDirty={setChannelsDirty} />
+          </section>
+
+          <section aria-label="ข้อความเพิ่มเติมถึง AI">
+            <SubTitle>ข้อความเพิ่มเติมถึง AI</SubTitle>
+            <Field label="ข้อความถึง AI" htmlFor="wb-build-note" hint={`เช่น อยากได้หน้าไหนบ้าง โทนแบบไหน เน้นสินค้าอะไร · ${noteDraft.length}/${SOURCE_LIMITS.noteChars}`}>
+              <Textarea
+                id="wb-build-note"
+                rows={4}
+                value={noteDraft}
+                maxLength={SOURCE_LIMITS.noteChars}
+                disabled={disabled || noteBusy}
+                onChange={(e) => setNoteDraft(e.target.value)}
+              />
+            </Field>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Button type="button" disabled={disabled || noteBusy || !noteDirty} onClick={saveNote}>
+                {noteBusy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
+                บันทึกข้อความ
+              </Button>
+              {noteDirty ? <span className="text-xs text-amber-700">ยังไม่ได้บันทึก</span> : null}
+            </div>
+          </section>
+
+          {!ready ? <p className="text-xs text-gray-500">ยังไม่มีไฟล์ รูปหน้าเว็บ หรือข้อความที่บันทึกไว้ ถ้าโปรเจกต์มีบรีฟหรือข้อมูลลูกค้าอยู่แล้ว AI จะใช้ข้อมูลนั้นแทน</p> : null}
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(v) => { if (!v) setDeleting(null); }}
+        title="ลบรายการนี้หรือไม่"
+        description={deleting ? `${deleting.name} จะถูกลบ AI จะไม่ใช้ข้อมูลนี้อีก` : ""}
+        confirmLabel="ลบ"
+        busy={delBusy}
+        onConfirm={remove}
+      />
+    </Panel>
+  );
+}

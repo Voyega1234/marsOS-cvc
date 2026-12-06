@@ -1,10 +1,11 @@
 "use client";
 
 import type { ComponentType } from "react";
-import { Box, Columns, Heading, ImageIcon, LayoutGrid, Megaphone, MousePointerClick, MoveVertical, PanelTop, Type } from "lucide-react";
+import { Box, Columns, Heading, ImageIcon, LayoutGrid, Megaphone, MousePointerClick, MoveVertical, PanelTop, Type, Video } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { NODE_TYPE_LABEL } from "./inspector-labels";
 import type { AddPaletteProps } from "./editor-types";
+import { armDrag } from "./drag-store";
 import { blockOps, firstImageAsset, insertOps, insertPosition, type BlockKind } from "./inspector-logic";
 
 const WIDGETS: Array<{ type: string; icon: ComponentType<{ className?: string }> }> = [
@@ -12,6 +13,7 @@ const WIDGETS: Array<{ type: string; icon: ComponentType<{ className?: string }>
   { type: "heading", icon: Heading },
   { type: "text", icon: Type },
   { type: "image", icon: ImageIcon },
+  { type: "video", icon: Video },
   { type: "button", icon: MousePointerClick },
   { type: "icon-box", icon: LayoutGrid },
   { type: "spacer", icon: MoveVertical },
@@ -24,7 +26,7 @@ const BLOCKS: Array<{ kind: BlockKind; label: string; icon: ComponentType<{ clas
 ];
 
 const tileCls =
-  "flex flex-col items-center justify-center gap-1.5 rounded-xl border border-input bg-white/90 px-2 py-3 text-[13px] text-brand-navy transition hover:ring-2 hover:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:ring-0";
+  "flex flex-col items-center justify-center gap-1.5 rounded-xl border border-input bg-white/90 px-2 py-3 text-[13px] text-brand-navy transition touch-none select-none hover:ring-2 hover:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:ring-0";
 
 export default function AddPalette({ doc, selectedId, ctx, disabled, onOps }: AddPaletteProps) {
   const off = disabled || ctx.locked;
@@ -46,6 +48,7 @@ export default function AddPalette({ doc, selectedId, ctx, disabled, onOps }: Ad
                 disabled={off || needsImage}
                 title={needsImage ? "อัปโหลดรูปก่อน" : `เพิ่ม${label}`}
                 onClick={() => onOps(insertOps(type, pos(), ctx), `เพิ่ม${label}`)}
+                onPointerDown={(e) => armDrag(e, { kind: "new", label, newType: type, newHeight: 1, build: (at) => insertOps(type, at, ctx) })}
               >
                 <Icon className="h-5 w-5" />
                 <span>{label}</span>
@@ -65,6 +68,7 @@ export default function AddPalette({ doc, selectedId, ctx, disabled, onOps }: Ad
               className={cn(tileCls, "flex-row justify-start gap-2.5 px-3")}
               disabled={off}
               onClick={() => onOps(blockOps(kind, pos(), ctx), `เพิ่ม${label}`)}
+              onPointerDown={(e) => armDrag(e, { kind: "new", label, newType: "container", newHeight: kind === "columns3" ? 3 : 2, build: (at) => blockOps(kind, at, ctx) })}
             >
               <Icon className="h-5 w-5 shrink-0" />
               <span>{label}</span>
@@ -73,7 +77,7 @@ export default function AddPalette({ doc, selectedId, ctx, disabled, onOps }: Ad
         </div>
       </div>
       <p className="text-xs text-gray-500">
-        องค์ประกอบใหม่จะอยู่ในกล่องที่เลือก, ต่อท้ายองค์ประกอบที่เลือก หรือท้ายหน้าถ้ายังไม่ได้เลือกอะไร
+        ลากองค์ประกอบไปวางบนหน้าได้เลย หรือกดเพื่อเพิ่มในกล่องที่เลือก, ต่อท้ายองค์ประกอบที่เลือก หรือท้ายหน้าถ้ายังไม่ได้เลือกอะไร
       </p>
     </div>
   );

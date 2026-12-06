@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Archive, ArrowLeft, Loader2, RotateCcw } from "lucide-react";
+import { Archive, ArrowLeft, Check, Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,14 +13,11 @@ import {
   LANGUAGE_LABEL, PROJECT_LANGUAGES, SITE_TYPES,
   type ProjectDto, type ProjectLanguage,
 } from "@/lib/website-builder/types";
-import { PROJECT_AI_ANCHOR, PROJECT_PAGES_ANCHOR, type StepView } from "@/lib/website-builder/steps";
-import type { PageDto } from "@/lib/website-builder/pages-types";
-import ProjectSteps from "./ProjectSteps";
-import ProjectPagesPanel from "./pages/ProjectPagesPanel";
-import ProjectAiPanel from "./ai/ProjectAiPanel";
+import { stageHref, type FlowStageView } from "@/lib/website-builder/flow-logic";
+import { cn } from "@/lib/utils";
 import { ConfirmDialog, Field, ProjectStatusChip, api, errMsg, fmtDate, selectCls } from "./shared";
 
-export default function ProjectDetailClient({ project, steps, pages = [] }: { project: ProjectDto; steps: StepView[]; pages?: PageDto[] }) {
+export default function ProjectDetailClient({ project, stages }: { project: ProjectDto; stages: FlowStageView[] }) {
   const router = useRouter();
   const [revision, setRevision] = useState(project.revision);
   const [status, setStatus] = useState(project.status);
@@ -124,20 +121,22 @@ export default function ProjectDetailClient({ project, steps, pages = [] }: { pr
             {!canToggle ? <p className="text-xs text-gray-500">สถานะอื่นเปลี่ยนตามขั้นตอนการทำงาน เปลี่ยนเองไม่ได้</p> : null}
           </div>
         </Panel>
-        <Panel title="ขั้นตอนการทำงาน" subtitle="ความคืบหน้าของโปรเจกต์">
-          <ProjectSteps steps={steps} />
+        <Panel title="ขั้นตอนการทำงาน" subtitle="7 ขั้นตอน เปิดขั้นไหนก็ได้">
+          <ol className="grid gap-1">
+            {stages.map((st) => (
+              <li key={st.key}>
+                <Link href={stageHref(project.id, st.key)} className="flex items-center gap-3 rounded-2xl px-3 py-2 hover:bg-brand-mist/60">
+                  <span className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold", st.done ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-500")}>
+                    {st.done ? <Check className="h-3.5 w-3.5" aria-hidden /> : st.number}
+                  </span>
+                  <span className="min-w-0 flex-1 text-sm font-medium text-brand-navy">{st.label}</span>
+                  <span className={cn("shrink-0 text-xs", st.done ? "text-emerald-700" : "text-gray-500")}>{st.done ? "เสร็จแล้ว" : "ยังไม่เสร็จ"}</span>
+                </Link>
+              </li>
+            ))}
+          </ol>
         </Panel>
       </div>
-
-      <div id={PROJECT_PAGES_ANCHOR} className="scroll-mt-4">
-        <ProjectPagesPanel projectId={project.id} locked={project.locked || status === "ARCHIVED"} initialPages={pages} />
-      </div>
-
-      {project.locked || status === "ARCHIVED" ? null : (
-        <div id={PROJECT_AI_ANCHOR} className="scroll-mt-4">
-          <ProjectAiPanel projectId={project.id} customerId={project.customerId} />
-        </div>
-      )}
 
       <ConfirmDialog
         open={archiveOpen}

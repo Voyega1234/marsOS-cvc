@@ -2659,6 +2659,25 @@ model WbInterchange {
   @@schema("plans_seo_pipeline")
 }
 
+model WbProjectSource {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String
+  kind           String
+  name           String
+  text           String   @default("")
+  meta           String   @default("{}")
+  images         String   @default("[]")
+  sizeBytes      Int      @default(0)
+  createdById    String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId, projectId])
+  @@map("wb_project_sources")
+  @@schema("plans_seo_pipeline")
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Website Monitor module — uptime checks of client websites. SQL: scripts/sql/add-website-monitor-tables.sql
 // No @relation anywhere: every link is a plain String id column.

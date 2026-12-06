@@ -5,7 +5,7 @@ import type {
   AiJobsResponse, CompanyAnalysisResponse, DesignDirectionResponse, PageChatEditResponse, PageCopyResponse,
   PageCritiqueResponse, PageSeoResponse, PageSeoValue, SelectVariantResponse, VariantsResponse,
   PageChatEditApplyResponse, PageChatEditPreviewResponse, PageCopyApplyResponse, PageCopyPreviewResponse,
-  PageSeoApplyResponse, PageSeoPreviewResponse,
+  PageSeoApplyResponse, PageSeoPreviewResponse, PageRedesignApplyResponse, PageRedesignPreviewResponse, PageRedesignResponse,
 } from "@/lib/website-builder/ai/api-types";
 
 export class AiApiError extends Error {
@@ -91,13 +91,21 @@ export function previewCopy(pageId: string): Promise<PageCopyPreviewResponse> {
 export function applyCopy(pageId: string, baseRevision: number, patch: WbPatch): Promise<PageCopyApplyResponse> {
   return post<PageCopyResponse>(`${pageBase(pageId)}/ai/copy`, { apply: true, baseRevision, patch }) as Promise<PageCopyApplyResponse>;
 }
-export function previewChatEdit(pageId: string, instruction: string, selectedNodeId?: string): Promise<PageChatEditPreviewResponse> {
+export function previewChatEdit(pageId: string, instruction: string, selectedNodeId?: string, images?: string[]): Promise<PageChatEditPreviewResponse> {
   const body: Record<string, unknown> = { instruction };
   if (selectedNodeId) body.selectedNodeId = selectedNodeId;
+  if (images && images.length > 0) body.images = images;
   return post<PageChatEditResponse>(`${pageBase(pageId)}/ai/chat-edit`, body) as Promise<PageChatEditPreviewResponse>;
 }
 export function applyChatEdit(pageId: string, baseRevision: number, patch: WbPatch): Promise<PageChatEditApplyResponse> {
   return post<PageChatEditResponse>(`${pageBase(pageId)}/ai/chat-edit`, { apply: true, baseRevision, patch }) as Promise<PageChatEditApplyResponse>;
+}
+export function previewRedesign(pageId: string, guidance?: string): Promise<PageRedesignPreviewResponse> {
+  const g = guidance ? guidance.trim() : "";
+  return post<PageRedesignResponse>(`${pageBase(pageId)}/ai/redesign`, g ? { guidance: g } : {}) as Promise<PageRedesignPreviewResponse>;
+}
+export function applyRedesign(pageId: string, jobId: string, baseRevision: number): Promise<PageRedesignApplyResponse> {
+  return post<PageRedesignResponse>(`${pageBase(pageId)}/ai/redesign`, { apply: true, jobId, baseRevision }) as Promise<PageRedesignApplyResponse>;
 }
 export function runCritique(pageId: string): Promise<PageCritiqueResponse> {
   return post(`${pageBase(pageId)}/ai/critique`, {});

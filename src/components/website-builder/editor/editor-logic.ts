@@ -8,7 +8,7 @@
  */
 import { applyPatch } from "@/lib/website-builder/tree/patch";
 import { collectDocumentIds, generateNodeId } from "@/lib/website-builder/tree/ids";
-import type { PatchOp, WbPatch } from "@/lib/website-builder/tree/patch-types";
+import type { NewNode, PatchOp, WbPatch } from "@/lib/website-builder/tree/patch-types";
 import type { TreeIssue, WbDocument, WbNode } from "@/lib/website-builder/tree/types";
 
 export interface QueueEntry {
@@ -136,6 +136,7 @@ const TYPE_LABEL: Record<string, string> = {
   heading: "หัวข้อ",
   text: "ข้อความ",
   image: "รูปภาพ",
+  video: "วิดีโอ",
   button: "ปุ่ม",
   "icon-box": "กล่องไอคอน",
   spacer: "ช่องว่าง",
@@ -184,4 +185,72 @@ export function issueText(issue: TreeIssue | null | undefined): string {
   if (issue.code === "E-CONFLICT") return "ส่วนนี้ถูกแก้ไขไปก่อนหน้านี้";
   if (issue.code.indexOf("E-PATCH-TARGET") === 0) return "ไม่พบส่วนที่จะแก้ไข";
   return `การแก้ไขนี้ไม่ผ่านการตรวจสอบ (${issue.code} ${issue.path})`;
+}
+
+// ---------- duplicate and sibling moves ----------
+
+const hasKey = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+
+function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
+/**
+ * Ops that insert a deep copy of `id` right after it, parents before children. Repeater item ids inside the copy get
+ * new ids. Nodes that carry an opaque payload cannot be copied: no ops.
+ */
+export function duplicateOps(doc: WbDocument, id: string): PatchOp[] {
+  if (!hasKey(doc.nodes, id)) return [];
+  const root = doc.nodes[id] as WbNode;
+  const taken = new Set<string>(collectDocumentIds(doc.nodes));
+  const ops: PatchOp[] = [];
+  let n = 0;
+  let blocked = false;
+  const visit = (nodeId: string, parentRef: string | null, index: number, depth: number): void => {
+    const node = hasKey(doc.nodes, nodeId) ? (doc.nodes[nodeId] as WbNode) : undefined;
+    if (!node || depth > 12 || node.opaque) {
+      blocked = true;
+      return;
+    }
+    const content = clone(node.content) as Record<string, unknown>;
+    if (Array.isArray(content.items)) {
+      content.items = content.items.map((item) => {
+        if (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string") {
+          const fresh = generateNodeId(taken);
+          taken.add(fresh);
+          return { ...(item as Record<string, unknown>), id: fresh };
+        }
+        return item;
+      });
+    }
+    const copy: NewNode = {
+      type: node.type,
+      content: content as NewNode["content"],
+      style: clone(node.style),
+      advanced: clone(node.advanced),
+      responsive: clone(node.responsive),
+      tokens: clone(node.tokens),
+      assets: clone(node.assets),
+    };
+    n += 1;
+    const tempId = `dup${n}`;
+    ops.push({ op: "insert", tempId, parentId: parentRef, index, node: copy });
+    node.children.forEach((c, i) => visit(c, tempId, i, depth + 1));
+  };
+  const siblings = root.parentId === null ? doc.roots : hasKey(doc.nodes, root.parentId) ? (doc.nodes[root.parentId] as WbNode).children : [];
+  const at = siblings.indexOf(id);
+  if (at < 0) return [];
+  visit(id, root.parentId, at + 1, 0);
+  return blocked ? [] : ops;
+}
+
+/** Ops that move `id` one place up (-1) or down (1) among its siblings; none at either end. */
+export function moveSiblingOps(doc: WbDocument, id: string, dir: -1 | 1): PatchOp[] {
+  if (!hasKey(doc.nodes, id)) return [];
+  const node = doc.nodes[id] as WbNode;
+  const siblings = node.parentId === null ? doc.roots : hasKey(doc.nodes, node.parentId) ? (doc.nodes[node.parentId] as WbNode).children : [];
+  const idx = siblings.indexOf(id);
+  const to = idx + dir;
+  if (idx < 0 || to < 0 || to >= siblings.length) return [];
+  return [{ op: "move", id, parentId: node.parentId, index: to, expectHash: node.h }];
 }

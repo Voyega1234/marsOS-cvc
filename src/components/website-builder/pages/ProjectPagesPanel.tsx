@@ -13,6 +13,7 @@ import { orderPages } from "@/lib/website-builder/site-nav";
 import type { PageDto, PageStatus } from "@/lib/website-builder/pages-types";
 import { ConfirmDialog, Field, api, errMsg, fmtDate } from "../shared";
 import GenerateSiteDialog from "./GenerateSiteDialog";
+import { notifyProgress } from "../ProjectFlowFrame";
 
 const STATUS_LABEL: Record<PageStatus, string> = { DRAFT: "ฉบับร่าง", READY: "พร้อมใช้", PUBLISHED: "เผยแพร่แล้ว" };
 const STATUS_TONE: Record<PageStatus, ChipTone> = { DRAFT: "muted", READY: "info", PUBLISHED: "ok" };
@@ -56,6 +57,7 @@ export default function ProjectPagesPanel({ projectId, locked, initialPages }: {
       await action();
       if (okMsg) toast.success(okMsg);
       await reload();
+      notifyProgress();
       return true;
     } catch (e) {
       toast.error(errMsg(e));
@@ -114,9 +116,16 @@ export default function ProjectPagesPanel({ projectId, locked, initialPages }: {
           <Button variant="outline" size="sm" disabled={locked || busy} onClick={() => setAddOpen(true)}>
             <FilePlus2 className="mr-1.5 h-4 w-4" />เพิ่มหน้าเปล่า
           </Button>
-          <Button size="sm" disabled={locked || busy} onClick={() => setGenOpen(true)}>
-            <Sparkles className="mr-1.5 h-4 w-4" />สร้างเว็บไซต์ทั้งเว็บ
+          <Button variant="outline" size="sm" disabled={locked || busy} onClick={() => setGenOpen(true)}>
+            <LayoutTemplate className="mr-1.5 h-4 w-4" />สร้างจากโครงสำเร็จรูป (ไม่ใช้ AI)
           </Button>
+          {locked ? (
+            <Button size="sm" disabled><Sparkles className="mr-1.5 h-4 w-4" />ให้ AI สร้างเว็บ</Button>
+          ) : (
+            <Button asChild size="sm">
+              <Link href={`/website-builder/projects/${projectId}/build`}><Sparkles className="mr-1.5 h-4 w-4" />ให้ AI สร้างเว็บ</Link>
+            </Button>
+          )}
         </>
       }
     >
@@ -127,8 +136,7 @@ export default function ProjectPagesPanel({ projectId, locked, initialPages }: {
           title="ยังไม่มีหน้าในโปรเจกต์นี้"
           description={
             <>
-              เลือกสไตล์ใน <Link href="/website-builder/design-library" className="text-brand-blue underline">คลังดีไซน์</Link> ก่อน
-              แล้วกด สร้างเว็บไซต์ทั้งเว็บ เพื่อให้ระบบสร้างทุกหน้าให้ในคลิกเดียว
+              เลือกทิศทางดีไซน์ก่อน แล้วกด ให้ AI สร้างเว็บ เพื่อให้ระบบสร้างทุกหน้าให้ หรือเพิ่มหน้าเปล่าเอง
             </>
           }
         />

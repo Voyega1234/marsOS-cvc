@@ -49,6 +49,7 @@ const a = (field: string, key: string, as: Kind, extra: Partial<MapEntry> = {}):
 
 const FLEX: Readonly<Record<string, string>> = { start: "flex-start", end: "flex-end" };
 const BUTTON_ALIGN: Readonly<Record<string, string>> = { start: "left", end: "right" };
+const VIDEO_ASPECT: Readonly<Record<string, string>> = { "16:9": "169", "4:3": "43", "1:1": "11" };
 const CLASSIC = { background_background: "classic" } as const;
 
 /** Advanced keys of every widget (COMPONENT_SCHEMA §3 "Common Advanced keys"). */
@@ -121,6 +122,11 @@ const MAPS: Readonly<Record<string, readonly MapEntry[]>> = {
     s("height", "height", "slider"),
     s("fit", "object-fit"),
     s("radius", "image_border_radius", "dim"),
+    ...WIDGET_ADVANCED,
+  ],
+  video: [
+    c("youtubeUrl", "youtube_url", "plain"),
+    c("aspect", "aspect_ratio", "str", { map: VIDEO_ASPECT, starter: { video_type: "youtube" } }),
     ...WIDGET_ADVANCED,
   ],
   button: [
@@ -525,6 +531,9 @@ export function enforceWidgetDefaults(type: string, settings: Record<string, unk
     if (!hasOwn(settings, "description_text")) settings.description_text = "";
   } else if (type === "spacer") {
     if (!hasOwn(settings, "space")) settings.space = slider(20, "px");
+  } else if (type === "video") {
+    settings.video_type = "youtube";
+    if (!hasOwn(settings, "aspect_ratio")) settings.aspect_ratio = "169";
   } else if (type === "button") {
     // Elementor's own default for a button link is "#": a button without a link in the tree must stay link-less.
     if (!hasOwn(settings, "link")) settings.link = { custom_attributes: "", is_external: "", nofollow: "", url: "" };

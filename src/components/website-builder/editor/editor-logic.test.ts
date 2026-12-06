@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { EXAMPLE_TREE } from "@/lib/website-builder/tree/fixtures/example-tree";
 import type { PatchOp } from "@/lib/website-builder/tree/patch-types";
 import {
-  applyEntry, coalesceKey, escapeHtml, foldEntries, idTranslation, issueText, layerLabel, plainTextToHtml,
+  applyEntry, coalesceKey, duplicateOps, escapeHtml, moveSiblingOps, foldEntries, idTranslation, issueText, layerLabel, plainTextToHtml,
   renameDocIds, restampOps, translateOps, type QueueEntry,
 } from "./editor-logic";
 
@@ -166,4 +166,40 @@ test("coalesceKey is set only for plain field edits", () => {
   assert.equal(coalesceKey([{ op: "set", id: HEADING, path: "content.text", value: "a" }]), `set:${HEADING}:content.text`);
   assert.equal(coalesceKey([{ op: "remove", id: HEADING }]), null);
   assert.equal(coalesceKey([]), null);
+});
+
+test("duplicateOps: copies the subtree right after the original, children in order, new ids", () => {
+  const ops = duplicateOps(EXAMPLE_TREE, "c4a8e21");
+  const first = ops[0] as { op: string; parentId: string | null; index: number };
+  assert.equal(first.op, "insert");
+  assert.equal(first.parentId, null);
+  assert.equal(first.index, 2);
+  assert.equal(ops.length, 7);
+  const r = applyEntry(EXAMPLE_TREE, { ops, ids: {} });
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  assert.equal(r.doc.roots.length, 3);
+  assert.equal(r.doc.roots[1], "c4a8e21");
+  const copyId = r.doc.roots[2] as string;
+  assert.notEqual(copyId, "c4a8e21");
+  const orig = r.doc.nodes["c4a8e21"];
+  const copy = r.doc.nodes[copyId];
+  assert.equal(copy?.children.length, orig?.children.length);
+  const types = (ids: string[] | undefined) => (ids ?? []).map((c) => r.doc.nodes[c]?.children.map((g) => r.doc.nodes[g]?.type).join(","));
+  assert.deepEqual(types(copy?.children), types(orig?.children));
+  assert.deepEqual(copy?.children.filter((c) => orig?.children.includes(c)), []);
+});
+
+test("duplicateOps: a widget lands right after itself in its parent; unknown id gives no ops", () => {
+  const ops = duplicateOps(EXAMPLE_TREE, TEXT);
+  assert.equal((ops[0] as { index: number }).index, 2);
+  assert.equal((ops[0] as { parentId: string | null }).parentId, HERO);
+  assert.deepEqual(duplicateOps(EXAMPLE_TREE, "0000000"), []);
+});
+
+test("moveSiblingOps: one place up or down, nothing at the ends", () => {
+  assert.deepEqual(moveSiblingOps(EXAMPLE_TREE, HEADING, -1), []);
+  const down = moveSiblingOps(EXAMPLE_TREE, HEADING, 1);
+  assert.equal((down[0] as { index: number }).index, 1);
+  assert.deepEqual(moveSiblingOps(EXAMPLE_TREE, BUTTON, 1), []);
 });

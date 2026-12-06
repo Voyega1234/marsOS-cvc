@@ -20,7 +20,7 @@ import type { WbDocument, WbNode } from "@/lib/website-builder/tree/types";
 import type { ApplyPatchOutput, PageDto } from "@/lib/website-builder/pages-types";
 import { EditorApiError, fetchPage, postPatch, putTree, restoreVersion } from "./editor-api";
 import {
-  applyEntry, coalesceKey, foldEntries, idTranslation, issueText, renameDocIds, translateOps, type QueueEntry,
+  applyEntry, coalesceKey, duplicateOps, foldEntries, idTranslation, issueText, moveSiblingOps, renameDocIds, translateOps, type QueueEntry,
 } from "./editor-logic";
 import type { Device, EmitOps } from "./editor-types";
 
@@ -65,6 +65,13 @@ function isTypingTarget(t: EventTarget | null): boolean {
   if (!el || typeof el.tagName !== "string") return false;
   const tag = el.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable === true;
+}
+
+/** Focused controls that use Enter themselves. */
+function isActivatable(t: EventTarget | null): boolean {
+  const el = t as (HTMLElement | null);
+  if (!el || typeof el.tagName !== "string") return false;
+  return el.tagName === "BUTTON" || el.tagName === "A" || el.getAttribute("role") === "treeitem";
 }
 
 export function useEditorState(opts: { pageId: string; projectId: string; locked: boolean }): EditorStateApi {
@@ -372,16 +379,48 @@ export function useEditorState(opts: { pageId: string; projectId: string; locked
       void travel("redo");
       return;
     }
+    if (mod && !e.altKey && (e.key === "d" || e.key === "D")) {
+      if (typing) return;
+      e.preventDefault();
+      const cur = docRef.current;
+      const sel = selectedRef.current;
+      if (cur && sel) emitOps(duplicateOps(cur, sel), "ทำสำเนาส่วนของหน้า");
+      return;
+    }
+    if (e.altKey && !mod && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      if (typing) return;
+      const cur = docRef.current;
+      const sel = selectedRef.current;
+      if (!cur || !sel) return;
+      e.preventDefault();
+      emitOps(moveSiblingOps(cur, sel, e.key === "ArrowUp" ? -1 : 1), "ย้ายลำดับ");
+      return;
+    }
     if (typing || mod || e.altKey) return;
     if (e.key === "Escape") {
-      setSelectedId(null);
+      // Escape climbs one level; at the top level it clears the selection.
+      const cur = docRef.current;
+      const sel = selectedRef.current;
+      const node = cur && sel && Object.prototype.hasOwnProperty.call(cur.nodes, sel) ? cur.nodes[sel] : undefined;
+      setSelectedId(node ? node.parentId : null);
+      return;
+    }
+    if (e.key === "Enter" && !isActivatable(e.target)) {
+      const cur = docRef.current;
+      const sel = selectedRef.current;
+      const node = cur && sel && Object.prototype.hasOwnProperty.call(cur.nodes, sel) ? cur.nodes[sel] : undefined;
+      const first = node ? node.children[0] : undefined;
+      if (first) {
+        e.preventDefault();
+        setSelectedId(first);
+      }
       return;
     }
     if ((e.key === "Delete" || e.key === "Backspace") && selectedRef.current) {
       e.preventDefault();
       removeNode(selectedRef.current);
     }
-  }, [travel, removeNode]);
+  }, [travel, removeNode, emitOps]);
 
   // Initial load (and again when the page changes).
   useEffect(() => {

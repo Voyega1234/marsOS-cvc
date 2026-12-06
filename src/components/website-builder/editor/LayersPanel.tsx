@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown, ArrowUp, Box, ChevronDown, ChevronRight, Heading, Image as ImageIcon, MousePointerClick, Shapes, Trash2,
-  Type, MoveVertical,
+  Type, MoveVertical, Video,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { WbDocument, WbNode } from "@/lib/website-builder/tree/types";
+import { dropConstraints, dropOps, pickLayerDropTarget, type DropConstraints, type DropRect, type DropTarget } from "./drag-logic";
+import { armDrag, registerZone, useDrag } from "./drag-store";
 import { layerLabel } from "./editor-logic";
 import type { EmitOps } from "./editor-types";
 
@@ -16,6 +18,7 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   heading: Heading,
   text: Type,
   image: ImageIcon,
+  video: Video,
   button: MousePointerClick,
   "icon-box": Shapes,
   spacer: MoveVertical,
@@ -35,6 +38,55 @@ export default function LayersPanel({ doc, selectedId, disabled, onSelect, onOps
   const pendingScroll = useRef<string | null>(null);
   const docRef = useRef(doc);
   docRef.current = doc;
+  const onOpsRef = useRef(onOps);
+  onOpsRef.current = onOps;
+  const [dropMark, setDropMark] = useState<{ x: number; y: number; width: number } | null>(null);
+  const targetRef = useRef<DropTarget | null>(null);
+  const drag = useDrag();
+
+  // Drag zone: rows can be dropped before, after or inside another row (reorder and re-parent).
+  useEffect(() => {
+    const rowsAt = (): { rows: DropRect[]; origin: { left: number; top: number } } | null => {
+      const box = boxRef.current;
+      if (!box) return null;
+      const b = box.getBoundingClientRect();
+      const rows: DropRect[] = [];
+      box.querySelectorAll("[data-layer-id]").forEach((el) => {
+        const id = el.getAttribute("data-layer-id");
+        const n = id ? docRef.current.nodes[id] : undefined;
+        if (!id || !n) return;
+        const r = el.getBoundingClientRect();
+        rows.push({ id, parentId: n.parentId, x: r.left, y: r.top, width: r.width, height: r.height });
+      });
+      return { rows, origin: { left: b.left, top: b.top } };
+    };
+    const compute = (x: number, y: number, src: { kind: string; id?: string }): DropTarget | null => {
+      if (src.kind !== "move" || !src.id) return null;
+      const m = rowsAt();
+      if (!m) return null;
+      const c: DropConstraints = dropConstraints(docRef.current, src.id, null);
+      return pickLayerDropTarget(m.rows, { x, y }, c, docRef.current);
+    };
+    return registerZone({
+      move: (x, y, src) => {
+        const t = compute(x, y, src);
+        targetRef.current = t;
+        const m = rowsAt();
+        setDropMark(t && m ? { x: t.line.x - m.origin.left, y: t.line.y - m.origin.top, width: t.line.width } : null);
+      },
+      drop: (x, y, src) => {
+        const t = compute(x, y, src);
+        if (!t || src.kind !== "move") return false;
+        const ops = dropOps(docRef.current, { kind: "move", id: src.id }, t);
+        if (ops.length > 0) onOpsRef.current(ops, "ย้ายลำดับ");
+        return true;
+      },
+      end: () => {
+        targetRef.current = null;
+        setDropMark(null);
+      },
+    });
+  }, []);
 
   // A selected node is always visible: open its ancestors.
   useEffect(() => {
@@ -96,6 +148,10 @@ export default function LayersPanel({ doc, selectedId, disabled, onSelect, onOps
           tabIndex={0}
           data-layer-id={id}
           onClick={() => onSelect(id)}
+          onPointerDown={(e) => {
+            if (disabled || (e.target as HTMLElement).closest("button")) return;
+            armDrag(e, { kind: "move", id, label: layerLabel(node) });
+          }}
           onKeyDown={(e) => {
             if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
               e.preventDefault();
@@ -103,7 +159,7 @@ export default function LayersPanel({ doc, selectedId, disabled, onSelect, onOps
             }
           }}
           className={cn(
-            "group flex cursor-pointer items-center gap-1 rounded-lg py-1 pr-1 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "group flex cursor-pointer select-none items-center gap-1 rounded-lg py-1 pr-1 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring",
             selected ? "bg-brand-mist font-medium text-brand-navy" : "text-gray-700 hover:bg-muted",
           )}
           style={{ paddingLeft: 4 + depth * 14 }}
@@ -173,9 +229,16 @@ export default function LayersPanel({ doc, selectedId, disabled, onSelect, onOps
   };
 
   return (
-    <div ref={boxRef} role="tree" aria-label="เลเยอร์ของหน้า" className="grid gap-0.5 p-2">
+    <div ref={boxRef} role="tree" aria-label="เลเยอร์ของหน้า" className="relative grid gap-0.5 p-2">
       {doc.roots.length === 0 ? <p className="p-3 text-sm text-gray-500">หน้านี้ยังว่าง เพิ่มส่วนจากแท็บเพิ่ม</p> : null}
       {doc.roots.map((r) => renderRow(r, 0))}
+      {drag && dropMark ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute z-10 h-0.5 rounded-full bg-brand-blue"
+          style={{ left: dropMark.x, top: dropMark.y, width: dropMark.width }}
+        />
+      ) : null}
     </div>
   );
 }

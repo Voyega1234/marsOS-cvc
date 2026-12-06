@@ -16,7 +16,7 @@ import { readProfileInput } from "../validate";
 import { TOKEN_VOCABULARY } from "../design-system-resolve";
 import { readPreview } from "../design-library-server";
 import type { DesignOverrides } from "../design-library-types";
-import { applyPagePatch, getPage, PageError, saveVersion, updatePageMeta } from "../pages-server";
+import { applyPagePatch, createPagesBulk, getPage, listPages, PageError, replacePageTree, saveVersion, updatePageMeta } from "../pages-server";
 import { applyPatch } from "../tree/patch";
 import { collectDocumentIds } from "../tree/ids";
 import { hasOwn } from "../tree/guards";
@@ -27,8 +27,20 @@ import { WbError, readJson } from "../util";
 import type {
   AiJobsResponse, CompanyAnalysisResponse, DesignDirectionResponse, PageChatEditApplyResponse,
   PageChatEditPreviewResponse, PageCopyApplyResponse, PageCopyPreviewResponse, PageCritiqueResponse,
-  PageSeoApplyResponse, PageSeoPreviewResponse, PageSeoValue, ProfileFillResponse, SelectVariantResponse, VariantDto, VariantsResponse,
+  PageBuildResponse, PageRedesignApplyResponse, PageRedesignPreviewResponse, PageSeoApplyResponse, PageSeoPreviewResponse, PageSeoValue,
+  ProfileFillResponse, SelectVariantResponse, SitePlanResponse, VariantDto, VariantsResponse,
 } from "./api-types";
+import { compilePage } from "./blueprint/compile";
+import type { CompileInput, CompileResult } from "./blueprint/compile";
+import { extractContent } from "./blueprint/extract";
+import type { PageBlueprint, SitePlan } from "./blueprint/types";
+import { validatePageBlueprint, validateSitePlan } from "./blueprint/validate";
+import type { BlueprintKnown } from "./blueprint/validate";
+import { attachImages, hasMaterial, loadBuildContext } from "./build-context-server";
+import { buildPage, planSite, redesignPage } from "./build-ops";
+import { readChatEditImages } from "./chat-images";
+import { BUILD_PROMPT_LIMITS } from "./build-prompts";
+import { sourcesForPage } from "./build-sources";
 import { analyseCompany, chatEdit, critiquePage, fillCompanyProfile, suggestDesignDirection, writeSeoMeta, writeSiteCopy } from "./operations";
 import { profileFillTargets, profileHasTypedContent } from "./profile-fill";
 import type { DesignCandidate, ProfileFillSource } from "./prompts";
@@ -424,7 +436,7 @@ async function imageAssetIds(orgId: string, projectId: string): Promise<string[]
 }
 
 export async function aiChatEdit(
-  ctx: AiCtx, pageId: string, body: { instruction?: string; selectedNodeId?: string; apply?: boolean; baseRevision?: number; patch?: unknown }, deps: AiDeps = {},
+  ctx: AiCtx, pageId: string, body: { instruction?: string; selectedNodeId?: string; apply?: boolean; baseRevision?: number; patch?: unknown; images?: unknown }, deps: AiDeps = {},
 ): Promise<PageChatEditPreviewResponse | PageChatEditApplyResponse> {
   const { got, project } = await loadPageFor(ctx.orgId, pageId);
   const b = isRec(body) ? body : {};
@@ -451,13 +463,14 @@ export async function aiChatEdit(
   if (!instruction) throw new WbError("กรุณาพิมพ์คำสั่งที่ต้องการให้ AI แก้", 400);
   if (instruction.length > 1500) throw new WbError("คำสั่งยาวเกิน 1,500 ตัวอักษร", 400);
   const selectedNodeId = typeof b.selectedNodeId === "string" && SAFE_ID.test(b.selectedNodeId) ? b.selectedNodeId : undefined;
+  const images = readChatEditImages(b.images);
   const assetIds = await imageAssetIds(ctx.orgId, project.id);
   const { jobId, result } = await runAiJob(
     ctx,
     {
       operation: OP.chatEdit, projectId: project.id, customerId: project.customerId, pageId,
       inputSummary: `chat edit: ${got.page.title}`,
-      run: (call) => chatEdit({ doc: got.doc, instruction, selectedNodeId, tokens: TOKEN_VOCABULARY.slice(), assetIds }, call),
+      run: (call) => chatEdit({ doc: got.doc, instruction, selectedNodeId, tokens: TOKEN_VOCABULARY.slice(), assetIds, images }, call),
     },
     deps,
   );
@@ -501,6 +514,265 @@ export async function aiPageSeo(
   );
   const seo = unwrap(jobId, result);
   return { applied: false, jobId, seo: { title: seo.title, metadesc: seo.metadesc, focuskw: seo.focuskw } };
+}
+
+// ---------- 7. site build ----------
+
+const NO_MATERIAL_MESSAGE = "ยังไม่มีข้อมูลให้ AI ใช้สร้างเว็บ กรุณาเพิ่มไฟล์ ข้อความ หรือรูปหน้าเว็บก่อน";
+const PLAN_GONE_MESSAGE = "ไม่พบแผนเว็บชุดนี้ กรุณาให้ AI วางแผนใหม่";
+
+/** The slug as the document stores it: the page slug may hold any letter, the document slug only a-z, 0-9 and "-". */
+function documentSlug(slug: string): string {
+  return slug.replace(/[^a-z0-9-]/g, "").slice(0, 80) || "page";
+}
+
+/** One slug per planned page: the planned slug when there is one, else the page key; unique among themselves and `taken`. */
+function planSlugs(plan: SitePlan, taken: ReadonlySet<string>, firstIsHome: boolean): string[] {
+  const used = new Set(taken);
+  return plan.pages.map((p, i) => {
+    const wanted = (p.slug || (i === 0 && firstIsHome ? "home" : p.key)).replace(/^-+|-+$/g, "");
+    const base = wanted || p.key;
+    let slug = base;
+    for (let n = 2; used.has(slug); n++) slug = `${base}-${n}`;
+    used.add(slug);
+    return slug;
+  });
+}
+
+function parseJobOutput(text: string | null): Record<string, unknown> {
+  try {
+    const v: unknown = JSON.parse(text ?? "");
+    return isRec(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+function compileOrFail(jobId: string, input: CompileInput): CompileResult {
+  try {
+    return compilePage(input);
+  } catch (e) {
+    console.error("[website-builder] blueprint compile failed", jobId, e instanceof Error ? e.message : e);
+    throw new PageError("AI ตอบมาแล้ว แต่ประกอบเป็นหน้าเว็บไม่ได้ กรุณาลองอีกครั้ง", 422, { code: "compile_failed", jobId });
+  }
+}
+
+/**
+ * Step 1 of a site build: one paid call that plans the pages, then one empty page per planned page.
+ * Existing pages are removed only after the plan came back usable.
+ */
+export async function aiSitePlan(ctx: AiCtx, projectId: string, body: { mode?: unknown }, deps: AiDeps = {}): Promise<SitePlanResponse> {
+  const project = await loadProject(ctx.orgId, projectId);
+  assertWritable(project);
+  const b = isRec(body) ? body : {};
+  const existing = await listPages(ctx.orgId, project.id);
+  const mode = b.mode === "replace" || b.mode === "append" ? b.mode : null;
+  if (existing.length > 0 && !mode) {
+    throw new PageError("โปรเจกต์นี้มีหน้าอยู่แล้ว กรุณาเลือกเพิ่มต่อหรือแทนที่ทุกหน้า", 409, { code: "PAGES_EXIST", existingPageCount: existing.length });
+  }
+
+  const context = await loadBuildContext(ctx.orgId, project);
+  if (!hasMaterial(context, project.brief)) throw new WbError(NO_MATERIAL_MESSAGE, 400);
+  const assetIds = context.assets.map((a) => a.id);
+  const attached = await attachImages(ctx.orgId, context, assetIds);
+
+  const { jobId, result } = await runAiJob(
+    ctx,
+    {
+      operation: OP.sitePlan, projectId: project.id, customerId: project.customerId,
+      inputSummary: `site plan: ${project.name}`,
+      run: (call) =>
+        planSite(
+          {
+            prompt: {
+              language: languageOf(project), projectName: project.name, siteType: project.siteType ?? "", brief: project.brief ?? "",
+              profile: context.profile, sourcesText: context.numbered.text, sourcesTruncated: context.numbered.truncated,
+              figma: context.figma, note: context.sources.note, assets: context.assets, channelKinds: context.channelKinds,
+              videoCount: context.videos.size, contact: context.contact, imageLabels: attached.labels,
+            },
+            images: attached.images,
+            assetIds: new Set(assetIds),
+            sourceRefs: new Set(context.numbered.refs.keys()),
+          },
+          call,
+        ),
+    },
+    deps,
+  );
+  const { plan, dropped } = unwrap(jobId, result);
+
+  const replacing = mode === "replace" || existing.length === 0;
+  const firstIsHome = replacing || !existing.some((p) => p.isHome);
+  const slugs = planSlugs(plan, replacing ? new Set<string>() : new Set(existing.map((p) => p.slug)), firstIsHome);
+  const stored = await createPagesBulk(
+    ctx.orgId, ctx.userId, project.id,
+    plan.pages.map((p, i) => ({ title: p.title, slug: slugs[i] ?? p.key, isHome: i === 0 && firstIsHome })),
+    { mode: replacing ? "replace" : "append" },
+  );
+
+  const pages: SitePlanResponse["pages"] = [];
+  const ids: Record<string, string> = {};
+  plan.pages.forEach((p, i) => {
+    const row = stored.find((s) => s.slug === slugs[i]) ?? stored[i];
+    if (!row) return;
+    ids[p.key] = row.id;
+    pages.push({ key: p.key, sections: p.sections.length, page: row });
+  });
+  await prisma.wbAiJob.updateMany({ where: { id: jobId, organizationId: ctx.orgId }, data: { state: JSON.stringify({ pages: ids }) } });
+  return { jobId, plan, pages, dropped };
+}
+
+/** Step 2 of a site build, once per planned page: writes the page and stores it. A failed page leaves the others as they are. */
+export async function aiPageBuild(ctx: AiCtx, projectId: string, body: { planJobId?: unknown; pageKey?: unknown }, deps: AiDeps = {}): Promise<PageBuildResponse> {
+  const project = await loadProject(ctx.orgId, projectId);
+  assertWritable(project);
+  const b = isRec(body) ? body : {};
+  const planJobId = typeof b.planJobId === "string" && SAFE_ID.test(b.planJobId) ? b.planJobId : "";
+  const pageKey = typeof b.pageKey === "string" ? b.pageKey : "";
+  if (!planJobId || !pageKey) throw new WbError("ข้อมูลไม่ครบ ต้องมีทั้ง planJobId และ pageKey", 400);
+
+  const job = await prisma.wbAiJob.findFirst({
+    where: { id: planJobId, organizationId: ctx.orgId, projectId: project.id, operation: OP.sitePlan, status: "DONE" },
+    select: { output: true, state: true },
+  });
+  if (!job) throw new WbError(PLAN_GONE_MESSAGE, 404);
+
+  const context = await loadBuildContext(ctx.orgId, project);
+  const assetIds = new Set(context.assets.map((a) => a.id));
+  const checked = validateSitePlan(parseJobOutput(job.output).plan, { assetIds, sourceRefs: new Set(context.numbered.refs.keys()) });
+  if (!checked.ok) throw new WbError(PLAN_GONE_MESSAGE, 409);
+  const plan = checked.value;
+  const planned = plan.pages.find((p) => p.key === pageKey);
+  const stateIds = parseJobOutput(job.state).pages;
+  const pageId = isRec(stateIds) && hasOwn(stateIds, pageKey) && typeof stateIds[pageKey] === "string" ? (stateIds[pageKey] as string) : "";
+  if (!planned || !pageId) throw new WbError("ไม่พบหน้านี้ในแผนเว็บ", 404);
+
+  const got = await getPage(ctx.orgId, pageId);
+  if (!got || got.page.projectId !== project.id) throw new WbError("ไม่พบหน้า หน้านี้อาจถูกลบไปแล้ว", 404);
+
+  // A link may only point at a planned page that still exists.
+  const live = new Set((await listPages(ctx.orgId, project.id)).map((p) => p.id));
+  const pageIds = new Map<string, string>();
+  if (isRec(stateIds)) {
+    for (const p of plan.pages) {
+      const id = hasOwn(stateIds, p.key) ? stateIds[p.key] : null;
+      if (typeof id === "string" && live.has(id)) pageIds.set(p.key, id);
+    }
+  }
+  const linkable = plan.pages.filter((p) => pageIds.has(p.key));
+
+  const wantedAssets: string[] = [];
+  const wantedRefs: string[] = [];
+  for (const s of planned.sections) {
+    wantedAssets.push(...s.assetIds);
+    wantedRefs.push(...s.sourceRefs);
+  }
+  const attached = await attachImages(ctx.orgId, context, wantedAssets);
+
+  const { jobId, result } = await runAiJob(
+    ctx,
+    {
+      operation: OP.pageBuild, projectId: project.id, customerId: project.customerId, pageId,
+      inputSummary: `page build: ${got.page.title}`,
+      run: (call) =>
+        buildPage(
+          {
+            prompt: {
+              language: languageOf(project), projectName: project.name, profile: context.profile, page: planned,
+              pages: linkable.map((p) => ({ key: p.key, title: p.title })), nav: plan.nav.filter((k) => pageIds.has(k)), styleNotes: plan.styleNotes,
+              sourcesText: sourcesForPage(context.numbered, wantedRefs), figma: context.figma, note: context.sources.note,
+              assets: context.assets, channelKinds: context.channelKinds, videos: Array.from(context.videos.values()),
+              contact: context.contact, imageLabels: attached.labels,
+            },
+            images: attached.images,
+            known: { assetIds, pageKeys: new Set(pageIds.keys()), allowedUrls: context.allowedUrls },
+            videoIds: new Set(context.videos.keys()),
+          },
+          call,
+        ),
+    },
+    deps,
+  );
+  const answer = unwrap(jobId, result);
+
+  const compiled = compileOrFail(jobId, {
+    seed: `${project.id}:${jobId}`, pageKey, used: new Set<string>(),
+    page: { pageId, title: got.page.title, slug: documentSlug(got.page.slug) },
+    blueprint: answer.blueprint, assets: context.assetMap, pages: pageIds, channels: context.sources.channels,
+  });
+  if (got.doc.roots.length > 0) await saveVersion(ctx.orgId, ctx.userId, pageId, { label: "ก่อนสร้างด้วย AI", reason: "AUTO" });
+  const out = await replacePageTree(ctx.orgId, ctx.userId, pageId, { baseRevision: got.doc.revision, doc: compiled.doc });
+  return { jobId, pageId, pageKey, revision: out.revision, dropped: answer.dropped.concat(compiled.dropped), needsImage: compiled.needsImage };
+}
+
+/**
+ * Re-design of one page: the model re-arranges the widgets the page already has, nothing is rewritten.
+ * Preview costs one call and changes nothing. Apply builds the same document again from the stored answer, with no call.
+ */
+export async function aiPageRedesign(
+  ctx: AiCtx, pageId: string, body: { apply?: unknown; guidance?: unknown; jobId?: unknown; baseRevision?: unknown }, deps: AiDeps = {},
+): Promise<PageRedesignPreviewResponse | PageRedesignApplyResponse> {
+  const { got, project } = await loadPageFor(ctx.orgId, pageId);
+  assertWritable(project);
+  const b = isRec(body) ? body : {};
+
+  const extracted = extractContent(got.doc);
+  if (extracted.refs.size === 0) throw new WbError("หน้านี้ยังไม่มีเนื้อหาให้ออกแบบใหม่", 400);
+  const [context, siblings] = await Promise.all([loadBuildContext(ctx.orgId, project), listPages(ctx.orgId, project.id)]);
+  // A page is named by its own id in a link, so a page added or removed between preview and apply cannot shift a link.
+  const pageIds = new Map(siblings.map((p) => [p.id, p.id] as const));
+  const known: BlueprintKnown = { assetIds: new Set<string>(), pageKeys: new Set(pageIds.keys()), allowedUrls: context.allowedUrls, refs: new Set(extracted.refs.keys()) };
+  const compileWith = (jobId: string, blueprint: PageBlueprint): CompileResult =>
+    compileOrFail(jobId, {
+      seed: `${project.id}:${jobId}`, pageKey: "redesign", used: new Set<string>(),
+      page: { pageId, title: got.page.title, slug: documentSlug(got.page.slug) },
+      blueprint, assets: new Map(), pages: pageIds, channels: context.sources.channels, refs: extracted.refs,
+    });
+
+  if (b.apply === true) {
+    const baseRevision = readBaseRevision(b.baseRevision);
+    if (baseRevision !== got.doc.revision) throw conflict(got.doc.revision);
+    const storedId = typeof b.jobId === "string" && SAFE_ID.test(b.jobId) ? b.jobId : "";
+    const job = storedId
+      ? await prisma.wbAiJob.findFirst({
+          where: { id: storedId, organizationId: ctx.orgId, pageId, operation: OP.pageRedesign, status: "DONE" },
+          select: { output: true },
+        })
+      : null;
+    if (!job) throw new WbError("ไม่พบแบบที่ AI ออกแบบไว้ กรุณาให้ AI ออกแบบใหม่อีกครั้ง", 404);
+    const checked = validatePageBlueprint(parseJobOutput(job.output).blueprint, known);
+    if (!checked.ok) throw new WbError("หน้านี้เปลี่ยนไปจากตอนที่ AI ออกแบบ กรุณาให้ AI ออกแบบใหม่อีกครั้ง", 409);
+    const compiled = compileWith(storedId, checked.value);
+    const version = await saveVersion(ctx.orgId, ctx.userId, pageId, { label: "ก่อนออกแบบใหม่ด้วย AI", reason: "AUTO" });
+    const out = await replacePageTree(ctx.orgId, ctx.userId, pageId, { baseRevision, doc: compiled.doc });
+    return { applied: true, versionId: version.id, doc: out.doc, revision: out.revision };
+  }
+
+  const guidance = typeof b.guidance === "string" ? b.guidance.trim() : "";
+  if (guidance.length > BUILD_PROMPT_LIMITS.guidance) throw new WbError("คำแนะนำยาวเกิน 1,500 ตัวอักษร", 400);
+  const { jobId, result } = await runAiJob(
+    ctx,
+    {
+      operation: OP.pageRedesign, projectId: project.id, customerId: project.customerId, pageId,
+      inputSummary: `page redesign: ${got.page.title}`,
+      run: (call) =>
+        redesignPage(
+          {
+            prompt: {
+              language: languageOf(project), profile: context.profile, pageTitle: got.page.title, outline: extracted.outline,
+              refs: Array.from(extracted.refs.keys()), guidance,
+              pages: siblings.map((p) => ({ key: p.id, title: p.title })), channelKinds: context.channelKinds,
+            },
+            known,
+          },
+          call,
+        ),
+    },
+    deps,
+  );
+  const answer = unwrap(jobId, result);
+  const compiled = compileWith(jobId, answer.blueprint);
+  return { applied: false, jobId, baseRevision: got.doc.revision, doc: compiled.doc, dropped: answer.dropped.concat(compiled.dropped) };
 }
 
 // ---------- jobs ----------

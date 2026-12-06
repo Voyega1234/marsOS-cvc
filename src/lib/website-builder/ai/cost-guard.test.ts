@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { aiCostModuleOf } from "@/lib/ai-cost-modules";
+import { BUILD_MODEL_OPS, buildModel, checkImages, modelFor } from "./models";
 import { AI_OPERATIONS, OP, aiJobType } from "./types";
 
 const ROOT = process.cwd();
@@ -106,4 +107,26 @@ test("the AI Cost row carries the real cost reported by the provider, not an est
   assert.match(src, /costUsd: res\.usage\.costUsd/);
   assert.match(src, /estimatedCost: spent\.costUsd/);
   assert.match(src, /estimatedCost: usage\.costUsd/);
+});
+
+test("ai/models.ts stays free of paid-model code", () => {
+  const src = fs.readFileSync(path.join(ROOT, "src/lib/website-builder/ai/models.ts"), "utf8");
+  assert.doesNotMatch(src, /@\/lib\/openrouter/);
+  assert.doesNotMatch(src, /orChat\(/);
+});
+
+test("modelFor gives the build model to build operations and the app default to the rest", () => {
+  BUILD_MODEL_OPS.forEach((op) => assert.equal(modelFor(op), buildModel()));
+  assert.equal(modelFor(OP.seoMeta), undefined);
+});
+
+test("images are refused outside vision operations and allowed for chat_edit", () => {
+  const img = ["data:image/png;base64,AAAA"];
+  assert.equal(typeof checkImages(OP.seoMeta, img), "string");
+  assert.equal(checkImages(OP.chatEdit, img), null);
+});
+
+test("ai/server.ts picks the model per operation", () => {
+  const src = fs.readFileSync(path.join(ROOT, ALLOWED), "utf8");
+  assert.ok(src.includes("openRouterCaller(modelFor(args.operation))"));
 });

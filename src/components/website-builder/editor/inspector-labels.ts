@@ -5,6 +5,7 @@ export const NODE_TYPE_LABEL: Record<string, string> = {
   heading: "หัวข้อ",
   text: "ข้อความ",
   image: "รูปภาพ",
+  video: "วิดีโอ",
   button: "ปุ่ม",
   "icon-box": "กล่องไอคอน",
   spacer: "ช่องว่าง",
@@ -47,6 +48,9 @@ export const FIELD_LABEL: Record<string, string> = {
   maxWidth: "ความกว้างสูงสุด",
   height: "ความสูง",
   fit: "การปรับรูป",
+  // video
+  youtubeUrl: "ลิงก์ YouTube",
+  aspect: "สัดส่วนภาพ",
   // button
   textColor: "สีข้อความ",
   hoverText: "สีข้อความเมื่อชี้",

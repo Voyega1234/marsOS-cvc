@@ -35,7 +35,7 @@ import { OP } from "./types";
 
 // ---------- shared plumbing ----------
 
-interface Core<T> {
+export interface Core<T> {
   value: T;
   dropped: string[];
 }
@@ -44,12 +44,13 @@ interface Core<T> {
  * One model call with one automatic retry when the answer is not a JSON object. The parse problem is added to the
  * second prompt. Usage is summed over the attempts. A thrown caller error is a failure (no retry).
  */
-async function callJson<T>(
+export async function callJson<T>(
   call: AiCaller,
   operation: AiOperation,
   prompt: Prompt,
   maxTokens: number,
   validate: (data: Record<string, unknown>) => Validated<T>,
+  images?: readonly string[],
 ): Promise<AiResult<Core<T>>> {
   const usage: AiUsage = { tokens: 0, costUsd: 0, model: "" };
   let user = prompt.user;
@@ -57,7 +58,7 @@ async function callJson<T>(
   for (let attempt = 0; attempt < 2; attempt++) {
     let res: Awaited<ReturnType<AiCaller>>;
     try {
-      res = await call({ operation, system: prompt.system, user, maxTokens, jsonMode: true });
+      res = await call({ operation, system: prompt.system, user, maxTokens, jsonMode: true, ...(images && images.length > 0 ? { images } : {}) });
     } catch (e) {
       return { ok: false, error: `model call failed: ${e instanceof Error ? e.message.slice(0, 200) : "unknown error"}`, usage };
     }
@@ -77,7 +78,7 @@ async function callJson<T>(
   return { ok: false, error: "unparseable_answer", problems: [lastProblem], usage };
 }
 
-const mapValue = <A, B>(r: AiResult<A>, f: (a: A) => B): AiResult<B> => (r.ok ? { ok: true, value: f(r.value), usage: r.usage } : r);
+export const mapValue = <A, B>(r: AiResult<A>, f: (a: A) => B): AiResult<B> => (r.ok ? { ok: true, value: f(r.value), usage: r.usage } : r);
 
 const jsonCopy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
@@ -251,6 +252,8 @@ export interface ChatEditInput {
   tokens: string[];
   /** Asset ids the model may place in an inserted image. */
   assetIds?: string[];
+  /** Screenshots (data URLs) the user attached; sent to the model with the prompt. */
+  images?: readonly string[];
 }
 
 export interface ChatEditValue {
@@ -645,9 +648,10 @@ function planChatEdits(edits: ChatEdit[], ctx: PlanCtx): ChatPlan {
 export async function chatEdit(input: ChatEditInput, call: AiCaller): Promise<AiResult<ChatEditValue>> {
   const tokens = input.tokens.filter(isTokenId).slice(0, LIMITS.tokens);
   const assetIds = (input.assetIds ?? []).filter((a) => /^[A-Za-z0-9_-]{1,64}$/.test(a));
+  const images = input.images ?? [];
   const selected = input.selectedNodeId && ownNode(input.doc, input.selectedNodeId) ? input.selectedNodeId : undefined;
-  const prompt = buildChatEditPrompt({ doc: input.doc, instruction: input.instruction, selectedNodeId: selected, tokens, assetIds });
-  const r = await callJson(call, OP.chatEdit, prompt, 3000, validateChatEdits);
+  const prompt = buildChatEditPrompt({ doc: input.doc, instruction: input.instruction, selectedNodeId: selected, tokens, assetIds, withImages: images.length > 0 });
+  const r = await callJson(call, OP.chatEdit, prompt, 3000, validateChatEdits, images);
   if (!r.ok) return r;
   const { doc } = input;
   const answer = r.value.value;

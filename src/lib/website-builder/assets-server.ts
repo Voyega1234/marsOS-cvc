@@ -9,6 +9,9 @@ import { ORG_ASSET_QUOTA_BYTES, checkImageUpload, imageSize, safeAssetName } fro
 import { UPLOAD_ASSET_KINDS, type AssetDto } from "./types";
 import { WbError } from "./util";
 
+/** The build screen lists at most this many images of one project. */
+export const PROJECT_ASSET_LIST_MAX = 200;
+
 type AssetRow = Awaited<ReturnType<typeof prisma.wbAsset.findFirstOrThrow>>;
 
 export function toAssetDto(r: AssetRow): AssetDto {
@@ -95,6 +98,16 @@ export async function createAsset(orgId: string, userId: string, input: CreateAs
 export async function getAsset(orgId: string, id: string): Promise<AssetDto | null> {
   const r = await prisma.wbAsset.findFirst({ where: { id, organizationId: orgId } });
   return r ? toAssetDto(r) : null;
+}
+
+/** Images and logos saved for one project, newest first. Design Library images are left out. */
+export async function listProjectAssets(orgId: string, projectId: string): Promise<AssetDto[]> {
+  const rows = await prisma.wbAsset.findMany({
+    where: { organizationId: orgId, projectId, libraryId: null, kind: { in: ["IMAGE", "LOGO"] } },
+    orderBy: { createdAt: "desc" },
+    take: PROJECT_ASSET_LIST_MAX,
+  });
+  return rows.map(toAssetDto);
 }
 
 /** The only function that loads bytes. */

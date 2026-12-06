@@ -24,6 +24,7 @@ import { hasOwn, isRecord } from "../tree/guards";
 import { isBundledIcon } from "../tree/icons-fa5";
 import { sanitizeText } from "../tree/text";
 import type { JsonObject, WbDocument, WbNode } from "../tree/types";
+import { youtubeId } from "../tree/video";
 import {
   cleanFontName,
   cssBox,
@@ -681,6 +682,29 @@ function renderImage(S: State, node: WbNode): string {
   return open + inner + "</div>";
 }
 
+const VIDEO_RATIOS: Readonly<Record<string, string>> = { "16:9": "16 / 9", "4:3": "4 / 3", "1:1": "1 / 1" };
+
+/** Preview block for a YouTube video: no iframe and no thumbnail (the canvas CSP allows neither). */
+function renderVideo(S: State, node: WbNode): string {
+  const sel = selOf(node);
+  const open = widgetOpen(S, node, "video", [], "");
+  const aspectRaw = rawAt(node, "content", "aspect", "desktop");
+  const ratio = typeof aspectRaw === "string" && hasOwn(VIDEO_RATIOS, aspectRaw) ? (VIDEO_RATIOS[aspectRaw] ?? "16 / 9") : "16 / 9";
+  const urlRaw = rawAt(node, "content", "youtubeUrl", "desktop");
+  const id = typeof urlRaw === "string" ? youtubeId(urlRaw) : null;
+  const box = sel + " .wb-video";
+  put(S, box, "desktop", "aspect-ratio", ratio);
+  const play =
+    '<svg class="wb-video-play" viewBox="0 0 24 24" width="64" height="64" aria-hidden="true" focusable="false">' +
+    '<circle cx="12" cy="12" r="11" fill="none" stroke="currentColor" stroke-width="1.5"></circle>' +
+    '<path d="M9.5 7.5v9l7-4.5z" fill="currentColor"></path></svg>';
+  const label = id ? "youtube.com " + id : "youtube.com";
+  return (
+    open + '<div class="wb-video" role="img" aria-label="' + esc(label) + '">' + play +
+    '<span class="wb-video-id">' + esc(label) + "</span></div></div>"
+  );
+}
+
 const BUTTON_SIZES: readonly string[] = ["xs", "sm", "md", "lg", "xl"];
 const BORDER_STYLES: readonly string[] = ["solid", "dashed", "dotted", "double", "none"];
 
@@ -970,6 +994,8 @@ function renderNode(S: State, id: string, child: boolean, depth: number): string
       return renderText(S, node);
     case "image":
       return renderImage(S, node);
+    case "video":
+      return renderVideo(S, node);
     case "button":
       return renderButton(S, node);
     case "icon-box":
@@ -1120,6 +1146,10 @@ export const BASE_CSS: string =
   iconPositionRules("") +
   "@media (max-width:" + TABLET_MAX + "px){" + iconPositionRules("tablet-") + "}" +
   "@media (max-width:" + MOBILE_MAX + "px){" + iconPositionRules("mobile-") + "}" +
+  ".wb-video{position:relative;display:flex;align-items:center;justify-content:center;width:100%;" +
+  "background:color-mix(in srgb,var(--wb-c-text,currentColor) 10%,transparent);color:var(--wb-c-text,currentColor);overflow:hidden}" +
+  ".wb-video-play{opacity:.8}" +
+  ".wb-video-id{position:absolute;left:8px;bottom:6px;font:12px/1.2 sans-serif;opacity:.7}" +
   // preview-only placeholder (missing picture, unknown node type)
   ".wb-placeholder{display:flex;align-items:center;justify-content:center;width:100%;min-height:160px;padding:12px;" +
   "background:#E5E7EB;border:1px dashed #9CA3AF;color:#6B7280;font:14px/1.4 sans-serif;text-align:center}";

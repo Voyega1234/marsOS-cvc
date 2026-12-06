@@ -11,6 +11,7 @@ import { DEFAULT_FONTS, FORBIDDEN_KEYS, validateFieldValue } from "./fields";
 import { hasOwn, isRecord } from "./guards";
 import { isNodeId, repeaterIds } from "./ids";
 import { findTextViolations } from "./text";
+import { youtubeId } from "./video";
 import { parseTokenId } from "./tokens";
 import type { TokenKind } from "./tokens";
 import type {
@@ -396,6 +397,13 @@ function checkAssets(rawAssets: unknown, ctx: NodeContext): void {
   }
 }
 
+/** A video node needs a YouTube URL with an 11-character id (E-020 on content.youtubeUrl). */
+function checkVideoUrl(node: WbNodeInput, sink: IssueSink): void {
+  if (node.type !== "video") return;
+  const url = node.content.youtubeUrl;
+  if (typeof url === "string" && url.length > 0 && youtubeId(url) === null) sink.report("E-020", "content.youtubeUrl");
+}
+
 function validateNodeBody(node: WbNodeInput, raw: JsonObject, entry: CatalogueEntry, opts: ValidateOptions, sink: IssueSink): void {
   const fieldCtx: FieldCtx = {
     report: (code, path) => sink.report(code, path),
@@ -412,6 +420,7 @@ function validateNodeBody(node: WbNodeInput, raw: JsonObject, entry: CatalogueEn
   checkTokens(node, raw.tokens, ctx);
   checkGlobals(node, rawTokens, ctx);
   checkAssets(raw.assets, ctx);
+  checkVideoUrl(node, sink);
   for (const section of SECTIONS) scanForbidden(node[section], section, (c, p) => sink.report(c, p));
   scanForbidden(raw.responsive, "responsive", (c, p) => sink.report(c, p));
 }

@@ -16,6 +16,7 @@ import type { ProfileFillKey } from "./profile-fill";
 import type { PageDto, SeoInput } from "../pages-types";
 import type { WbPatch } from "../tree/patch-types";
 import type { WbDocument } from "../tree/types";
+import type { SitePlan } from "./blueprint/types";
 
 export type { AiJobListItem, CompanyAnalysis, Finding };
 
@@ -145,12 +146,12 @@ export interface PageCritiqueResponse extends AiJobRef {
 
 // ── POST /api/website-builder/pages/[pageId]/ai/chat-edit ───────────────────
 /**
- * Step 1 (preview): { instruction, selectedNodeId?, apply: false }. Calls the model, saves nothing.
+ * Step 1 (preview): { instruction, selectedNodeId?, images?, apply: false }. `images`: at most 2 screenshots as png, jpeg or webp data URLs. Calls the model, saves nothing.
  * Step 2 (apply): { apply: true, baseRevision, patch } with the preview's patch. No model call. Saves a version
  * labelled "ก่อนแก้ด้วย AI" first. A patch that would remove every root node is refused (422, "patch_removes_all").
  */
 export type PageChatEditRequest =
-  | { instruction: string; selectedNodeId?: string; apply?: false }
+  | { instruction: string; selectedNodeId?: string; apply?: false; images?: string[] }
   | { apply: true; baseRevision: number; patch: WbPatch };
 export interface PageChatEditPreviewResponse extends AiJobRef {
   applied: false;
@@ -193,3 +194,55 @@ export interface PageSeoApplyResponse {
   seo: SeoInput;
 }
 export type PageSeoResponse = PageSeoPreviewResponse | PageSeoApplyResponse;
+
+// ── POST /api/website-builder/projects/[id]/ai/site-plan ────────────────────
+/**
+ * Step 1 of "let the AI build the site": plans the pages from the project sources and creates one empty page per
+ * planned page. `mode` is required when the project already has pages (409 PAGES_EXIST without it).
+ */
+export interface SitePlanRequest {
+  mode?: "replace" | "append";
+}
+export interface SitePlanPageRef {
+  key: string;
+  /** How many sections the plan gives this page. */
+  sections: number;
+  page: PageDto;
+}
+export interface SitePlanResponse extends AiJobRef {
+  plan: SitePlan;
+  pages: SitePlanPageRef[];
+  dropped: string[];
+}
+
+// ── POST /api/website-builder/projects/[id]/ai/page-build ───────────────────
+/** Step 2, once per planned page: writes that page and stores it. `planJobId` is the jobId of the site plan. */
+export interface PageBuildRequest {
+  planJobId: string;
+  pageKey: string;
+}
+export interface PageBuildResponse extends AiJobRef {
+  pageId: string;
+  pageKey: string;
+  revision: number;
+  dropped: string[];
+  /** Places where the page wanted a picture and none was available. */
+  needsImage: string[];
+}
+
+// ── POST /api/website-builder/pages/[pageId]/ai/redesign ────────────────────
+/** Preview: { guidance? } costs one call and changes nothing. Apply: { apply: true, jobId, baseRevision }, no model call. */
+export type PageRedesignRequest = { apply?: false; guidance?: string } | { apply: true; jobId: string; baseRevision: number };
+export interface PageRedesignPreviewResponse extends AiJobRef {
+  applied: false;
+  baseRevision: number;
+  doc: WbDocument;
+  dropped: string[];
+}
+export interface PageRedesignApplyResponse {
+  applied: true;
+  versionId: string;
+  doc: WbDocument;
+  revision: number;
+}
+export type PageRedesignResponse = PageRedesignPreviewResponse | PageRedesignApplyResponse;

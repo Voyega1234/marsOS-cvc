@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isCtx, requireWb, serverError } from "@/lib/website-builder/server";
-import { createAsset } from "@/lib/website-builder/assets-server";
+import { createAsset, listProjectAssets } from "@/lib/website-builder/assets-server";
 import { MAX_ASSET_BYTES } from "@/lib/website-builder/assets";
 
 export const dynamic = "force-dynamic";
@@ -9,6 +9,19 @@ const field = (form: FormData, key: string): string | null => {
   const v = form.get(key);
   return typeof v === "string" && v.trim() ? v.trim().slice(0, 64) : null;
 };
+
+/** ?projectId= lists the images and logos saved for that project. */
+export async function GET(req: NextRequest) {
+  const ctx = await requireWb();
+  if (!isCtx(ctx)) return ctx;
+  try {
+    const projectId = (req.nextUrl.searchParams.get("projectId") ?? "").trim().slice(0, 64);
+    if (!projectId) return NextResponse.json({ error: "กรุณาระบุโปรเจกต์" }, { status: 400 });
+    return NextResponse.json({ assets: await listProjectAssets(ctx.orgId, projectId) });
+  } catch (e) {
+    return serverError(e);
+  }
+}
 
 /** multipart/form-data: file + kind (IMAGE | LOGO) + optional projectId / customerId / libraryId. */
 export async function POST(req: NextRequest) {

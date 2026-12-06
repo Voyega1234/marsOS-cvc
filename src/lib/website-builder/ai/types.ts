@@ -11,6 +11,9 @@ export const AI_OPERATIONS = [
   "website_builder.chat_edit",
   "website_builder.seo_meta",
   "website_builder.profile_fill",
+  "website_builder.site_plan",
+  "website_builder.page_build",
+  "website_builder.page_redesign",
 ] as const;
 
 export type AiOperation = (typeof AI_OPERATIONS)[number];
@@ -23,6 +26,9 @@ export const OP = {
   chatEdit: "website_builder.chat_edit",
   seoMeta: "website_builder.seo_meta",
   profileFill: "website_builder.profile_fill",
+  sitePlan: "website_builder.site_plan",
+  pageBuild: "website_builder.page_build",
+  pageRedesign: "website_builder.page_redesign",
 } as const satisfies Record<string, AiOperation>;
 
 /** "website_builder.chat_edit" -> "WEBSITE_BUILDER_CHAT_EDIT" (the AI Cost page groups WEBSITE_BUILDER_*). */
@@ -42,6 +48,8 @@ export interface AiCallRequest {
   user: string;
   maxTokens: number;
   jsonMode: true;
+  /** Optional images for vision operations: each entry is a `data:image/...;base64,` URL. */
+  images?: readonly string[];
 }
 
 export interface AiCallResponse {

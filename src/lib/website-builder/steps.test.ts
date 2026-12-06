@@ -33,15 +33,17 @@ test("every step gets a link, and the links point inside the module", () => {
   assert.equal(hrefs.approval, "/website-builder/projects/p1/review");
   assert.equal(hrefs.push, "/website-builder/projects/p1/push");
   assert.equal(hrefs.handover, "/website-builder/projects/p1/handover");
-  assert.equal(hrefs.profile, "/website-builder/customers/c1");
+  assert.equal(hrefs.profile, "/website-builder/projects/p1/profile");
+  assert.equal(hrefs.generate, "/website-builder/projects/p1/build");
+  assert.equal(hrefs.variants, "/website-builder/projects/p1/design");
 });
 
 test("without a page the editing step opens the page list, and ids are encoded", () => {
   const hrefs = projectStepHrefs({ projectId: "a/b", customerId: "c d", firstPageId: null });
-  assert.equal(hrefs.editing, "/website-builder/projects/a%2Fb#wb-project-pages");
-  assert.equal(hrefs.profile, "/website-builder/customers/c%20d");
+  assert.equal(hrefs.editing, "/website-builder/projects/a%2Fb/pages");
+  assert.equal(hrefs.profile, "/website-builder/projects/a%2Fb/profile");
   const steps = computeProjectSteps(EMPTY, hrefs);
-  assert.equal(steps[0].href, "/website-builder/customers/c%20d");
+  assert.equal(steps[0].href, "/website-builder/projects/a%2Fb/profile");
 });
 
 test("stageFor only moves a project between the three statuses after approval", () => {

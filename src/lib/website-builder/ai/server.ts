@@ -5,6 +5,7 @@
 import { logAIJob, startAIJob, updateAIJob } from "@/lib/logAIJob";
 import { OR_MODELS, orChat } from "@/lib/openrouter";
 import { prisma } from "@/lib/prisma";
+import { checkImages, modelFor } from "./models";
 import { scrubSecrets } from "./prompts";
 import type { AiCaller, AiFailure, AiOperation, AiResult, AiUsage } from "./types";
 import { aiJobType, operationTail } from "./types";
@@ -19,7 +20,16 @@ export function openRouterCaller(model?: string): AiCaller {
       jsonMode: req.jsonMode,
       messages: [
         { role: "system", content: req.system },
-        { role: "user", content: req.user },
+        {
+          role: "user",
+          content:
+            req.images && req.images.length > 0
+              ? [
+                  { type: "text" as const, text: req.user },
+                  ...req.images.map((url) => ({ type: "image_url" as const, image_url: { url } })),
+                ]
+              : req.user,
+        },
       ],
     });
     return { text: res.text, tokens: res.usage.totalTokens, costUsd: res.usage.costUsd, model: model || OR_MODELS.default() };
@@ -83,7 +93,7 @@ export async function runAiJob<R extends AiResult<unknown>>(
     projectId: null,
     jobType: aiJobType(args.operation),
     modelProvider: "openrouter",
-    modelName: OR_MODELS.default(),
+    modelName: modelFor(args.operation) ?? OR_MODELS.default(),
     tokenUsed: 0,
     estimatedCost: 0,
     createdById: ctx.userId,
@@ -91,8 +101,11 @@ export async function runAiJob<R extends AiResult<unknown>>(
   });
 
   const spent: AiUsage = { tokens: 0, costUsd: 0, model: "" };
-  const base = deps.call ?? openRouterCaller();
+  const base = deps.call ?? openRouterCaller(modelFor(args.operation));
   const call: AiCaller = async (req) => {
+    // Bad images stop here, before any model call is paid for.
+    const imageProblem = checkImages(req.operation, req.images);
+    if (imageProblem) throw new Error(imageProblem);
     const res = await base(req);
     if (Number.isFinite(res.tokens)) spent.tokens += res.tokens;
     if (Number.isFinite(res.costUsd)) spent.costUsd += res.costUsd;

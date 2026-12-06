@@ -510,3 +510,24 @@ test("page: wb-reset and wb-css exactly once, wb-edit only in edit mode, plain <
   assert.equal(doc.css.indexOf(HELLO_RESET_CSS), -1, "document sheet does not contain the reset");
   assert.ok(v.indexOf('<style id="wb-css">' + doc.css + "</style>") !== -1, "document sheet is exactly renderDocument().css");
 });
+
+test("video renders a ratio block with the node id, escaped id text, no iframe and no external image", () => {
+  const doc = docOf(["v1", "v2"], [
+    node({ id: "v1", type: "video", content: { youtubeUrl: "https://youtu.be/dQw4w9WgXcQ", aspect: "4:3" } }),
+    node({ id: "v2", type: "video", content: { youtubeUrl: "https://www.youtube.com/watch?v=<b>nope</b>" } }),
+  ]);
+  const r = renderDocument(doc, view);
+  assert.ok(r.html.indexOf('data-wb-id="v1"') !== -1);
+  assert.ok(r.html.indexOf('data-wb-type="video"') !== -1);
+  assert.ok(r.html.indexOf("elementor-widget-video") !== -1);
+  assert.ok(r.html.indexOf("youtube.com dQw4w9WgXcQ") !== -1);
+  assert.ok(r.css.indexOf("aspect-ratio:4 / 3") !== -1);
+  assert.equal(r.html.indexOf("<iframe"), -1);
+  assert.equal(r.html.indexOf("<img"), -1);
+  assert.equal(r.html.indexOf("http"), -1);
+  assert.equal(r.html.indexOf("<b>"), -1);
+  // the video CSS adds no raw hex colour
+  const videoCss = r.css.split("}").filter((rule) => rule.indexOf(".wb-video") !== -1).join("}");
+  assert.ok(videoCss.length > 0);
+  assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(videoCss), false);
+});

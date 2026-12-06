@@ -25,22 +25,20 @@ export interface StepView {
   href?: string;
 }
 
-/** Anchors on the project page (ProjectDetailClient). */
+/** Old anchors on the project page. Kept so imports keep working; the sections now have their own routes. */
 export const PROJECT_AI_ANCHOR = "wb-project-ai";
 export const PROJECT_PAGES_ANCHOR = "wb-project-pages";
 
 /** The screen of each workflow step for one project. Pure. Ids are encoded, so an odd id can never change the path. */
 export function projectStepHrefs(a: { projectId: string; customerId: string; firstPageId?: string | null }): Partial<Record<string, string>> {
   const base = `/website-builder/projects/${encodeURIComponent(a.projectId)}`;
-  const ai = `${base}#${PROJECT_AI_ANCHOR}`;
-  const pages = `${base}#${PROJECT_PAGES_ANCHOR}`;
-  const editor = a.firstPageId ? `${base}/pages/${encodeURIComponent(a.firstPageId)}` : pages;
+  const editor = a.firstPageId ? `${base}/pages/${encodeURIComponent(a.firstPageId)}` : `${base}/pages`;
   return {
-    profile: `/website-builder/customers/${encodeURIComponent(a.customerId)}`,
-    agent: ai,
-    variants: ai,
-    designMd: "/website-builder/design-library",
-    generate: pages,
+    profile: `${base}/profile`,
+    agent: `${base}/design`,
+    variants: `${base}/design`,
+    designMd: `${base}/design`,
+    generate: `${base}/build`,
     critique: editor,
     editing: editor,
     approval: `${base}/review`,

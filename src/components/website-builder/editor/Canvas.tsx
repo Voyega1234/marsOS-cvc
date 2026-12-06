@@ -11,7 +11,8 @@ import { renderDocumentDetail, type RenderContext } from "@/lib/website-builder/
 import { buildHeadLinks } from "@/lib/website-builder/render";
 import type { WbDocument } from "@/lib/website-builder/tree/types";
 import { canvasUrl } from "./editor-api";
-import { DEVICE_WIDTH, type Device, type EditorRenderContext } from "./editor-types";
+import CanvasOverlay from "./CanvasOverlay";
+import { DEVICE_WIDTH, type Device, type EditorRenderContext, type EmitOps } from "./editor-types";
 
 export interface CanvasProps {
   pageId: string;
@@ -27,6 +28,12 @@ export interface CanvasProps {
   onTextEdit: (id: string, field: string, value: string) => void;
   /** Keys pressed while the focus is inside the iframe. */
   onKeyDown: (e: KeyboardEvent) => void;
+  /** Ops from the overlay (drag, duplicate, move, delete). */
+  onOps: EmitOps;
+  /** Editor is locked: the overlay stays, but every action is off. */
+  disabled: boolean;
+  /** View only: no overlay, and clicks, hover and text edits from the page are ignored. */
+  readOnly?: boolean;
 }
 
 function buildRenderContext(ctx: EditorRenderContext): RenderContext {
@@ -54,10 +61,11 @@ function buildRenderContext(ctx: EditorRenderContext): RenderContext {
 }
 
 export default function Canvas(props: CanvasProps) {
-  const { pageId, pageTitle, doc, ctx, device, selectedId, scrollRequest } = props;
+  const { pageId, pageTitle, doc, ctx, device, selectedId, scrollRequest, onOps, disabled, readOnly } = props;
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
+  const [measureTick, setMeasureTick] = useState(0);
   const [room, setRoom] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const cb = useRef(props);
@@ -109,6 +117,10 @@ export default function Canvas(props: CanvasProps) {
       if (d.type === "ready") {
         attachKeys();
         setReady(true);
+      } else if (d.type === "rects") {
+        setMeasureTick((n) => n + 1);
+      } else if (cb.current.readOnly) {
+        // view only: the page can be scrolled, nothing else reaches the editor
       } else if (d.type === "select" && typeof d.id === "string") {
         cb.current.onSelect(d.id);
       } else if (d.type === "hover") {
@@ -152,7 +164,7 @@ export default function Canvas(props: CanvasProps) {
 
   return (
     <div ref={boxRef} className="relative h-full w-full overflow-hidden rounded-2xl border border-input bg-muted">
-      <div className="mx-auto h-full overflow-hidden" style={{ width: Math.floor(width * scale) }}>
+      <div className="relative mx-auto h-full overflow-hidden" style={{ width: Math.floor(width * scale) }}>
         <iframe
           ref={iframeRef}
           src={canvasUrl(pageId, "edit")}
@@ -165,6 +177,19 @@ export default function Canvas(props: CanvasProps) {
           className="block border-0 bg-white"
           style={{ width, height: frameHeight, transform: `scale(${scale})`, transformOrigin: "top left" }}
         />
+        {ready && !readOnly ? (
+          <CanvasOverlay
+            iframeRef={iframeRef}
+            doc={doc}
+            scale={scale}
+            measureTick={measureTick}
+            ready={ready}
+            selectedId={selectedId}
+            disabled={disabled}
+            onOps={onOps}
+            onSelect={props.onSelect}
+          />
+        ) : null}
       </div>
       {!ready ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-gray-500">

@@ -703,3 +703,32 @@ test("an icon name Elementor Free does not ship is E-020 (Font Awesome 5 names o
   at(node(wrongSet, "6a9e2b0"), "content").icon = { value: "far fa-bolt", library: "fa-regular" };
   assert.ok(has(validateDocument(wrongSet), "E-020", "nodes.6a9e2b0.content.icon.value"));
 });
+
+function videoNode(id: string, parentId: string, content: Rec, children: string[] = []): Rec {
+  return { id, type: "video", parentId, children, content, style: {}, advanced: {}, responsive: {}, tokens: {}, assets: {} };
+}
+
+test("video node: a YouTube URL validates; bad or missing URL, bad aspect and children are errors", () => {
+  const good = fresh();
+  attach(good, "a1c3e50", videoNode("2222222", "a1c3e50", { youtubeUrl: "https://youtu.be/dQw4w9WgXcQ", aspect: "4:3" }));
+  const ok = validateDocument(good);
+  assert.deepEqual(ok.issues, []);
+  assert.deepEqual(ok.doc?.nodes["2222222"]?.el, { elType: "widget", widgetType: "video" });
+
+  const badUrl = fresh();
+  attach(badUrl, "a1c3e50", videoNode("2222222", "a1c3e50", { youtubeUrl: "https://vimeo.com/12345678901" }));
+  assert.ok(has(validateDocument(badUrl), "E-020", "nodes.2222222.content.youtubeUrl"));
+
+  const missing = fresh();
+  attach(missing, "a1c3e50", videoNode("2222222", "a1c3e50", {}));
+  assert.ok(has(validateDocument(missing), "E-020", "nodes.2222222.content.youtubeUrl"));
+
+  const badAspect = fresh();
+  attach(badAspect, "a1c3e50", videoNode("2222222", "a1c3e50", { youtubeUrl: "https://youtu.be/dQw4w9WgXcQ", aspect: "21:9" }));
+  assert.ok(has(validateDocument(badAspect), "E-020", "nodes.2222222.content.aspect"));
+
+  const kids = fresh();
+  attach(kids, "a1c3e50", videoNode("2222222", "a1c3e50", { youtubeUrl: "https://youtu.be/dQw4w9WgXcQ" }, ["3333333"]));
+  attach(kids, "2222222", heading("3333333", "2222222"));
+  assert.ok(has(validateDocument(kids), "E-011", "nodes.2222222.children"));
+});

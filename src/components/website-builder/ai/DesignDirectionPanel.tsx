@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ds";
 import type { VariantDto } from "@/lib/website-builder/ai/api-types";
 import { ConfirmDialog } from "../shared";
+import { notifyProgress } from "../ProjectFlowFrame";
 import { fetchVariants, runDesignDirection, selectVariant } from "./ai-api";
 import { aiErrorMessage, directionCards, hasReplaceableDirections, type AiErrorLike } from "./ai-logic";
 import AiCostNotice from "./AiCostNotice";
@@ -73,6 +74,7 @@ export default function DesignDirectionPanel({ projectId, disabled }: { projectI
       const r = await selectVariant(projectId, v.id);
       toast.success(`ใช้แนวทาง "${r.libraryName ?? v.name}" แล้ว`);
       await load();
+      notifyProgress();
     } catch (e) {
       toast.error(aiErrorMessage(e as AiErrorLike));
     } finally {
