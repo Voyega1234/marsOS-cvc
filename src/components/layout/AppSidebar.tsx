@@ -43,8 +43,11 @@ import {
   PackageCheck,
   Activity,
   AlertTriangle,
+  MapPin,
+  LayoutDashboard,
 } from "lucide-react";
 import { canUseLineTracking } from "@/lib/line-tracking/access";
+import { canUseLocalSeo } from "@/lib/local-seo/access";
 import { canUseWebsiteBuilder } from "@/lib/website-builder/access";
 import { canUseWebsiteMonitor } from "@/lib/website-monitor/access";
 import type { Route } from "./nav-main";
@@ -119,6 +122,22 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
       icon: <Radar className="size-4" />,
       link: "/brand-radar",
     },
+    // Local SEO: Google Maps rank grid. Roles in lib/local-seo/access.ts
+    ...(canUseLocalSeo(role)
+      ? [
+          {
+            id: "local-seo",
+            title: "Local SEO",
+            icon: <MapPin className="size-4" />,
+            link: "/local-seo",
+            subs: [
+              { title: "ภาพรวม",   link: "/local-seo",             icon: <LayoutDashboard className="size-3.5" /> },
+              { title: "คู่แข่ง",    link: "/local-seo/competitors", icon: <Users           className="size-3.5" /> },
+              { title: "Settings", link: "/local-seo/settings",    icon: <Settings        className="size-3.5" /> },
+            ],
+          },
+        ]
+      : []),
     // LINE Tracking: แสดงเฉพาะ role ที่ใช้โมดูลได้ (ดู lib/line-tracking/access.ts)
     ...(canUseLineTracking(role)
       ? [

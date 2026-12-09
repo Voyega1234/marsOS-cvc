@@ -33,6 +33,8 @@ const EXPECT: Record<string, string> = {
   competitor_gap_: 'report', competitor_gap_classify: 'report', competitor_gap_crawl: 'report', competitor_gap_phase1: 'report',
   competitor_gap_phase2: 'report', competitor_gap_ranked_keywords: 'report', competitor_gap_serp: 'report',
   competitor_gap_structure: 'report', competitor_gap_topics: 'report',
+  // Local SEO
+  LOCAL_SEO_SCAN: 'local_seo', LOCAL_SEO_PLACE_SEARCH: 'local_seo', LOCAL_SEO_REVIEWS: 'local_seo', LOCAL_SEO_ANALYSIS: 'local_seo',
   // อื่นๆ
   NEWS_DIGEST: 'other', SOMETHING_NEW: 'other', '': 'other',
   // prefix ที่ยังไม่มี job จริงแต่เตรียมไว้

@@ -64,6 +64,8 @@ export async function middleware(request: NextRequest) {
   const isBrandRadarCron = request.method === "GET" && pathname === "/api/brand-radar/cron";
   // Website Monitor cron (once a minute): only GET on this exact path; the route checks "Bearer <CRON_SECRET>" itself.
   const isWebsiteMonitorCron = request.method === "GET" && pathname === "/api/website-monitor/cron";
+  // Local SEO cron (every 5 minutes): only GET on this exact path; the route checks "Bearer <CRON_SECRET>" itself.
+  const isLocalSeoCron = request.method === "GET" && pathname === "/api/local-seo/cron";
   // หน้า login มี 2 หน้า (ตรงตัวเท่านั้น ไม่ใช่ prefix): /login ของทีม กับ /client-login ของลูกค้า
   const onLoginPage = isLoginPath(pathname);
   const loginHint = request.cookies.get(LOGIN_KIND_COOKIE)?.value;
@@ -76,6 +78,7 @@ export async function middleware(request: NextRequest) {
     isAsanaHook ||
     isBrandRadarCron ||
     isWebsiteMonitorCron ||
+    isLocalSeoCron ||
     isLineTrackingPublic;
   const isApi = pathname.startsWith("/api/");
 

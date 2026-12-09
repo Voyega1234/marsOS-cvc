@@ -2839,3 +2839,216 @@ model WmMonitorOwner {
   @@map("wm_monitor_owners")
   @@schema("plans_seo_pipeline")
 }
+
+// ───────── Local SEO (Google Maps geo-grid rank tracker) ─────────
+// Tables: scripts/sql/add-local-seo-tables.sql (run by hand in Supabase). No foreign keys, organizationId on every row.
+
+model LsLocation {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  placeId        String
+  cid            String?
+  address        String?
+  lat            Float
+  lng            Float
+  category       String?
+  rating         Float?
+  votesCount     Int?
+  phone          String?
+  website        String?
+  gridSize       Int       @default(9)
+  radiusKm       Float     @default(2)
+  zoom           Int       @default(15)
+  language       String    @default("th")
+  schedule       String    @default("manual")
+  scheduleDay    Int       @default(1)
+  nextRunAt      DateTime?
+  lastScanAt     DateTime?
+  lastScanId     String?
+  archived       Boolean   @default(false)
+  createdById    String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([organizationId, placeId])
+  @@index([organizationId])
+  @@index([schedule, nextRunAt])
+  @@map("ls_locations")
+  @@schema("plans_seo_pipeline")
+}
+
+model LsKeyword {
+  id             String   @id @default(cuid())
+  organizationId String
+  locationId     String
+  keyword        String
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+
+  @@unique([locationId, keyword])
+  @@index([organizationId])
+  @@map("ls_keywords")
+  @@schema("plans_seo_pipeline")
+}
+
+model LsScan {
+  id               String    @id @default(cuid())
+  organizationId   String
+  locationId       String
+  status           String    @default("RUNNING")
+  mode             String    @default("queue")
+  trigger          String    @default("manual")
+  placeId          String
+  cid              String?
+  centerLat        Float
+  centerLng        Float
+  gridSize         Int
+  radiusKm         Float
+  zoom             Int
+  language         String
+  pointsTotal      Int       @default(0)
+  pointsDone       Int       @default(0)
+  pointsFailed     Int       @default(0)
+  estimatedCostUsd Float     @default(0)
+  costUsd          Float     @default(0)
+  summary          Json?
+  periodKey        String?
+  error            String?
+  createdById      String
+  createdAt        DateTime  @default(now())
+  finishedAt       DateTime?
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([locationId, periodKey])
+  @@index([organizationId, locationId, createdAt])
+  @@index([status, updatedAt])
+  @@map("ls_scans")
+  @@schema("plans_seo_pipeline")
+}
+
+model LsScanPoint {
+  id             BigInt    @id @default(autoincrement())
+  organizationId String
+  scanId         String
+  keywordId      String
+  keyword        String
+  idx            Int
+  row            Int
+  col            Int
+  lat            Float
+  lng            Float
+  status         String    @default("PENDING")
+  dfsTaskId      String?
+  rank           Int?
+  resultsCount   Int?
+  costUsd        Float     @default(0)
+  top            Json?
+  attempts       Int       @default(0)
+  lockedAt       DateTime?
+  postedAt       DateTime?
+  error          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([scanId, status])
+  @@index([scanId, keywordId])
+  @@map("ls_scan_points")
+  @@schema("plans_seo_pipeline")
+}
+
+model LsPlace {
+  id                   String    @id @default(cuid())
+  organizationId       String
+  placeId              String
+  cid                  String?
+  title                String
+  address              String?
+  lat                  Float?
+  lng                  Float?
+  category             String?
+  additionalCategories Json?
+  rating               Float?
+  votesCount           Int?
+  ratingDistribution   Json?
+  totalPhotos          Int?
+  isClaimed            Boolean?
+  phone                String?
+  domain               String?
+  url                  String?
+  workHours            Json?
+  mainImage            String?
+  reviewsStatus        String    @default("NONE")
+  reviewsTaskId        String?
+  reviewsRequestedAt   DateTime?
+  reviewsFetchedAt     DateTime?
+  reviewsTotal         Int?
+  reviewsError         String?
+  lastSeenAt           DateTime  @default(now())
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@unique([organizationId, placeId])
+  @@index([organizationId, reviewsStatus])
+  @@map("ls_places")
+  @@schema("plans_seo_pipeline")
+}
+
+model LsReview {
+  id             BigInt    @id @default(autoincrement())
+  organizationId String
+  placeId        String
+  reviewId       String
+  rating         Float?
+  text           String?
+  language       String?
+  reviewedAt     DateTime?
+  ownerAnswer    String?
+  highlights     Json?
+  photosCount    Int?
+  localGuide     Boolean?
+  createdAt      DateTime  @default(now())
+
+  @@unique([organizationId, placeId, reviewId])
+  @@index([organizationId, placeId, reviewedAt])
+  @@map("ls_reviews")
+  @@schema("plans_seo_pipeline")
+}
+
+model LsAnalysis {
+  id             String   @id @default(cuid())
+  organizationId String
+  locationId     String
+  scanId         String?
+  keywordId      String?
+  status         String   @default("DONE")
+  model          String?
+  result         Json?
+  costUsd        Float    @default(0)
+  tokens         Int?
+  error          String?
+  createdById    String
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, locationId, createdAt])
+  @@map("ls_analyses")
+  @@schema("plans_seo_pipeline")
+}
+
+model LsUsage {
+  id             BigInt   @id @default(autoincrement())
+  organizationId String
+  kind           String
+  provider       String
+  calls          Int      @default(0)
+  costUsd        Float    @default(0)
+  locationId     String?
+  scanId         String?
+  userId         String?
+  note           String?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@map("ls_usage")
+  @@schema("plans_seo_pipeline")
+}
