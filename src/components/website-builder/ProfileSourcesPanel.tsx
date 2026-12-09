@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Link2, Loader2, Sparkles, Upload } from "lucide-react";
+import { ImageIcon, Link2, Loader2, Sparkles, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -9,18 +9,23 @@ import { Chip } from "@/components/ds";
 import type { CompanyAnalysis, ProfileFillRequest, ProfileFillResponse } from "@/lib/website-builder/ai/api-types";
 import type { ImportedItem, ImportFileResponse, ImportLinkResponse } from "@/lib/website-builder/profile-import/types";
 import { Field, api, errMsg } from "./shared";
+import { checkScreenshotFile } from "./build/build-logic";
+import { sliceImageFile } from "./build/slice-image";
 import { ANALYSIS_FIELDS, aiErrorMessage, analysisRows, defaultTicked, type AiErrorLike, type AnalysisKey, type AnalysisRow } from "./ai/ai-logic";
 import {
-  MAX_FILE_BYTES, MAX_SOURCES, appendNotes, combineSuggestions, draftPatchFromAnalysis, hasSuggestion, kindLabel,
-  localDateString, mergeSourceUrls, needsReview, parseLinkLines, sourceNoteLine, unitLabel,
+  MAX_FILE_BYTES, MAX_SOURCES, appendNotes, checkDesignImages, combineSuggestions, draftPatchFromAnalysis, hasSuggestion, kindLabel,
+  localDateString, mergeSourceUrls, needsReview, parseLinkLines, pendingLinks, sourceNoteLine, unitLabel,
   type ProfileDraft, type ProfileDraftPatch,
 } from "./profile-sources-logic";
 
 type Failure = ImportLinkResponse["failures"][number];
+interface DesignImage { name: string; slices: string[] }
 
 const SUCCESS_TOAST = "ใส่ลงฟอร์มแล้ว ตรวจแล้วกดบันทึกข้อมูลบริษัท";
 const CUT_TOAST = "บันทึกแหล่งข้อมูลเต็ม 60,000 ตัวอักษร ตัดข้อความบางส่วน";
 const FULL_TOAST = "เก็บแหล่งข้อมูลได้สูงสุด 6 รายการ ลบรายการเดิมก่อน";
+const LINK_FAIL_TOAST = "อ่านลิงก์ไม่ได้ แก้ลิงก์หรือลบออก แล้วกดอีกครั้ง";
+const MAX_DESIGN_FILES = 2;
 
 function RowList({ rows, ticks, onToggle, disabled, marks }: {
   rows: AnalysisRow[];
@@ -65,6 +70,7 @@ export default function ProfileSourcesPanel({ customerId, website, mode, getCurr
 }) {
   const base = `/api/website-builder/customers/${customerId}/profile`;
   const fileRef = useRef<HTMLInputElement>(null);
+  const designRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<ImportedItem[]>([]);
   const [failures, setFailures] = useState<Failure[]>([]);
   const [linkText, setLinkText] = useState(website && website.trim() ? website.trim() : "");
@@ -78,8 +84,11 @@ export default function ProfileSourcesPanel({ customerId, website, mode, getCurr
   const [fill, setFill] = useState<ProfileFillResponse | null>(null);
   const [aiTicks, setAiTicks] = useState<AnalysisKey[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiReading, setAiReading] = useState(false);
+  const [designs, setDesigns] = useState<DesignImage[]>([]);
+  const [designBusy, setDesignBusy] = useState(false);
 
-  const busy = fileBusy || linkBusy;
+  const busy = fileBusy || linkBusy || aiBusy;
   const links = parseLinkLines(linkText);
   const combined = combineSuggestions(items);
   const importRows = analysisRows(combined, getCurrent());
@@ -131,6 +140,27 @@ export default function ProfileSourcesPanel({ customerId, website, mode, getCurr
     }
   }
 
+  async function onDesignFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      if (designs.length >= MAX_DESIGN_FILES) { toast.error(`แนบรูปดีไซน์ได้สูงสุด ${MAX_DESIGN_FILES} ไฟล์`); return; }
+      const problem = checkScreenshotFile(file, 0);
+      if (problem) { toast.error(problem); return; }
+      setDesignBusy(true);
+      const sliced = await sliceImageFile(file);
+      const existing: string[] = [];
+      designs.forEach((d) => d.slices.forEach((x) => existing.push(x)));
+      const tooBig = checkDesignImages(existing, sliced.images);
+      if (tooBig) { toast.error(tooBig); return; }
+      setDesigns((cur) => cur.concat({ name: file.name.slice(0, 120), slices: sliced.images }));
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setDesignBusy(false);
+      if (designRef.current) designRef.current.value = "";
+    }
+  }
+
   function applyImport() {
     if (items.length === 0) return;
     const cur = getCurrent();
@@ -147,14 +177,34 @@ export default function ProfileSourcesPanel({ customerId, website, mode, getCurr
   }
 
   // The only place ai-fill is called: the click handler of the AI button. It costs money.
+  // Links that are pasted but not read yet are read first (free); any failure stops before the paid call.
   async function runAiFill() {
     setAiBusy(true);
     try {
+      let all = items;
+      const pending = pendingLinks(linkText, items);
+      if (pending.length > 0) {
+        if (items.length + pending.length > MAX_SOURCES) { toast.error(FULL_TOAST); return; }
+        setAiReading(true);
+        let res: ImportLinkResponse;
+        try {
+          res = await api<ImportLinkResponse>(`${base}/import-link`, { method: "POST", json: { urls: pending, includeSitePages } });
+        } finally {
+          setAiReading(false);
+        }
+        all = items.concat(res.items.slice(0, Math.max(0, MAX_SOURCES - items.length)));
+        setItems(all);
+        setFailures(res.failures);
+        if (res.failures.length > 0) { toast.error(LINK_FAIL_TOAST); return; }
+      }
+      const images: string[] = [];
+      designs.forEach((d) => d.slices.forEach((x) => images.push(x)));
       const body: ProfileFillRequest = {
         current: { ...getCurrent() },
-        sources: items.map((i) => ({ label: i.source.label, text: i.source.text })),
+        sources: all.map((i) => ({ label: i.source.label, text: i.source.text })),
         note,
         rewrite,
+        ...(images.length > 0 ? { images } : {}),
       };
       const res = await api<ProfileFillResponse>(`${base}/ai-fill`, { method: "POST", json: body });
       setFill(res);
@@ -206,14 +256,14 @@ export default function ProfileSourcesPanel({ customerId, website, mode, getCurr
           htmlFor="wb-ps-links"
           hint={'หน้าเว็บ หรือ Google Docs / Sheets / Slides ที่แชร์แบบ "ทุกคนที่มีลิงก์"'}
         >
-          <Textarea id="wb-ps-links" rows={3} value={linkText} disabled={linkBusy} onChange={(e) => setLinkText(e.target.value)} />
+          <Textarea id="wb-ps-links" rows={3} value={linkText} disabled={linkBusy || aiBusy} onChange={(e) => setLinkText(e.target.value)} />
         </Field>
         <label className="flex cursor-pointer items-start gap-2 text-[13px] text-brand-navy">
           <input
             type="checkbox"
             className="mt-0.5 h-4 w-4 shrink-0"
             checked={includeSitePages}
-            disabled={linkBusy}
+            disabled={linkBusy || aiBusy}
             onChange={(e) => setIncludeSitePages(e.target.checked)}
           />
           <span>อ่านหน้า เกี่ยวกับเรา / บริการ / ติดต่อ ของเว็บเดียวกันด้วย (สูงสุด 3 หน้า)</span>
@@ -299,8 +349,40 @@ export default function ProfileSourcesPanel({ customerId, website, mode, getCurr
         <section className="grid gap-3" aria-label="AI ช่วยเติม">
           <h3 className="text-[13px] font-semibold text-brand-navy">AI ช่วยเติม</h3>
           <p className="text-xs text-gray-500">
-            AI เติมเฉพาะช่องที่ยังว่าง โดยอ่านจากข้อมูลที่พิมพ์ไว้ ข้อความเพิ่มเติม และแหล่งข้อมูลด้านบนเท่านั้น AI ไม่ได้ค้นหาข้อมูลจากอินเทอร์เน็ตเอง
+            AI เติมเฉพาะช่องที่ยังว่าง โดยอ่านจากข้อมูลที่พิมพ์ไว้ ข้อความเพิ่มเติม แหล่งข้อมูลที่อยู่ในรายการด้านบน และรูปดีไซน์ที่แนบเท่านั้น ลิงก์ที่วางไว้แต่ยังไม่ได้ดึง AI จะอ่านให้ก่อนเมื่อกดปุ่ม
+            ลิงก์ Google ต้องแชร์เป็น "ทุกคนที่มีลิงก์" AI ไม่ได้ค้นหาข้อมูลจากอินเทอร์เน็ตเอง
           </p>
+          <div className="grid gap-1.5">
+            <input
+              ref={designRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              aria-label="เลือกรูปดีไซน์หน้าเว็บ"
+              onChange={(e) => void onDesignFile(e.target.files?.[0])}
+            />
+            <div>
+              <Button type="button" variant="outline" size="sm" disabled={aiBusy || designBusy || designs.length >= MAX_DESIGN_FILES} onClick={() => designRef.current?.click()}>
+                {designBusy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <ImageIcon className="mr-1.5 h-4 w-4" />}แนบรูปดีไซน์หน้าเว็บ
+              </Button>
+            </div>
+            <p className="text-xs text-gray-500">PNG, JPG, WEBP สูงสุด {MAX_DESIGN_FILES} ไฟล์ รูปยาวจะถูกตัดเป็นส่วน ๆ ให้อัตโนมัติ รูปไม่ถูกเก็บไว้ ใช้เฉพาะตอนกดปุ่ม AI</p>
+            {designs.length > 0 ? (
+              <ul className="grid gap-2">
+                {designs.map((d, i) => (
+                  <li key={`${d.name}-${i}`} className="flex items-center justify-between gap-2 rounded-xl border border-input bg-white/70 px-3 py-2 text-[13px]">
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium text-brand-navy">{d.name}</span>
+                      <span className="block text-xs text-gray-500">{d.slices.length} ส่วน</span>
+                    </span>
+                    <Button type="button" variant="ghost" size="sm" aria-label="ลบรูปนี้" disabled={aiBusy} onClick={() => setDesigns((cur) => cur.filter((_, j) => j !== i))}>
+                      ลบ
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
           <Field label="ข้อมูลเพิ่มเติมให้ AI (ไม่บังคับ)" htmlFor="wb-ps-note">
             <Textarea id="wb-ps-note" rows={3} value={note} maxLength={4000} disabled={aiBusy} onChange={(e) => setNote(e.target.value)} />
           </Field>
@@ -322,8 +404,9 @@ export default function ProfileSourcesPanel({ customerId, website, mode, getCurr
             </div>
           </fieldset>
           <div>
-            <Button type="button" disabled={aiBusy || busy} onClick={() => void runAiFill()}>
-              {aiBusy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Sparkles className="mr-1.5 h-4 w-4" />}ให้ AI ช่วยเติม
+            <Button type="button" disabled={busy || designBusy} onClick={() => void runAiFill()}>
+              {aiBusy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Sparkles className="mr-1.5 h-4 w-4" />}
+              {aiReading ? "กำลังอ่านลิงก์…" : aiBusy ? "AI กำลังอ่านและเติมข้อมูล…" : "ให้ AI ช่วยเติม"}
             </Button>
           </div>
 

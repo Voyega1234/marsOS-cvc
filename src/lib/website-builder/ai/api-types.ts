@@ -40,13 +40,15 @@ export interface CompanyAnalysisResponse extends AiJobRef {
  * AI completes only the missing fields of a customer's Company Profile. `current` is the profile as typed on the
  * screen (same shape as PUT /customers/[id]/profile). `rewrite` lists fields that are filled but may be replaced.
  * The server computes the target fields itself; the answer holds only target fields (plus `unknown`). Nothing is saved.
- * 400 when there is no source text, no note and nothing typed. No targets: no model call, jobId null.
+ * 400 when there is no source text, no note, no image and nothing typed. No targets: no model call, jobId null.
  */
 export interface ProfileFillRequest {
   current: Record<string, unknown>;
   sources?: Array<{ label: string; text: string }>;
   note?: string;
   rewrite?: string[];
+  /** Page-design pictures (PNG/JPEG/WEBP data URLs): at most 5, each at most 700,000 chars, 3,000,000 in all. Never stored. */
+  images?: string[];
 }
 export interface ProfileFillResponse {
   /** null when nothing was missing and no model call was made. */

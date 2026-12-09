@@ -380,7 +380,7 @@ export async function fetchLinkSources(urls: string[], opts: FetchSourcesOptions
   const failures: LinkFailure[] = [];
   for (const s of slots) {
     if (s.failure) failures.push(s.failure);
-    else if (s.extraction) extractions.push(s.extraction);
+    else if (s.extraction) extractions.push({ ...s.extraction, inputUrl: s.input.slice(0, L.maxEchoedUrlChars) });
   }
   return { extractions, failures };
 }

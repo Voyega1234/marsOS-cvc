@@ -176,7 +176,7 @@ export default function PushClient({ projectId, projectName, isAdmin }: { projec
     <div>
       <PageHeader
         eyebrow={<Link href={`/website-builder/projects/${projectId}`} className="inline-flex items-center gap-1 hover:text-brand-blue"><ArrowLeft className="h-3.5 w-3.5" />กลับไปที่โปรเจกต์</Link>}
-        title="Push ขึ้นเว็บ"
+        title="ขึ้น WordPress"
         subtitle={<span>{projectName}</span>}
       />
 

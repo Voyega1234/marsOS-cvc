@@ -64,7 +64,7 @@ export default function ProjectReviewClient({ projectId, projectName, status, lo
     <div>
       <PageHeader
         eyebrow={<Link href={`/website-builder/projects/${projectId}`} className="inline-flex items-center gap-1 hover:text-brand-blue"><ArrowLeft className="h-3.5 w-3.5" />กลับไปที่โปรเจกต์</Link>}
-        title="ตรวจงานกับลูกค้า"
+        title="ลูกค้าตรวจ"
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-2">
             <span>{projectName}</span>

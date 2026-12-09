@@ -13,6 +13,8 @@ export interface ExtractedSource {
   label: string;
   /** Final URL for links, null for files. */
   url: string | null;
+  /** The link exactly as the user typed it (capped), so the panel knows which pasted links are already read. Links only. */
+  inputUrl?: string;
   /** Plain text, at most 40,000 chars. */
   text: string;
   truncated: boolean;

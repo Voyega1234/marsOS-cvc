@@ -25,7 +25,7 @@ const MODE_OPTIONS: { value: ProfileMode; label: string }[] = [
 const MODE_HELP: Record<ProfileMode, string> = {
   manual: "พิมพ์ข้อมูลทุกช่องเอง แล้วกดบันทึกข้อมูลบริษัท",
   import: "ดึงข้อความจากไฟล์หรือลิงก์มาใส่ช่องที่ตรงหัวข้อ (ไม่ใช้ AI ไม่มีค่าใช้จ่าย)",
-  ai: "พิมพ์บางส่วน หรือใส่ไฟล์/ลิงก์ แล้วให้ AI เติมช่องที่ยังว่าง (มีค่าใช้จ่าย AI)",
+  ai: "วางลิงก์ ใส่ไฟล์ หรือรูปดีไซน์หน้าเว็บ แล้วกดปุ่มเดียว AI จะเข้าไปอ่านและเติมช่องที่ยังว่าง (มีค่าใช้จ่าย AI)",
 };
 
 /** The company profile form with its import and AI sources. Used by the customer page and the project profile stage. */

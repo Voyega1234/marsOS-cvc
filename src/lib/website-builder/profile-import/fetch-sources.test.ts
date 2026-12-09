@@ -265,3 +265,23 @@ test("deadline: a hung fetch times out", async () => {
   assert.equal(r.failures[0].code, "timeout");
   assert.ok(Date.now() - t0 < 2000);
 });
+
+test("inputUrl: the link as typed is kept on web pages (with site pages) and Google links", async () => {
+  const sub = (name: string) => ({ html: `<html><body><p>${name} body</p></body></html>` });
+  const d = fakeDocs({
+    "https://shop.example/": { html: HOME, finalUrl: "https://shop.example/final" },
+    "https://shop.example/about-us": sub("AboutUs"),
+    "https://shop.example/services": sub("Services"),
+    "https://shop.example/contact": sub("Contact"),
+  });
+  const f = fakeFetch(() => text("hello"));
+  const r = await fetchLinkSources(["https://shop.example/", DOC], { fetchDocument: d.impl, fetchImpl: f.impl, includeSitePages: true });
+  assert.equal(r.extractions.length, 2);
+  assert.equal(r.extractions[0].inputUrl, "https://shop.example/");
+  assert.ok(r.extractions[0].text.includes("--- /about-us ---"));
+  assert.equal(r.extractions[1].inputUrl, DOC);
+  const long = `https://shop.example/${"a".repeat(400)}`;
+  const d2 = fakeDocs({ [long]: { html: "<p>x</p>" } });
+  const r2 = await fetchLinkSources([long], { fetchDocument: d2.impl });
+  assert.equal(r2.extractions[0].inputUrl?.length, 300);
+});

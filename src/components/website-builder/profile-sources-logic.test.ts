@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { ExtractedSource, ImportedItem, ImportSourceKind } from "@/lib/website-builder/profile-import/types";
 import {
   MAX_LINKS, NOTES_MAX, URLS_MAX, appendNotes, combineSuggestions, draftPatchFromAnalysis, hasSuggestion, kindLabel,
-  localDateString, mergeSourceUrls, needsReview, parseLinkLines, sourceNoteLine, unitLabel,
+  localDateString, mergeSourceUrls, needsReview, normalizeLink, parseLinkLines, pendingLinks, checkDesignImages, sourceNoteLine, unitLabel,
 } from "./profile-sources-logic";
 
 function src(over: Partial<ExtractedSource> = {}): ExtractedSource {
@@ -170,4 +170,32 @@ test("needsReview negatives", () => {
   assert.equal(needsReview(["SEO", "โฆษณา"]), false);
   assert.equal(needsReview([{ name: "น้ำเงิน", value: "#0a1b2c" }]), false);
   assert.equal(needsReview("1234567"), false);
+});
+
+test("normalizeLink: trim, fragment, trailing slash, host case", () => {
+  assert.equal(normalizeLink("  HTTPS://Shop.Example.COM/About/#top "), "https://shop.example.com/About");
+  assert.equal(normalizeLink("https://shop.example/"), "https://shop.example");
+  assert.equal(normalizeLink("https://shop.example/a?x=1"), "https://shop.example/a?x=1");
+});
+
+test("pendingLinks: links already read (by inputUrl or url) are not pending", () => {
+  const items = [
+    item({}, { kind: "web_page", url: "https://shop.example/final", inputUrl: "https://shop.example/" }),
+    item({}, { kind: "google_doc", url: "https://docs.google.com/document/d/ID", inputUrl: "https://docs.google.com/document/d/ID/edit#heading=h.1" }),
+    item({}),
+  ];
+  const text = "https://SHOP.example\nhttps://shop.example/final/\nhttps://docs.google.com/document/d/ID/edit\nhttps://docs.google.com/document/d/ID\nhttps://new.example/page";
+  assert.deepEqual(pendingLinks(text, items), ["https://new.example/page"]);
+  assert.deepEqual(pendingLinks("", items), []);
+  assert.deepEqual(pendingLinks("https://a.example https://b.example", []), ["https://a.example", "https://b.example"]);
+});
+
+test("checkDesignImages: slice count and character limits", () => {
+  const head = "data:image/jpeg;base64,";
+  const mk = (n: number) => head + "A".repeat(n - head.length);
+  assert.equal(checkDesignImages([], [mk(100), mk(100)]), null);
+  assert.match(checkDesignImages([mk(100), mk(100), mk(100), mk(100)], [mk(100), mk(100)]) ?? "", /ไม่เกิน 5 ส่วน/);
+  assert.match(checkDesignImages([], [mk(700_001)]) ?? "", /ใหญ่เกินไป/);
+  assert.match(checkDesignImages([mk(700_000), mk(700_000), mk(700_000)], [mk(700_000), mk(700_000)]) ?? "", /ใหญ่เกินไป/);
+  assert.equal(checkDesignImages([mk(700_000), mk(700_000)], [mk(700_000), mk(700_000)]), null);
 });

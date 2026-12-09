@@ -127,6 +127,8 @@ export interface FillCompanyProfileInput {
   sources: readonly ProfileFillSource[];
   note?: string;
   language: ProjectLanguage;
+  /** Page-design pictures (data URLs), already validated by the route. */
+  images?: readonly string[];
 }
 
 /**
@@ -135,7 +137,7 @@ export interface FillCompanyProfileInput {
  */
 export async function fillCompanyProfile(input: FillCompanyProfileInput, call: AiCaller): Promise<AiResult<CompanyAnalysis>> {
   if (input.targets.length === 0) return { ok: true, value: { unknown: [] }, usage: { tokens: 0, costUsd: 0, model: "" } };
-  const r = await callJson(call, OP.profileFill, buildProfileFillPrompt(input), 2500, validateCompanyAnalysis);
+  const r = await callJson(call, OP.profileFill, buildProfileFillPrompt({ ...input, imageCount: input.images?.length ?? 0 }), 2500, validateCompanyAnalysis, input.images);
   return mapValue(r, (c) => keepOnlyTargets(c.value, input.targets));
 }
 

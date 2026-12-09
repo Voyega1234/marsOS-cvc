@@ -5,7 +5,10 @@ import type { Extraction, ImportedItem } from "./types";
 export function buildImportedItem(ex: Extraction): ImportedItem {
   const suggestions = mapToProfile({ text: ex.text, table: ex.table, headings: ex.headings });
   return {
-    source: { kind: ex.kind, label: ex.label, url: ex.url, text: ex.text, truncated: ex.truncated, units: ex.units },
+    source: {
+      kind: ex.kind, label: ex.label, url: ex.url, ...(ex.inputUrl ? { inputUrl: ex.inputUrl } : {}),
+      text: ex.text, truncated: ex.truncated, units: ex.units,
+    },
     suggestions,
   };
 }

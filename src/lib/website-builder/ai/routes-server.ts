@@ -43,6 +43,7 @@ import { BUILD_PROMPT_LIMITS } from "./build-prompts";
 import { sourcesForPage } from "./build-sources";
 import { analyseCompany, chatEdit, critiquePage, fillCompanyProfile, suggestDesignDirection, writeSeoMeta, writeSiteCopy } from "./operations";
 import { profileFillTargets, profileHasTypedContent } from "./profile-fill";
+import { readProfileImages } from "./profile-images";
 import type { DesignCandidate, ProfileFillSource } from "./prompts";
 import { fitFillSources, LIMITS } from "./prompts";
 import { listAiJobs, projectAiTotals, runAiJob } from "./server";
@@ -144,7 +145,7 @@ export async function aiCompanyAnalysis(ctx: AiCtx, projectId: string, body: { w
 
 // ---------- 1b. profile fill ----------
 
-const PROFILE_FILL_EMPTY = "ใส่ข้อมูลบางส่วน วางข้อความ หรือเพิ่มลิงก์ก่อนให้ AI ช่วยเติม";
+const PROFILE_FILL_EMPTY = "ใส่ข้อมูลบางส่วน วางข้อความ เพิ่มลิงก์ หรือแนบรูปดีไซน์ก่อนให้ AI ช่วยเติม";
 
 function readFillSources(v: unknown): ProfileFillSource[] {
   if (v === undefined || v === null) return [];
@@ -169,11 +170,14 @@ export async function aiProfileFill(ctx: AiCtx, customerId: string, body: unknow
   if (!input.ok) throw new WbError(input.error, 400);
   const current = input.value;
   const sources = readFillSources(b.sources);
+  const imgs = readProfileImages(b.images);
+  if (!imgs.ok) throw new WbError(imgs.error, 400);
+  const images = imgs.images;
   const note = typeof b.note === "string" ? b.note.trim().slice(0, LIMITS.fillNote) : "";
   if (b.rewrite !== undefined && b.rewrite !== null && !Array.isArray(b.rewrite)) throw new WbError("รูปแบบรายการที่ให้เขียนใหม่ไม่ถูกต้อง", 400);
   const rewrite = Array.isArray(b.rewrite) ? b.rewrite.filter((k): k is string => typeof k === "string") : [];
 
-  if (sources.length === 0 && !note && !profileHasTypedContent(current)) throw new WbError(PROFILE_FILL_EMPTY, 400);
+  if (sources.length === 0 && images.length === 0 && !note && !profileHasTypedContent(current)) throw new WbError(PROFILE_FILL_EMPTY, 400);
   const targets = profileFillTargets(current, rewrite);
   if (targets.length === 0) return { jobId: null, analysis: {}, targets: [] };
 
@@ -183,8 +187,8 @@ export async function aiProfileFill(ctx: AiCtx, customerId: string, body: unknow
     ctx,
     {
       operation: OP.profileFill, customerId,
-      inputSummary: `profile fill: ${fitted.length} sources`,
-      run: (call) => fillCompanyProfile({ current, targets, sources: fitted, note, language }, call),
+      inputSummary: `profile fill: ${fitted.length} sources, ${images.length} images`,
+      run: (call) => fillCompanyProfile({ current, targets, sources: fitted, note, language, images }, call),
     },
     deps,
   );

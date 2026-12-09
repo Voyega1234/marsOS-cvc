@@ -74,3 +74,10 @@ test("site build ops: build model for all three, images only for plan and page b
   assert.equal(checkImages(OP.pageBuild, [PNG]), null);
   assert.match(checkImages(OP.pageRedesign, [PNG]) ?? "", /not allowed/);
 });
+
+test("profile fill: may send page-design images, within the shared limits", () => {
+  assert.ok(VISION_OPS.has(OP.profileFill));
+  assert.equal(checkImages(OP.profileFill, [PNG]), null);
+  assert.equal(checkImages(OP.profileFill, Array(5).fill(PNG)), null);
+  assert.match(checkImages(OP.companyAnalysis, [PNG]) ?? "", /not allowed/);
+});

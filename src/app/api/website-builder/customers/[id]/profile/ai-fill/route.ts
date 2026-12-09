@@ -11,7 +11,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const ctx = await requireWb();
   if (!isCtx(ctx)) return ctx;
   try {
-    const text = await readLimitedText(req, 120_000);
+    const text = await readLimitedText(req, 3_400_000);
     if (text === null) return NextResponse.json({ error: "ข้อมูลที่ส่งมาใหญ่เกินไป" }, { status: 413 });
     let body: unknown = null;
     try {

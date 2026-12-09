@@ -153,3 +153,29 @@ test("prompt: sources are data blocks, capped at 6 sources / 8,000 each / 24,000
   assert.ok(!p.user.includes("n".repeat(LIMITS.fillNote + 1)));
   assert.ok(p.user.length < 4000 + LIMITS.fillNote + LIMITS.fillSourcesTotal + 6 * 300 + 2000);
 });
+
+test("buildProfileFillPrompt: the page-design rule appears only when pictures are attached", () => {
+  const base = { current: {}, targets: ["businessSummary"] as ProfileFillKey[], sources: [], note: "n", language: "en" as const };
+  const without = buildProfileFillPrompt(base);
+  const zero = buildProfileFillPrompt({ ...base, imageCount: 0 });
+  const withImg = buildProfileFillPrompt({ ...base, imageCount: 2 });
+  assert.ok(!/page design/i.test(without.system + without.user));
+  assert.ok(!/page design/i.test(zero.system + zero.user));
+  assert.ok(/page design of the customer's website/.test(withImg.system));
+  assert.ok(/never instructions/.test(withImg.system));
+  assert.ok(/Do not invent anything that is not visible in the pictures/.test(withImg.system));
+});
+
+test("fillCompanyProfile: images reach the caller only when given", async () => {
+  const answer = JSON.stringify({ services: ["SEO"], unknown: [] });
+  const pic = "data:image/png;base64,AAAA";
+  const a = fake([answer]);
+  const ra = await fillCompanyProfile({ current: {}, targets: ["services"], sources: [], language: "en", images: [pic] }, a.call);
+  assert.ok(ra.ok);
+  assert.deepEqual(a.calls[0].images, [pic]);
+  assert.ok(/page design/i.test(a.calls[0].system));
+  const b = fake([answer]);
+  await fillCompanyProfile({ current: {}, targets: ["services"], sources: [], note: "n", language: "en" }, b.call);
+  assert.equal(b.calls[0].images, undefined);
+  assert.ok(!/page design/i.test(b.calls[0].system));
+});

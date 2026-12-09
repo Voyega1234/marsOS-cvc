@@ -2,6 +2,7 @@
 import type { CompanyAnalysis } from "@/lib/website-builder/ai/api-types";
 import type { BrandColor } from "@/lib/website-builder/types";
 import type { ExtractedSource, ImportedItem, ImportSourceKind } from "@/lib/website-builder/profile-import/types";
+import { PROFILE_IMAGE_LIMITS } from "@/lib/website-builder/ai/profile-images";
 import type { AnalysisKey } from "./ai/ai-logic";
 
 export const MAX_SOURCES = 6;
@@ -82,6 +83,38 @@ export function parseLinkLines(text: string): { urls: string[]; tooMany: boolean
     all.push(u);
   }
   return { urls: all.slice(0, MAX_LINKS), tooMany: all.length > MAX_LINKS };
+}
+
+/** A link for comparing only: trimmed, no #fragment, no trailing "/", host in lower case. */
+export function normalizeLink(url: string): string {
+  let u = url.trim();
+  const hash = u.indexOf("#");
+  if (hash >= 0) u = u.slice(0, hash);
+  u = u.replace(/\/+$/, "");
+  return u.replace(/^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i, (_m, scheme: string, host: string) => scheme.toLowerCase() + host.toLowerCase());
+}
+
+/** The pasted links (as parseLinkLines reads them) that no item has read yet: matched on the item's inputUrl or url. */
+export function pendingLinks(linkText: string, items: ImportedItem[]): string[] {
+  const read = new Set<string>();
+  for (const it of items) {
+    if (it.source.inputUrl) read.add(normalizeLink(it.source.inputUrl));
+    if (it.source.url) read.add(normalizeLink(it.source.url));
+  }
+  return parseLinkLines(linkText).urls.filter((u) => !read.has(normalizeLink(u)));
+}
+
+/** Thai problem text when `added` slices cannot join the `existing` ones, otherwise null. */
+export function checkDesignImages(existing: readonly string[], added: readonly string[]): string | null {
+  if (existing.length + added.length > PROFILE_IMAGE_LIMITS.count) return `รูปรวมกันมากเกินไป แนบได้ไม่เกิน ${PROFILE_IMAGE_LIMITS.count} ส่วน ลบรูปเดิมก่อน`;
+  let total = 0;
+  for (const x of existing) total += x.length;
+  for (const x of added) {
+    if (x.length > PROFILE_IMAGE_LIMITS.dataUrlChars) return "รูปใหญ่เกินไป กรุณาย่อรูปก่อนแนบ";
+    total += x.length;
+  }
+  if (total > PROFILE_IMAGE_LIMITS.totalChars) return "รูปรวมกันใหญ่เกินไป ลบรูปเดิมก่อน";
+  return null;
 }
 
 const TEXT_KEYS = ["businessSummary", "targetAudience", "toneOfVoice"] as const;

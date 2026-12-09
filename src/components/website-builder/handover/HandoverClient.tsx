@@ -71,7 +71,7 @@ export default function HandoverClient({ projectId, projectName, initial, finalD
   const header = (
     <PageHeader
       eyebrow={<Link href={`/website-builder/projects/${projectId}`} className="inline-flex items-center gap-1 hover:text-brand-blue"><ArrowLeft className="h-3.5 w-3.5" />กลับไปที่โปรเจกต์</Link>}
-      title="ส่งมอบและตัดการเชื่อมต่อ"
+      title="ส่งมอบ"
       subtitle={
         <span className="inline-flex flex-wrap items-center gap-2">
           <span>{projectName}</span>
