@@ -1,8 +1,9 @@
 /** Run: npx tsx src/lib/backlink-management/quota-request.test.ts */
 import assert from "node:assert/strict";
 import {
-  cleanVendorDomain, clientMatchesProject, hasRequestMarker, isOnProcessStatus, normalizeClientName, quotaNoteLine, quotaOptionsForProject,
-  requestIdFromNote, requestMarker, requestReservationNote, sheetClientForProject, stripRequestMarker, withQuotaNote,
+  RESERVED_LINK_TAG, SHEET_LINK_TAG,
+  cleanVendorDomain, clientEqualsProject, clientMatchesProject, hasRequestMarker, isOnProcessStatus, linkedReservationNote, normalizeClientName, quotaNoteLine, quotaOptionsForProject,
+  requestIdFromNote, requestLinkKind, requestMarker, requestReservationNote, sheetClientForProject, stripRequestMarker, unlinkedReservationNote, withQuotaNote,
 } from "./quota-request";
 import type { QuotaPackageView, QuotaSlotView } from "./quota-types";
 
@@ -35,6 +36,16 @@ const clicx = { id: "p1", name: "Clicx Bank", clientName: "Clicx" };
 t("normalize ignores case, spaces and punctuation", () => {
   assert.equal(normalizeClientName(" Clicx-Bank. "), "clicxbank");
   assert.equal(normalizeClientName(null), "");
+});
+
+t("client equals: only the exact name or client name after normalizing, never containment", () => {
+  assert.ok(clientEqualsProject("clicx bank", clicx));
+  assert.ok(clientEqualsProject(" Clicx-Bank. ", clicx));
+  assert.ok(!clientEqualsProject("Clicx Bank (SEO)", clicx));
+  assert.ok(!clientEqualsProject("Clicx Bank Thailand", clicx));
+  assert.ok(!clientEqualsProject("", clicx));
+  assert.ok(clientEqualsProject("ABC", { id: "x", name: "Other", clientName: "abc" }));
+  assert.ok(!clientEqualsProject("", { id: "x", name: "", clientName: "" }));
 });
 
 t("client match: equal, containment, short names do not leak", () => {
@@ -212,6 +223,67 @@ t("a slot already taken by a request is not offered again (neither as reserved n
   const freed = { ...resv("p1"), note: stripRequestMarker(taken.note) };
   const p2 = pkg("a", [slot(0, { reservation: freed, client: "Clicx", ...OP })]);
   assert.deepEqual(quotaOptionsForProject([p2], clicx).map((x) => x.kind), ["reserved"]);
+});
+
+t("link kinds: tags, round trips, NULL / empty notes", () => {
+  assert.equal(RESERVED_LINK_TAG, "[จองไว้ก่อน]");
+  assert.equal(SHEET_LINK_TAG, "[จองจากชีท]");
+  // system-booked: today's format, no tag
+  assert.equal(requestLinkKind("[คำขอ req1] https://x.test"), "system");
+  assert.equal(requestLinkKind("[คำขอ req1]"), "system");
+  assert.equal(requestLinkKind(requestReservationNote("req1", "https://x.test")), "system");
+  // pre-reserved: original note kept after the tag
+  const reserved = linkedReservationNote("req1", "reserved", "จองไว้ให้ Clicx");
+  assert.equal(reserved, "[คำขอ req1] [จองไว้ก่อน] จองไว้ให้ Clicx");
+  assert.equal(requestLinkKind(reserved), "reserved");
+  assert.equal(requestIdFromNote(reserved), "req1");
+  assert.equal(hasRequestMarker(reserved), true);
+  assert.equal(unlinkedReservationNote(reserved), "จองไว้ให้ Clicx");
+  assert.equal(stripRequestMarker(reserved), "จองไว้ให้ Clicx");
+  // pre-booked in the sheet
+  const sheet = linkedReservationNote("req1", "sheet", " https://x.test/page ");
+  assert.equal(sheet, "[คำขอ req1] [จองจากชีท] https://x.test/page");
+  assert.equal(requestLinkKind(sheet), "sheet");
+  assert.equal(unlinkedReservationNote(sheet), "https://x.test/page");
+  assert.equal(stripRequestMarker(sheet), "https://x.test/page");
+  // empty original note: tag only, and back to ""
+  const bare = linkedReservationNote("req1", "reserved", "");
+  assert.equal(bare, "[คำขอ req1] [จองไว้ก่อน]");
+  assert.equal(requestLinkKind(bare), "reserved");
+  assert.equal(unlinkedReservationNote(bare), "");
+  assert.equal(linkedReservationNote("req1", "sheet", ""), "[คำขอ req1] [จองจากชีท]");
+  assert.equal(unlinkedReservationNote(linkedReservationNote("req1", "reserved", null as unknown as string)), "");
+  // no marker = null kind; a tag without a marker is plain text and is not stripped
+  assert.equal(requestLinkKind("จองไว้"), null);
+  assert.equal(requestLinkKind("[จองไว้ก่อน] x"), null);
+  assert.equal(requestLinkKind("ดู [คำขอ req1]"), null);
+  assert.equal(requestLinkKind(""), null);
+  assert.equal(requestLinkKind(null), null);
+  assert.equal(requestLinkKind(undefined), null);
+  assert.equal(unlinkedReservationNote("[จองไว้ก่อน] x"), "[จองไว้ก่อน] x");
+  assert.equal(unlinkedReservationNote(null), "");
+  assert.equal(unlinkedReservationNote(""), "");
+  assert.equal(stripRequestMarker(undefined), "");
+  // a tag that is not right after the marker belongs to the text
+  assert.equal(requestLinkKind("[คำขอ req1] https://x.test [จองไว้ก่อน]"), "system");
+  assert.equal(stripRequestMarker("[คำขอ req1] https://x.test [จองไว้ก่อน]"), "https://x.test [จองไว้ก่อน]");
+  // the system format is unchanged by stripping (no tag to remove)
+  assert.equal(stripRequestMarker("[คำขอ req1] https://x.test"), "https://x.test");
+  // limit
+  assert.equal(linkedReservationNote("req1", "sheet", "x".repeat(2000)).length, 1000);
+  assert.equal(linkedReservationNote("req1", "reserved", "x".repeat(2000)).startsWith("[คำขอ req1] [จองไว้ก่อน] xxx"), true);
+});
+
+t("a slot linked to a request (any kind) is not offered again; unlinking offers it again", () => {
+  for (const kind of ["reserved", "sheet"] as const) {
+    const linked = { ...resv("p1"), note: linkedReservationNote("req1", kind, "original") };
+    const p = pkg("a", [slot(0, { reservation: linked, client: "Clicx", ...OP })]);
+    assert.deepEqual(quotaOptionsForProject([p], clicx).map((x) => x.key), []);
+    const back = { ...linked, note: unlinkedReservationNote(linked.note) };
+    const p2 = pkg("a", [slot(0, { reservation: back, client: "Clicx", ...OP })]);
+    assert.deepEqual(quotaOptionsForProject([p2], clicx).map((x) => x.kind), ["reserved"]);
+    assert.equal(back.note, "original");
+  }
 });
 
 t("sheetClientForProject: reuse an existing spelling only on an exact match", () => {

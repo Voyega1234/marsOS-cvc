@@ -2,14 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { markSheetDirty } from "@/lib/backlink-management/sheet-sync";
 import { prisma } from "@/lib/prisma";
 import { requireStaff, isCtx, serverError, addEvent, parseDateOnly } from "@/lib/backlink-management/server";
-import { pushRequestChange } from "@/lib/backlink-management/asana-sync";
+import { deleteRequestTask, pushRequestChange } from "@/lib/backlink-management/asana-sync";
 import { isValidPeriod, round2 } from "@/lib/backlink-management/budget";
 import { budgetFor, enrichOne } from "@/lib/backlink-management/requests-server";
 import { isHttpUrl, resolveAction } from "@/lib/backlink-management/workflow";
 import { LINK_TYPES, isApprover, statusLabel } from "@/lib/backlink-management/types";
 import { deleteRequestAttachments } from "@/lib/backlink-management/attachments-server";
 import { cleanVendorDomain } from "@/lib/backlink-management/quota-request";
-import { clearRequestMarker } from "@/lib/backlink-management/quota-server";
+import { googleSheetsPort } from "@/lib/backlink-management/quota-sheets-port";
+import {
+  QuotaError, applyRequestQuotaRelease, planRequestQuotaRelease, publishRequestQuota, type QuotaDeps,
+} from "@/lib/backlink-management/quota-server";
+import { readConfirmOverwrite } from "@/lib/backlink-management/quota-write";
+import { quotaFail } from "@/lib/backlink-management/quota-route";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -17,6 +22,11 @@ export const maxDuration = 60;
 class BudgetBlock extends Error {
   constructor(public payload: { error: string; budget: unknown }) { super(payload.error); }
 }
+
+/** ตัวต่อชีทโควต้า — สร้างตอนต้องเรียกชีทจริงเท่านั้น */
+const quotaDepsOf = (confirmOverwrite: unknown) => (): QuotaDeps => ({
+  port: googleSheetsPort(), confirmOverwrite: readConfirmOverwrite(confirmOverwrite),
+});
 
 const thb = (n: number) => n.toLocaleString("th-TH", { style: "currency", currency: "THB" });
 
@@ -64,6 +74,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       const data: Record<string, unknown> = { status: to };
       let amount: number | null = null;
       let eventNote = "";
+      let publishComment = "";
 
       if (b.action === "approve") {
         data.approvedById = ctx.userId;
@@ -75,6 +86,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       } else if (b.action === "publish") {
         data.liveUrl = liveUrl || cur.liveUrl;
         data.publishedAt = new Date();
+        publishComment = typeof b.comment === "string" ? b.comment.trim().slice(0, 2000) : "";
         if (b.actualPrice !== undefined && b.actualPrice !== null && b.actualPrice !== "") {
           const ap = Number(b.actualPrice);
           if (!Number.isFinite(ap) || ap < 0) return NextResponse.json({ error: "ราคาจริงไม่ถูกต้อง" }, { status: 400 });
@@ -116,13 +128,33 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         throw e;
       }
 
+      if (b.action === "publish" && publishComment) {
+        eventNote = eventNote ? `${eventNote}\nComment: ${publishComment}` : `Comment: ${publishComment}`;
+      }
       await addEvent({
         organizationId: ctx.orgId, requestId: cur.id, type: "STATUS",
         fromStatus: cur.status, toStatus: to, amount, note: eventNote, actorId: ctx.userId,
       });
-      await pushRequestChange(ctx.orgId, cur.id, `MarsOS: สถานะเปลี่ยนเป็น ${statusLabel(to)} โดย ${ctx.userName}`);
+      const asanaLines = [`MarsOS: สถานะเปลี่ยนเป็น ${statusLabel(to)} โดย ${ctx.userName}`];
+      const savedLiveUrl = b.action === "publish" && typeof data.liveUrl === "string" ? data.liveUrl : "";
+      if (b.action === "publish") {
+        if (savedLiveUrl) asanaLines.push(`ลิงก์: ${savedLiveUrl}`);
+        if (publishComment) asanaLines.push(`Comment: ${publishComment}`);
+      }
+      const pushed = await pushRequestChange(ctx.orgId, cur.id, asanaLines.join("\n"));
+      const warnings: string[] = [];
+      // Mark complete ต้องไปถึง Asana (ปิดงาน + คอมเมนต์ลิงก์) — ไปไม่ถึงต้องบอกผู้ใช้ ไม่เงียบ
+      if (b.action === "publish" && !pushed.ok && (cur.asanaTaskGid || pushed.reason !== "no_task")) {
+        warnings.push(`บันทึกสถานะแล้ว แต่อัปเดตงานใน Asana ไม่สำเร็จ (${pushed.message}) — ปิดงานและวางลิงก์ใน Asana เอง`);
+      }
+      // ช่องโควต้าของคำขอนี้ → ใส่ลิงก์ที่ขึ้นจริงลงชีท (ไม่ throw; พังก็แค่เตือน ไม่กระทบสถานะ/Asana)
+      if (b.action === "publish" && savedLiveUrl) {
+        const w = await publishRequestQuota(ctx, cur.id, savedLiveUrl, quotaDepsOf(b.confirmOverwrite));
+        if (w) warnings.push(w);
+      }
+      const warning = warnings.join(" · ");
       await markSheetDirty(ctx.orgId);
-      return NextResponse.json({ request: await enrichOne(ctx.orgId, cur.id) });
+      return NextResponse.json({ request: await enrichOne(ctx.orgId, cur.id), ...(warning ? { warning } : {}) });
     }
 
     // ───────── แก้ไขข้อมูล ─────────
@@ -211,7 +243,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   }
 }
 
-export async function DELETE(_req: NextRequest, { params }: { params: { id: string } }) {
+export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
   const ctx = await requireStaff();
   if (!isCtx(ctx)) return ctx;
   try {
@@ -223,17 +255,46 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
     if (!isApprover(ctx.role) && cur.requestedById !== ctx.userId) {
       return NextResponse.json({ error: "ลบได้เฉพาะผู้ขอหรือผู้อนุมัติ" }, { status: 403 });
     }
-    if (cur.asanaTaskGid) {
-      // ปิดงานใน Asana ก่อนลบ (ถือว่าเสร็จ เพราะคำขอถูกถอน)
-      await prisma.blmRequest.update({ where: { id: cur.id }, data: { status: "CANCELLED" } });
-      await pushRequestChange(ctx.orgId, cur.id, `MarsOS: คำขอถูกลบโดย ${ctx.userName}`);
+    const body = await req.json().catch(() => ({}));
+    const getDeps = quotaDepsOf(body && typeof body === "object" ? (body as Record<string, unknown>).confirmOverwrite : undefined);
+
+    // 1) วางแผนปล่อยช่องโควต้า (อ่านอย่างเดียว) — ต้องยืนยันเขียนทับ/อ่านชีทไม่ได้ = ตอบกลับเลย ยังไม่มีอะไรเปลี่ยน
+    let release;
+    try {
+      release = await planRequestQuotaRelease(ctx, cur.id, getDeps);
+    } catch (e) {
+      return e instanceof QuotaError ? quotaFail(e) : serverError(e);
     }
+
+    const warnings: string[] = [];
+    // 2) ลบงานใน Asana — ชั่วคราว (เครือข่าย/timeout/429/5xx) = หยุด ให้ลองใหม่ ; ถาวร = ไปต่อแล้วเตือน
+    if (cur.asanaTaskGid) {
+      const r = await deleteRequestTask(ctx.orgId, cur.id);
+      if (!r.ok) {
+        if (r.transient) {
+          return NextResponse.json({ error: `ลบงานใน Asana ไม่สำเร็จ (${r.message}) — ลองลบอีกครั้ง` }, { status: 502 });
+        }
+        warnings.push(`ลบงานใน Asana ไม่ได้ (${r.message}) — ลบงานใน Asana เอง`);
+      }
+    }
+
+    // 3) ปล่อยช่องโควต้า — พัง = คำขอยังอยู่ ลบซ้ำได้ (ข้อ 2 ถือว่างานที่หายไปแล้วคือสำเร็จ)
+    //    วางแผนใหม่จากชีทล่าสุดก่อนเขียน: ระหว่างลบงานใน Asana อาจมีคนแก้ชีท แผนจากข้อ 1 จึงใช้เขียนไม่ได้
+    try {
+      if (cur.asanaTaskGid) {
+        release = await planRequestQuotaRelease(ctx, cur.id, getDeps);
+      }
+      const w = await applyRequestQuotaRelease(ctx, release, getDeps);
+      if (w) warnings.push(w);
+    } catch (e) {
+      return e instanceof QuotaError ? quotaFail(e) : serverError(e);
+    }
+
     await prisma.blmRequest.delete({ where: { id: cur.id } });
-    // ช่องโควต้าที่คำขอนี้จองไว้: เอา marker ออก (ช่องยังจองอยู่ในชีท เลือกใช้กับคำขอใหม่ได้ / ปล่อยได้ที่หน้า Quota)
-    await clearRequestMarker(ctx.orgId, cur.id);
     await deleteRequestAttachments(ctx.orgId, cur.id); // ไม่ throw — ตารางไฟล์แนบอาจยังไม่มี
     await markSheetDirty(ctx.orgId);
-    return NextResponse.json({ ok: true });
+    const warning = warnings.join(" · ");
+    return NextResponse.json({ ok: true, ...(warning ? { warning } : {}) });
   } catch (e) {
     return serverError(e);
   }

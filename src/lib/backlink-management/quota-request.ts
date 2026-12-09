@@ -66,6 +66,17 @@ export function clientMatchesProject(client: string, project: QuotaRequestProjec
   return false;
 }
 
+/**
+ * Strict form of `clientMatchesProject`: the Clients cell equals the project's name or client name after normalizing,
+ * with no containment. This is what MarsOS itself writes when it books a slot for a request, so it is the test for
+ * "this cell still holds the value the system wrote" before the system clears it.
+ */
+export function clientEqualsProject(client: string, project: QuotaRequestProject): boolean {
+  const c = normalizeClientName(client);
+  if (!c) return false;
+  return [project.name, project.clientName].some((raw) => normalizeClientName(raw) === c);
+}
+
 function slotOpen(s: QuotaSlotView): boolean {
   return !s.linkUrl && !s.published;
 }
@@ -221,9 +232,60 @@ export function hasRequestMarker(note: string | null | undefined): boolean {
   return requestIdFromNote(note) !== null;
 }
 
-/** The note without its request marker (the rest of the text is kept). */
+/** Tag right after the marker: a MarsOS reservation existed before the request and the request took it over. */
+export const RESERVED_LINK_TAG = "[จองไว้ก่อน]";
+/** Tag right after the marker: the slot was booked in the sheet only (no reservation row) and the request took it over. */
+export const SHEET_LINK_TAG = "[จองจากชีท]";
+
+const MAX_NOTE = 1000;
+
+function afterMarker(note: string | null | undefined): string | null {
+  const text = String(note ?? "");
+  const m = REQUEST_MARK_RE.exec(text);
+  return m ? text.slice(m[0].length) : null;
+}
+
+/** Tag at the start of the text after the marker, and the text that follows the tag. */
+function splitTag(rest: string): { tag: string | null; text: string } {
+  for (const tag of [RESERVED_LINK_TAG, SHEET_LINK_TAG]) {
+    if (rest.startsWith(tag)) return { tag, text: rest.slice(tag.length).replace(/^\s+/, "") };
+  }
+  return { tag: null, text: rest };
+}
+
+/**
+ * Reservation note of a slot a request took over (it was booked before the request existed): the marker, the tag for
+ * the kind, then `rest` (the original note for "reserved", the target page for "sheet"). At most 1000 characters.
+ */
+export function linkedReservationNote(requestId: string, kind: "reserved" | "sheet", rest: string): string {
+  const tag = kind === "reserved" ? RESERVED_LINK_TAG : SHEET_LINK_TAG;
+  const text = String(rest ?? "").trim();
+  return `${requestMarker(requestId)} ${tag}${text ? ` ${text}` : ""}`.slice(0, MAX_NOTE);
+}
+
+/**
+ * How a reservation note ties its slot to a request: "system" (the system booked a free slot for the request, no tag),
+ * "reserved" / "sheet" (the request took over a slot booked earlier), or null when the note has no request marker.
+ */
+export function requestLinkKind(note: string | null | undefined): "system" | "reserved" | "sheet" | null {
+  const rest = afterMarker(note);
+  if (rest === null) return null;
+  const { tag } = splitTag(rest);
+  if (tag === RESERVED_LINK_TAG) return "reserved";
+  if (tag === SHEET_LINK_TAG) return "sheet";
+  return "system";
+}
+
+/** The note without its request marker and tag (the rest of the text is kept; a note without a marker is returned as is). */
 export function stripRequestMarker(note: string | null | undefined): string {
-  return String(note ?? "").replace(REQUEST_MARK_RE, "");
+  const rest = afterMarker(note);
+  if (rest === null) return String(note ?? "");
+  return splitTag(rest).text;
+}
+
+/** The note a reservation had before a request took it over (marker and tag removed). */
+export function unlinkedReservationNote(note: string | null | undefined): string {
+  return stripRequestMarker(note);
 }
 
 /**

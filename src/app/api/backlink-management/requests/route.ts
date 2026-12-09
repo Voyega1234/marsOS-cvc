@@ -12,8 +12,9 @@ import { LINK_TYPES } from "@/lib/backlink-management/types";
 import { cleanVendorDomain, quotaNoteLine, withQuotaNote } from "@/lib/backlink-management/quota-request";
 import { googleSheetsPort } from "@/lib/backlink-management/quota-sheets-port";
 import {
-  QuotaError, claimRequestQuota, planRequestQuota, refreshRequestQuota, requestQuotaClaimError, writeRequestQuota,
-  type QuotaDeps, type RequestQuotaBooking,
+  QuotaError, claimRequestQuota, claimRequestSlotLink, planRequestQuota, planRequestSlotLink, refreshRequestQuota,
+  requestQuotaClaimError, writeRequestQuota,
+  type QuotaDeps, type RequestQuotaBooking, type RequestSlotLink,
 } from "@/lib/backlink-management/quota-server";
 import { readConfirmOverwrite } from "@/lib/backlink-management/quota-write";
 import { quotaFail } from "@/lib/backlink-management/quota-route";
@@ -90,6 +91,13 @@ export async function POST(req: NextRequest) {
     // เลือก "ช่องว่าง" ของแพ็กเกจโควต้า = ระบบจองช่องให้ตอนส่งคำขอ (คำสั่งเจ้าของ 2026-11-17)
     // รับจาก browser แค่ packageId — ลูกค้า โปรเจกต์ ผู้จอง สถานะ และช่อง ระบบกำหนดเอง
     const quotaPackageId = b.quota && typeof b.quota === "object" && typeof b.quota.packageId === "string" ? b.quota.packageId.trim() : "";
+    // slotIndex = ผู้ใช้เลือกช่องที่ "จองไว้แล้ว" ของโปรเจกต์นี้ (ไม่จองช่องใหม่ ไม่เขียนชีท)
+    const rawSlot: unknown = b.quota && typeof b.quota === "object" ? b.quota.slotIndex : undefined;
+    const hasSlotIndex = rawSlot !== undefined && rawSlot !== null;
+    if (hasSlotIndex && (!quotaPackageId || typeof rawSlot !== "number" || !Number.isInteger(rawSlot) || rawSlot < 0)) {
+      return NextResponse.json({ error: "ช่องโควต้าที่เลือกไม่ถูกต้อง" }, { status: 400 });
+    }
+    const quotaSlotIndex = hasSlotIndex ? (rawSlot as number) : null;
     if (quotaPackageId && vendorSiteId) {
       return NextResponse.json({ error: "เลือกเว็บจากคลัง หรือจากโควต้า อย่างใดอย่างหนึ่ง" }, { status: 400 });
     }
@@ -144,13 +152,25 @@ export async function POST(req: NextRequest) {
     }
 
     // วางแผนจองโควต้าก่อนสร้างคำขอ (อ่านชีทอย่างเดียว) — จองไม่ได้ / ต้องยืนยันเขียนทับ = ตอบกลับเลย ยังไม่มีอะไรถูกสร้าง
-    const quotaDeps: QuotaDeps | null = quotaPackageId
+    const quotaDeps: QuotaDeps | null = quotaPackageId && quotaSlotIndex === null
       ? { port: googleSheetsPort(), confirmOverwrite: readConfirmOverwrite(b.confirmOverwrite) }
       : null;
     let quotaPlan: RequestQuotaBooking | null = null;
+    let slotLink: RequestSlotLink | null = null;
     let notes = String(b.notes ?? "").trim().slice(0, 3000);
     let createdNote = "สร้างคำขอ";
-    if (quotaDeps) {
+    if (quotaSlotIndex !== null) {
+      // ช่องที่จองไว้แล้ว: เว็บและราคามาจากช่องนั้น เหมือนทางจองช่องว่าง
+      slotLink = await planRequestSlotLink(ctx, { packageId: quotaPackageId, slotIndex: quotaSlotIndex, project });
+      vendorDomain = cleanVendorDomain(slotLink.website) || vendorDomain;
+      if (!priceGiven && slotLink.pricePerLink !== null && slotLink.pricePerLink >= 0) quoted = slotLink.pricePerLink;
+      const line = quotaNoteLine({
+        website: slotLink.website, vendorName: slotLink.vendorName,
+        sourceTitle: slotLink.sourceTitle, tabTitle: slotLink.tabTitle, slotIndex: slotLink.slotIndex,
+      });
+      notes = withQuotaNote(notes.slice(0, 2800), line).slice(0, 3000);
+      createdNote = `สร้างคำขอ · ใช้โควต้าที่จองไว้ ${slotLink.website || slotLink.vendorName} ช่องที่ ${slotLink.slotIndex + 1}`.slice(0, 500);
+    } else if (quotaDeps) {
       quotaPlan = await planRequestQuota(ctx, { packageId: quotaPackageId, project, website: vendorDomain }, quotaDeps);
       vendorDomain = cleanVendorDomain(quotaPlan.website) || vendorDomain;
       if (!priceGiven && quotaPlan.pricePerLink !== null && quotaPlan.pricePerLink >= 0) quoted = quotaPlan.pricePerLink;
@@ -167,6 +187,7 @@ export async function POST(req: NextRequest) {
     // ช่องโควต้าชนกับคนอื่น (unique) = ธุรกรรมถูกยกเลิกทั้งก้อน ไม่มีคำขอค้าง
     const target = asanaTarget;
     const plan = quotaPlan;
+    const link = slotLink;
     let claimId = "";
     const row = await prisma.$transaction(async (tx) => {
       const created = await tx.blmRequest.create({
@@ -199,8 +220,9 @@ export async function POST(req: NextRequest) {
         });
       }
       if (plan) claimId = await claimRequestQuota(tx, ctx, plan, { id: created.id, targetUrl: created.targetUrl });
+      if (link) await claimRequestSlotLink(tx, ctx, link, { id: created.id, targetUrl: created.targetUrl }, project);
       return created;
-    }).catch((e) => { throw plan ? requestQuotaClaimError(e) : e; });
+    }).catch((e) => { throw plan || link ? requestQuotaClaimError(e) : e; });
 
     // เขียนช่องลงชีท — พัง = ลบคำขอ + แถวจองทิ้ง แล้วตอบ error (ผู้ใช้กดส่งใหม่ได้)
     let quotaWarning: string | undefined;
@@ -212,7 +234,7 @@ export async function POST(req: NextRequest) {
         throw e;
       }
       const stale = await refreshRequestQuota(ctx, plan, quotaDeps);
-      quotaWarning = [quotaWarning, stale].filter(Boolean).join(" · ") || undefined;
+      quotaWarning = [plan.warning, quotaWarning, stale].filter(Boolean).join(" · ") || undefined;
     }
     await ensureAsanaTask(ctx.orgId, row.id);
     await markSheetDirty(ctx.orgId);

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -190,13 +190,18 @@ export function ReserveDialog({ open, onOpenChange, meta, view, pkg, slot, onDon
   );
 }
 
+/** แถว URL ของ vendor ตอนเพิ่มแพ็กเกจ: 1 แถว = 1 ก้อนในชีท */
+type UrlRow = { key: number; url: string; units: string; price: string };
+
 /** เพิ่ม / แก้แพ็กเกจ (ครบ 6 ช่องของชีท) */
-export function PackageDialog({ open, onOpenChange, sources, pkg, typeOptions = [], onDone }: {
+export function PackageDialog({ open, onOpenChange, sources, pkg, typeOptions = [], vendorOptions = [], onDone }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   sources: QuotaSourceView[];
   /** Type ที่เคยใช้ในชีท (ไว้เลือก) */
   typeOptions?: string[];
+  /** ชื่อ vendor ที่เคยใช้ในชีท (ไว้เลือกตอนเพิ่มแพ็กเกจ) */
+  vendorOptions?: string[];
   /** null = สร้างใหม่ */
   pkg: QuotaPackageView | null;
   onDone: (v: QuotaView) => void;
@@ -205,10 +210,15 @@ export function PackageDialog({ open, onOpenChange, sources, pkg, typeOptions = 
   const [tabTitle, setTabTitle] = useState("");
   const [type, setType] = useState("");
   const [websiteText, setWebsiteText] = useState("");
+  const [siteUrl, setSiteUrl] = useState("");
   const [priceText, setPriceText] = useState("");
   const [units, setUnits] = useState("");
   const [startDate, setStartDate] = useState("");
   const [expireDate, setExpireDate] = useState("");
+  const rowSeq = useRef(0);
+  const newRow = (): UrlRow => ({ key: ++rowSeq.current, url: "", units: "", price: "" });
+  const [rows, setRows] = useState<UrlRow[]>(() => [newRow()]);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const overwrite = useOverwriteConfirm();
 
@@ -219,6 +229,9 @@ export function PackageDialog({ open, onOpenChange, sources, pkg, typeOptions = 
     setTabTitle(pkg?.tabTitle ?? src?.tabs[0] ?? "");
     setType(pkg?.type ?? "");
     setWebsiteText(pkg?.websiteText ?? "");
+    setSiteUrl(pkg?.siteUrl ?? "");
+    setRows([newRow()]);
+    setProgress(null);
     setPriceText(pkg?.priceText ?? "");
     setUnits(pkg?.units != null ? String(pkg.units) : "");
     setStartDate(pkg?.startDate ?? "");
@@ -257,32 +270,79 @@ export function PackageDialog({ open, onOpenChange, sources, pkg, typeOptions = 
     setTabTitle(sources.find((s) => s.id === id)?.tabs[0] ?? "");
   }
 
+  const splitUrlColumn = !!pkg?.hasSiteUrlColumn;
+  const updateRow = (key: number, patch: Partial<UrlRow>) => setRows((cur) => cur.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+
+  /** เพิ่มแพ็กเกจใหม่: vendor เดียว หลาย URL — ส่งทีละแถวตามลำดับ (แต่ละแถวต่อท้ายก้อนก่อนหน้าในชีท) */
+  async function submitCreate() {
+    if (!sourceId || !tabTitle) return toast.error("เลือกชีทและแท็บ");
+    if (typeOutsideList) return toast.error("Type นี้ไม่อยู่ใน dropdown ของชีท — เลือกจากรายการ หรือเพิ่มตัวเลือกในชีทก่อน");
+    const list = rows.map((r) => ({ ...r, url: r.url.trim(), n: r.units.trim() === "" ? null : Number(r.units) }));
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      const at = list.length > 1 ? ` (แถวที่ ${i + 1})` : "";
+      if (list.length > 1 && !r.url) return toast.error(`กรอก URL${at}`);
+      if (r.n === null) return toast.error(`กรอก Unit${at}`);
+      if (!Number.isInteger(r.n) || r.n < 1) return toast.error(`Unit ต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป${at}`);
+    }
+    setBusy(true);
+    let saved = 0;
+    let last: QuotaWriteResult | null = null;
+    let failure: unknown = null;
+    try {
+      for (const r of list) {
+        setProgress({ done: saved + 1, total: list.length });
+        const body: QuotaPackageInput = {
+          sourceId, tabTitle, type, websiteText,
+          ...(r.url ? { siteUrl: r.url } : {}),
+          priceText: r.price, units: r.n, startDate, expireDate,
+        };
+        last = await quotaWrite<QuotaWriteResult>(`${BASE}/packages`, { method: "POST", json: { ...body } }, overwrite.ask);
+        saved += 1;
+        const savedKey = r.key;
+        setRows((cur) => (cur.length > 1 ? cur.filter((x) => x.key !== savedKey) : cur));
+      }
+    } catch (e) {
+      failure = e;
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+    if (failure === null) {
+      toast.success(list.length > 1 ? `เพิ่ม ${list.length} แพ็กเกจแล้ว` : "เพิ่มแพ็กเกจแล้ว");
+      if (last) report(last, onDone);
+      onOpenChange(false);
+      return;
+    }
+    // บันทึกไปแล้วบางแถว: ข้อมูลหน้าจอต้องตรงกับชีทแม้แถวที่เหลือจะไม่สำเร็จ
+    if (last) report(last, onDone);
+    // กด Cancel ใน popup เขียนทับ = ยังไม่ได้เขียนแถวนั้น ฟอร์มเปิดค้างไว้ให้แก้ต่อ
+    if (!(failure instanceof OverwriteCancelled)) {
+      const msg = failure instanceof Error ? failure.message : "บันทึกไม่สำเร็จ";
+      toast.error(saved > 0 ? `${msg} — บันทึกแล้ว ${saved} จาก ${list.length} แถว (แถวที่บันทึกแล้วถูกเอาออกจากฟอร์ม)` : msg);
+    }
+  }
+
   async function submit() {
+    if (!pkg) return submitCreate();
     const n = units.trim() === "" ? null : Number(units);
     if (n !== null && (!Number.isInteger(n) || n < 1)) return toast.error("Unit ต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป");
-    if (typeOutsideList && (!pkg || type !== pkg.type)) {
+    if (typeOutsideList && type !== pkg.type) {
       return toast.error("Type นี้ไม่อยู่ใน dropdown ของชีท — เลือกจากรายการ หรือเพิ่มตัวเลือกในชีทก่อน");
     }
     setBusy(true);
     try {
-      let r: QuotaWriteResult;
-      if (pkg) {
-        const body: QuotaPackageInput = {};
-        if (type !== pkg.type) body.type = type;
-        if (websiteText !== pkg.websiteText) body.websiteText = websiteText;
-        if (priceText !== pkg.priceText) body.priceText = priceText;
-        if (n !== pkg.units) body.units = n;
-        if (startDate !== (pkg.startDate ?? "")) body.startDate = startDate;
-        if (expireDate !== (pkg.expireDate ?? "")) body.expireDate = expireDate;
-        if (Object.keys(body).length === 0) { onOpenChange(false); return; }
-        r = await quotaWrite<QuotaWriteResult>(`${BASE}/packages/${pkg.id}`, { method: "PATCH", json: { ...body } }, overwrite.ask);
-      } else {
-        if (!sourceId || !tabTitle) { setBusy(false); return toast.error("เลือกชีทและแท็บ"); }
-        if (n === null) { setBusy(false); return toast.error("กรอก Unit"); }
-        const body: QuotaPackageInput = { sourceId, tabTitle, type, websiteText, priceText, units: n, startDate, expireDate };
-        r = await quotaWrite<QuotaWriteResult>(`${BASE}/packages`, { method: "POST", json: { ...body } }, overwrite.ask);
-      }
-      toast.success(pkg ? "แก้แพ็กเกจแล้ว" : "เพิ่มแพ็กเกจแล้ว");
+      const body: QuotaPackageInput = {};
+      if (type !== pkg.type) body.type = type;
+      if (websiteText !== pkg.websiteText) body.websiteText = websiteText;
+      if (splitUrlColumn && siteUrl !== pkg.siteUrl) body.siteUrl = siteUrl;
+      if (priceText !== pkg.priceText) body.priceText = priceText;
+      if (n !== pkg.units) body.units = n;
+      if (startDate !== (pkg.startDate ?? "")) body.startDate = startDate;
+      if (expireDate !== (pkg.expireDate ?? "")) body.expireDate = expireDate;
+      if (Object.keys(body).length === 0) { onOpenChange(false); return; }
+      const r = await quotaWrite<QuotaWriteResult>(`${BASE}/packages/${pkg.id}`, { method: "PATCH", json: { ...body } }, overwrite.ask);
+      toast.success("แก้แพ็กเกจแล้ว");
       report(r, onDone);
       onOpenChange(false);
     } catch (e) {
@@ -353,34 +413,99 @@ export function PackageDialog({ open, onOpenChange, sources, pkg, typeOptions = 
               </div>
             ) : null}
           </div>
-          <div>
-            <Label>Website</Label>
-            <Textarea rows={4} value={websiteText} onChange={(e) => setWebsiteText(e.target.value)} placeholder={"ชื่อ vendor (บรรทัดแรก)\nwww.example.com\nwww.example2.com"} />
-          </div>
-          <div>
-            <Label>Price / Link</Label>
-            <Textarea rows={2} value={priceText} onChange={(e) => setPriceText(e.target.value)} placeholder={"80,000 THB\n2,666/Link"} />
-          </div>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div>
-              <Label>Unit{!pkg ? " *" : ""}</Label>
-              <Input type="number" min={1} step={1} value={units} onChange={(e) => setUnits(e.target.value)} />
-            </div>
-            <div>
-              <Label>Start</Label>
-              <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-            </div>
-            <div>
-              <Label>EXP.</Label>
-              <Input type="date" value={expireDate} onChange={(e) => setExpireDate(e.target.value)} />
-            </div>
-          </div>
+          {!pkg ? (
+            <>
+              <div>
+                <Label htmlFor="quota-pkg-vendor">Vendor</Label>
+                <Input
+                  id="quota-pkg-vendor"
+                  list="quota-pkg-vendor-options"
+                  autoComplete="off"
+                  value={websiteText}
+                  onChange={(e) => setWebsiteText(e.target.value)}
+                  placeholder={vendorOptions.length ? "พิมพ์ หรือเลือกจากรายการ" : "ชื่อ vendor เช่น Nectar"}
+                />
+                <datalist id="quota-pkg-vendor-options">{vendorOptions.map((v) => <option key={v} value={v} />)}</datalist>
+                <p className="mt-1 text-xs text-gray-500">ชื่อ vendor ลงช่อง Website ของชีท — URL แต่ละเว็บกรอกด้านล่าง แยกตาม Unit และราคา</p>
+              </div>
+              <div className="space-y-2">
+                <Label>URL ของ vendor (แต่ละ URL = 1 แพ็กเกจในชีท)</Label>
+                {rows.map((r, i) => (
+                  <div key={r.key} className="grid grid-cols-[minmax(0,1fr)_72px_minmax(0,1fr)_32px] items-center gap-2">
+                    <Input value={r.url} onChange={(e) => updateRow(r.key, { url: e.target.value })} placeholder="www.example.com" aria-label={`URL แถวที่ ${i + 1}`} disabled={busy} />
+                    <Input type="number" min={1} step={1} value={r.units} onChange={(e) => updateRow(r.key, { units: e.target.value })} placeholder="Unit" aria-label={`Unit แถวที่ ${i + 1}`} disabled={busy} />
+                    <Input value={r.price} onChange={(e) => updateRow(r.key, { price: e.target.value })} placeholder="80,000 THB หรือ 2,666/Link" aria-label={`ราคา แถวที่ ${i + 1}`} disabled={busy} />
+                    <Button
+                      type="button" variant="outline" size="sm" className="h-8 w-8 p-0"
+                      disabled={busy || rows.length <= 1}
+                      onClick={() => setRows((cur) => cur.filter((x) => x.key !== r.key))}
+                      aria-label={`เอาแถวที่ ${i + 1} ออก`} title="เอาแถวนี้ออก"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between gap-2">
+                  <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setRows((cur) => [...cur, newRow()])}>
+                    <Plus className="mr-1 h-3.5 w-3.5" />เพิ่ม URL
+                  </Button>
+                  <span className="text-xs text-gray-500">Unit * (จำนวนเต็มตั้งแต่ 1) · URL เว้นว่างได้เมื่อมีแถวเดียว</span>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label>Start</Label>
+                  <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+                </div>
+                <div>
+                  <Label>EXP.</Label>
+                  <Input type="date" value={expireDate} onChange={(e) => setExpireDate(e.target.value)} />
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <Label>{splitUrlColumn ? "Vendor" : "Website"}</Label>
+                {splitUrlColumn && !pkg?.websiteText.includes("\n") ? (
+                  <Input value={websiteText} onChange={(e) => setWebsiteText(e.target.value)} placeholder="ชื่อ vendor" />
+                ) : (
+                  <Textarea rows={4} value={websiteText} onChange={(e) => setWebsiteText(e.target.value)} placeholder={"ชื่อ vendor (บรรทัดแรก)\nwww.example.com\nwww.example2.com"} />
+                )}
+              </div>
+              {splitUrlColumn ? (
+                <div>
+                  <Label>URL</Label>
+                  <Input value={siteUrl} onChange={(e) => setSiteUrl(e.target.value)} placeholder="www.example.com" />
+                </div>
+              ) : null}
+              <div>
+                <Label>Price / Link</Label>
+                <Textarea rows={2} value={priceText} onChange={(e) => setPriceText(e.target.value)} placeholder={"80,000 THB\n2,666/Link"} />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <Label>Unit</Label>
+                  <Input type="number" min={1} step={1} value={units} onChange={(e) => setUnits(e.target.value)} />
+                </div>
+                <div>
+                  <Label>Start</Label>
+                  <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+                </div>
+                <div>
+                  <Label>EXP.</Label>
+                  <Input type="date" value={expireDate} onChange={(e) => setExpireDate(e.target.value)} />
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>ยกเลิก</Button>
           <Button onClick={submit} disabled={busy}>
-            {busy ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}บันทึก
+            {busy ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
+            {progress && progress.total > 1 ? `กำลังบันทึก ${progress.done}/${progress.total}` : "บันทึก"}
           </Button>
         </DialogFooter>
       </DialogContent>

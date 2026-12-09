@@ -27,6 +27,16 @@ const pillOn = "border-brand-navy bg-brand-navy text-white";
 const pillOff = "border-gray-200 bg-white/80 text-gray-600 hover:bg-brand-mist/60 dark:border-white/10 dark:bg-white/5 dark:text-gray-300";
 const n = (v: number | null | undefined) => (v ?? 0).toLocaleString("th-TH");
 
+// สีป้ายสถานะ (เขียวคล้ายเสร็จ/Publish, เหลืองคล้าย On Process) — รูปแบบเดียวกับ QuotaDashboard พร้อมโหมดมืด
+const toneDone = "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300";
+const toneProcess = "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300";
+const isOnProcess = (status: string) => {
+  const k = status.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return k === "onprocess" || k === "inprocess";
+};
+const slotDone = (s: QuotaSlotView) => s.published || s.linkUrl.trim() !== "";
+const statusTone = (status: string) => (/publish/i.test(status) ? toneDone : isOnProcess(status) ? toneProcess : "");
+
 type SlotField = keyof QuotaSlotInput;
 
 /** ช่องแก้ไขในตาราง: บันทึกเมื่อ blur / Enter และมีการเปลี่ยนค่าเท่านั้น */
@@ -207,6 +217,8 @@ export default function QuotaTab({ meta, refreshKey, onOpenSheets }: { meta: Met
   const editPkg = pkgForm.pkg ? view.packages.find((p) => p.id === pkgForm.pkg!.id) ?? pkgForm.pkg : null;
   const typeOptions = Array.from(new Set(view.packages.map((p) => p.type.trim().replace(/\s+/g, " ")).filter(Boolean)))
     .sort((a, b) => a.localeCompare(b, "th"));
+  const vendorOptions = Array.from(new Set(view.packages.map((p) => p.vendorName.trim().replace(/\s+/g, " ")).filter(Boolean)))
+    .sort((a, b) => a.localeCompare(b, "th"));
 
   return (
     <div className="space-y-4">
@@ -384,19 +396,29 @@ export default function QuotaTab({ meta, refreshKey, onOpenSheets }: { meta: Met
                                       {!s.publishedDate && s.publishedText ? <div className="mt-0.5 text-[11px] text-gray-500">{s.publishedText}</div> : null}
                                     </td>
                                     <td className="px-1 py-1"><SlotCell ariaLabel="Clients" listId="quota-client-options-tab" value={s.client} onSave={(v) => patchSlot(p, s, "client", v)} /></td>
-                                    <td className="px-1 py-1"><SlotCell ariaLabel="Status" listId="quota-status-options-tab" value={s.status} onSave={(v) => patchSlot(p, s, "status", v)} /></td>
+                                    <td className="px-1 py-1"><SlotCell ariaLabel="Status" listId="quota-status-options-tab" className={`h-8 min-w-[110px] px-2 text-xs ${statusTone(s.status)}`} value={s.status} onSave={(v) => patchSlot(p, s, "status", v)} /></td>
                                     <td className="px-1 py-1"><SlotCell ariaLabel="REMARK" className="h-8 min-w-[140px] px-2 text-xs" value={s.remark} onSave={(v) => patchSlot(p, s, "remark", v)} /></td>
                                     <td className="px-1 py-1.5">
                                       {s.reservation ? (
                                         <div className="space-y-0.5">
                                           <div className="font-medium">{s.reservation.reservedByName}</div>
+                                          {s.booker.trim() && s.booker.trim() !== s.reservation.reservedByName.trim() ? (
+                                            <div className="text-gray-500" title="ชื่อผู้จองในชีท">ในชีท: {s.booker}</div>
+                                          ) : null}
                                           {s.reservation.website ? <div className="text-gray-500">{s.reservation.website}</div> : null}
                                           {s.reservation.projectName ? <div className="text-gray-500">{s.reservation.projectName}</div> : null}
                                           {s.reservation.note ? <div className="text-gray-400">{s.reservation.note}</div> : null}
                                         </div>
+                                      ) : s.booker.trim() ? (
+                                        <div className="font-medium" title="ชื่อผู้จองในชีท">{s.booker}</div>
                                       ) : <span className="text-gray-400">—</span>}
                                     </td>
                                     <td className="px-1 py-1.5">
+                                      {slotDone(s) ? (
+                                        <span className={`mb-1 inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${toneDone}`}>เสร็จแล้ว</span>
+                                      ) : (s.reservation || s.booker.trim()) && isOnProcess(s.status) ? (
+                                        <span className={`mb-1 inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${toneProcess}`}>On Process</span>
+                                      ) : null}
                                       {s.reservation ? (
                                         <div className="flex gap-1">
                                           <Button size="sm" variant="outline" onClick={() => setReserve({ open: true, pkgId: p.id, slotIndex: s.index })}>แก้การจอง</Button>
@@ -441,6 +463,7 @@ export default function QuotaTab({ meta, refreshKey, onOpenSheets }: { meta: Met
         onOpenChange={(v) => setPkgForm((s) => ({ ...s, open: v }))}
         sources={view.sources}
         typeOptions={typeOptions}
+        vendorOptions={vendorOptions}
         pkg={editPkg}
         onDone={setView}
       />

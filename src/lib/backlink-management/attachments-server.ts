@@ -6,7 +6,8 @@
  * - ตารางยังไม่ถูกสร้างบน production ได้ (scripts/sql/add-blm-attachment-table.sql) — ทุกฟังก์ชันต้องทนกรณีนั้น
  */
 import { prisma } from "@/lib/prisma";
-import { AsanaError, deleteTaskAttachment, resolveToken, uploadTaskAttachment, uploadTaskLinkAttachment } from "./asana";
+import { AsanaError, deleteTaskAttachment, getTaskNotes, resolveToken, updateTask, uploadTaskAttachment } from "./asana";
+import { hasRichMarkup, mergeHtmlNotes, mergePlainNotes, NOTES_START, type NotesItem } from "./asana-notes";
 import {
   LINK_MIME, MAX_FILES_PER_REQUEST, ORG_QUOTA_BYTES, asanaFileState, formatBytes, isImageMime, isLinkMime,
   type AttachmentRow,
@@ -218,6 +219,50 @@ async function orgToken(orgId: string): Promise<string | null> {
   return resolveToken(config);
 }
 
+/**
+ * เขียนรายการลิงก์/ไฟล์แนบลงใน description ของงาน Asana (ช่องเดียวที่ทุกคนเห็น — ไม่ใช่ feed ที่ดูเหมือนคอมเมนต์)
+ * เขียนเฉพาะช่วงของเรา ข้อความที่คนพิมพ์ไว้คงเดิม — throw ถ้าไม่สำเร็จ ผู้เรียกต้องจัดการเอง
+ */
+export async function syncTaskDescription(orgId: string, requestId: string, taskGid: string, token: string): Promise<void> {
+  const rows = await prisma.blmAttachment.findMany({
+    where: { organizationId: orgId, requestId },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, fileName: true, mimeType: true, asanaAttachmentGid: true, asanaPushedTaskGid: true },
+  });
+  const urls = await linkUrls(orgId, rows.filter((r) => isLinkMime(r.mimeType)).map((r) => r.id));
+  const items: NotesItem[] = [];
+  for (const r of rows) {
+    if (isLinkMime(r.mimeType)) {
+      const url = urls.get(r.id);
+      if (url) items.push({ kind: "link", name: r.fileName, url });
+    } else if (r.asanaPushedTaskGid === taskGid && r.asanaAttachmentGid) {
+      items.push({ kind: isImageMime(r.mimeType) ? "image" : "file", name: r.fileName, asanaGid: r.asanaAttachmentGid });
+    }
+  }
+  const cur = await getTaskNotes(token, taskGid);
+  if (!cur) throw new Error("ไม่พบงานใน Asana");
+  // ไม่มีรายการและไม่เคยมีช่วงของเรา = ไม่มีอะไรต้องเขียน (กันเขียน description ของงานที่ไม่เกี่ยวกัน)
+  if (items.length === 0 && !cur.htmlNotes.includes(NOTES_START) && !cur.notes.includes(NOTES_START)) return;
+  const merged = mergeHtmlNotes(cur.htmlNotes, items);
+  if (merged === cur.htmlNotes) return;
+  try {
+    await updateTask(token, taskGid, { html_notes: merged });
+    return;
+  } catch (e) {
+    if (!(e instanceof AsanaError) || e.status !== 400) throw e;
+  }
+  // Asana ปฏิเสธ <img> (400) — ลองใหม่โดยไม่ฝังรูป
+  try {
+    await updateTask(token, taskGid, { html_notes: mergeHtmlNotes(cur.htmlNotes, items, { images: false }) });
+    return;
+  } catch (e) {
+    if (!(e instanceof AsanaError) || e.status !== 400) throw e;
+    // description ที่คนจัดรูปแบบไว้ห้ามถูกแปลงเป็นข้อความล้วน
+    if (hasRichMarkup(cur.htmlNotes)) throw e;
+  }
+  await updateTask(token, taskGid, { notes: mergePlainNotes(cur.notes, items) });
+}
+
 /** ลบไฟล์เดียว (ผู้แนบหรือผู้อนุมัติ) — ลบใน Asana ด้วยถ้าเคยส่ง โดยใช้รหัสจากแถวของเราเองเท่านั้น */
 export async function deleteAttachment(
   orgId: string, requestId: string, id: string, viewer: Viewer,
@@ -252,6 +297,15 @@ export async function deleteAttachment(
       asanaWarning = stillInAsana; // deleteTaskAttachment ถือว่า 404 (ไม่อยู่ใน Asana แล้ว) คือสำเร็จ
     }
   }
+  // ปรับ description ของงานให้ตรงกับรายการที่เหลือ — best effort ไม่ throw
+  try {
+    const ref = await findRequestRef(orgId, requestId);
+    const token = ref?.asanaTaskGid ? await orgToken(orgId) : null;
+    if (ref?.asanaTaskGid && token) await syncTaskDescription(orgId, requestId, ref.asanaTaskGid, token);
+  } catch {
+    const msg = `ลบ ${meta.fileName} ออกจาก MarsOS แล้ว แต่ปรับ description ของงาน Asana ไม่สำเร็จ — ลบบรรทัดนั้นในงาน Asana เอง`;
+    asanaWarning = asanaWarning ? `${asanaWarning} ${msg}` : msg;
+  }
   return { fileName: meta.fileName, ...(asanaWarning ? { asanaWarning } : {}) };
 }
 
@@ -283,7 +337,7 @@ function shortErr(e: unknown): string {
 
 /** เหตุที่ไม่ได้ลองส่งเลย: คำขอยังไม่มีงาน Asana หรือยังไม่ได้ตั้ง Asana token */
 export type PushSkipReason = "no_task" | "no_token";
-export interface PushResult { pushed: number; failed: number; reason?: PushSkipReason }
+export interface PushResult { pushed: number; failed: number; reason?: PushSkipReason; descriptionError?: string }
 
 /**
  * ส่งไฟล์ที่ยังไม่อยู่ในงาน Asana ปัจจุบันของคำขอ — ไม่ throw
@@ -307,6 +361,8 @@ export async function pushPendingAttachments(
     });
     if (firstId) pending.sort((a, b) => Number(b.id === firstId) - Number(a.id === firstId));
 
+    const claimedLinks: string[] = [];
+    let filesPushedThisRound = 0;
     for (const file of pending) {
       const remaining = deadline - Date.now();
       if (remaining < MIN_BUDGET_MS) break;
@@ -320,6 +376,8 @@ export async function pushPendingAttachments(
         data: { asanaPushStartedAt: now },
       });
       if (claim.count !== 1) continue; // อีกคำสั่งกำลังส่งอยู่ หรือส่งไปแล้ว
+      // ลิงก์ไม่ถูกอัปโหลดเป็น attachment (ใน feed หน้าตาเหมือนคอมเมนต์) — เขียนลง description ทีเดียวหลังจบลูป
+      if (isLinkMime(file.mimeType)) { claimedLinks.push(file.id); continue; }
 
       // ไฟล์ที่ขึ้น Asana แล้วแต่ยังจดลงฐานข้อมูลไม่สำเร็จ — ถ้าจดไม่ได้ต้องลบออกจาก Asana กันไฟล์ซ้ำตอนส่งรอบถัดไป
       let unrecordedGid = "";
@@ -327,13 +385,9 @@ export async function pushPendingAttachments(
         const blob = await prisma.blmAttachmentBlob.findFirst({ where: { id: file.id, organizationId: orgId }, select: { data: true } });
         if (!blob) throw new Error("ไม่พบตัวไฟล์ในฐานข้อมูล");
         const timeoutMs = Math.min(20_000, deadline - Date.now());
-        const sent = isLinkMime(file.mimeType)
-          ? await uploadTaskLinkAttachment(token, {
-              taskGid, url: Buffer.from(blob.data).toString("utf8"), name: file.fileName, timeoutMs,
-            })
-          : await uploadTaskAttachment(token, {
-              taskGid, fileName: file.fileName, mimeType: file.mimeType, data: blob.data, timeoutMs,
-            });
+        const sent = await uploadTaskAttachment(token, {
+          taskGid, fileName: file.fileName, mimeType: file.mimeType, data: blob.data, timeoutMs,
+        });
         unrecordedGid = sent.gid;
         const record = () => prisma.blmAttachment.updateMany({
           where: { id: file.id, organizationId: orgId },
@@ -354,6 +408,7 @@ export async function pushPendingAttachments(
         }
         unrecordedGid = "";
         out.pushed++;
+        filesPushedThisRound++;
       } catch (e) {
         out.failed++;
         if (unrecordedGid) await deleteTaskAttachment(token, unrecordedGid).catch(() => {});
@@ -361,6 +416,40 @@ export async function pushPendingAttachments(
           where: { id: file.id, organizationId: orgId },
           data: { asanaPushStartedAt: null, asanaSyncError: shortErr(e) },
         }).catch(() => {});
+      }
+    }
+
+    // เขียนลิงก์ (และรูป/ไฟล์ที่เพิ่งส่ง) ลง description ของงาน — ไฟล์ที่จดแล้วอยู่ใน Asana จริง ไม่ย้อนแม้ขั้นนี้ล้ม
+    if (claimedLinks.length > 0 || filesPushedThisRound > 0) {
+      if (deadline - Date.now() < MIN_BUDGET_MS) {
+        // เวลาไม่พอ — คืนการจอง ไม่นับเป็นสำเร็จหรือล้มเหลว (รอบถัดไปส่งใหม่)
+        if (claimedLinks.length > 0) {
+          await prisma.blmAttachment.updateMany({
+            where: { id: { in: claimedLinks }, organizationId: orgId },
+            data: { asanaPushStartedAt: null },
+          }).catch(() => {});
+        }
+      } else {
+        try {
+          await syncTaskDescription(orgId, requestId, taskGid, token);
+          if (claimedLinks.length > 0) {
+            await prisma.blmAttachment.updateMany({
+              where: { id: { in: claimedLinks }, organizationId: orgId },
+              data: { asanaAttachmentGid: "", asanaPushedTaskGid: taskGid, asanaPushStartedAt: null, asanaSyncError: "" },
+            });
+            out.pushed += claimedLinks.length;
+          }
+        } catch (e) {
+          const msg = shortErr(e);
+          out.descriptionError = msg;
+          if (claimedLinks.length > 0) {
+            out.failed += claimedLinks.length;
+            await prisma.blmAttachment.updateMany({
+              where: { id: { in: claimedLinks }, organizationId: orgId },
+              data: { asanaPushStartedAt: null, asanaSyncError: msg },
+            }).catch(() => {});
+          }
+        }
       }
     }
   } catch {

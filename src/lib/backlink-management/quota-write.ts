@@ -3,11 +3,12 @@
  * ตัดสินใจว่า "ต้องเขียนเซลล์ไหน / ต้องเพิ่มแถวตรงไหน" ส่วนการยิง Google และการบันทึก DB อยู่ใน quota-server.ts
  */
 import {
-  QUOTA_FIELD_ORDER, QUOTA_HEADERS, QUOTA_PACKAGE_FIELDS,
+  QUOTA_FIELD_ORDER, QUOTA_HEADERS, QUOTA_PACKAGE_FIELDS, QUOTA_SLOT_FIELDS, QUOTA_STATUS_PUBLISHED,
   type ParsedPackage, type QuotaColumns, type QuotaField, type QuotaPackageInput,
   type QuotaOverwrite, type QuotaReservationInput, type QuotaSlotField, type QuotaSlotInput,
 } from "./quota-types";
 import { a1Range, columnLetter, formatQuotaDate, parseSheetDate } from "./quota-sheet";
+import { isOnProcessStatus } from "./quota-request";
 
 export const MAX_TEXT = 2000;
 export const MAX_UNITS = 2000;
@@ -53,14 +54,14 @@ function optText(b: Record<string, unknown>, key: string, out: Record<string, un
 export function readSlotInput(b: unknown): QuotaSlotInput {
   const src = (b && typeof b === "object" ? b : {}) as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const k of ["linkUrl", "publishedDate", "client", "status", "remark"]) optText(src, k, out);
+  for (const k of ["linkUrl", "publishedDate", "booker", "client", "status", "remark"]) optText(src, k, out);
   return out as QuotaSlotInput;
 }
 
 export function readPackageInput(b: unknown): QuotaPackageInput {
   const src = (b && typeof b === "object" ? b : {}) as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const k of ["sourceId", "tabTitle", "type", "websiteText", "priceText", "startDate", "expireDate"]) optText(src, k, out);
+  for (const k of ["sourceId", "tabTitle", "type", "websiteText", "siteUrl", "priceText", "startDate", "expireDate"]) optText(src, k, out);
   if (src.units !== undefined) {
     if (src.units !== null && (typeof src.units !== "number" || !Number.isFinite(src.units))) {
       throw new QuotaError(400, "Unit ต้องเป็นตัวเลข");
@@ -113,16 +114,36 @@ export function slotUpdates(tab: string, columns: QuotaColumns, row: number, inp
   const out: CellUpdate[] = [];
   if (input.linkUrl !== undefined) out.push(cell(tab, columns, "linkUrl", row, cleanText(input.linkUrl), "RAW"));
   if (input.publishedDate !== undefined) out.push(dateCell(tab, columns, "publishedDate", row, cleanText(input.publishedDate), "long", "Published Date"));
+  if (input.booker !== undefined) out.push(cell(tab, columns, "booker", row, cleanText(input.booker), "RAW"));
   if (input.client !== undefined) out.push(cell(tab, columns, "client", row, cleanText(input.client), "RAW"));
   if (input.status !== undefined) out.push(cell(tab, columns, "status", row, cleanText(input.status), "RAW"));
   if (input.remark !== undefined) out.push(cell(tab, columns, "remark", row, cleanText(input.remark), "RAW"));
   return out;
 }
 
-/** ล้างช่อง Clients / Status / REMARK / Published Date ของแถว (ข้ามคอลัมน์ที่ชีทไม่มี) — ใช้ตอนยกเลิกการจอง */
-export function reservationClearUpdates(tab: string, columns: QuotaColumns, row: number): CellUpdate[] {
+export const BOOKER_COLUMN_MISSING_MSG = 'ชีทนี้ยังไม่มีคอลัมน์ "ชื่อผู้จอง" จึงไม่ได้บันทึกชื่อผู้จองลงชีท — เพิ่มหัวคอลัมน์ชื่อนี้ในชีทก่อน';
+
+/** เซลล์ชื่อผู้จองของแถว — null เมื่อชีทไม่มีคอลัมน์นี้ (ไม่ throw ผู้เรียกใช้ BOOKER_COLUMN_MISSING_MSG เตือนเอง) */
+export function bookerUpdate(tab: string, columns: QuotaColumns, row: number, name: string): CellUpdate | null {
+  if (columns.booker === undefined) return null;
+  return cell(tab, columns, "booker", row, cleanText(name, 200), "RAW");
+}
+
+/** ช่องที่การยกเลิกการจองในหน้า Quota ล้าง */
+export const RESERVATION_CLEAR_FIELDS: readonly QuotaSlotField[] = ["booker", "client", "status", "remark", "publishedDate"];
+
+/**
+ * ล้างช่อง ชื่อผู้จอง / Clients / Status / REMARK / Published Date ของแถว (ข้ามคอลัมน์ที่ชีทไม่มี) — ใช้ตอนยกเลิกการจอง
+ * ส่ง `fields` เพื่อล้างเฉพาะบางช่อง (การคืนโควต้าของคำขอล้างเฉพาะช่องที่ระบบเขียนเองตอนจอง)
+ */
+export function reservationClearUpdates(
+  tab: string,
+  columns: QuotaColumns,
+  row: number,
+  fields: readonly QuotaSlotField[] = RESERVATION_CLEAR_FIELDS,
+): CellUpdate[] {
   const out: CellUpdate[] = [];
-  for (const f of ["client", "status", "remark", "publishedDate"] as QuotaSlotField[]) {
+  for (const f of fields) {
     const c = columns[f];
     if (c === undefined) continue;
     out.push({ range: a1Range(tab, c, row), values: [[""]], mode: f === "publishedDate" ? "USER_ENTERED" : "RAW" });
@@ -135,6 +156,7 @@ export function packageUpdates(tab: string, columns: QuotaColumns, row: number, 
   const out: CellUpdate[] = [];
   if (input.type !== undefined) out.push(cell(tab, columns, "type", row, cleanText(input.type), "RAW"));
   if (input.websiteText !== undefined) out.push(cell(tab, columns, "website", row, cleanText(input.websiteText), "RAW"));
+  if (input.siteUrl !== undefined) out.push(cell(tab, columns, "siteUrl", row, cleanText(input.siteUrl), "RAW"));
   if (input.priceText !== undefined) out.push(cell(tab, columns, "price", row, cleanText(input.priceText), "RAW"));
   if (input.units !== undefined) out.push(cell(tab, columns, "unit", row, input.units === null ? "" : checkUnits(input.units), "RAW"));
   if (input.startDate !== undefined) out.push(dateCell(tab, columns, "start", row, cleanText(input.startDate), "short", "Start"));
@@ -142,7 +164,7 @@ export function packageUpdates(tab: string, columns: QuotaColumns, row: number, 
   return out;
 }
 
-/** หัวตารางมาตรฐานสำหรับแท็บว่าง (แถว 1, คอลัมน์ A..K) */
+/** หัวตารางมาตรฐานสำหรับแท็บว่าง (แถว 1, คอลัมน์ A..M) */
 export function standardHeaderUpdate(tab: string): { update: CellUpdate; columns: QuotaColumns } {
   const columns: QuotaColumns = {};
   QUOTA_FIELD_ORDER.forEach((f, i) => { columns[f] = i; });
@@ -157,14 +179,14 @@ export function standardHeaderUpdate(tab: string): { update: CellUpdate; columns
 const FP_SEP = "\u0001";
 
 /**
- * ลายนิ้วมือของแพ็กเกจ = ข้อมูลที่บอกว่า "เป็นแพ็กเกจไหน" (Type / Website / Price / Start / EXP.)
+ * ลายนิ้วมือของแพ็กเกจ = ข้อมูลที่บอกว่า "เป็นแพ็กเกจไหน" (Type / Website / Price / Start / EXP. / URL)
  * ไม่รวมตำแหน่งแถวและ Unit — ใช้ยืนยันว่าแพ็กเกจลำดับเดิมในชีทยังเป็นก้อนเดียวกับที่หน้าจอแสดง
  * วันที่ที่อ่านเป็นวันไม่ได้ใช้ข้อความในช่องแทน
  */
 export function packageFingerprint(pkg: unknown): string {
   const p = (pkg && typeof pkg === "object" ? pkg : {}) as Partial<ParsedPackage>;
   const txt = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
-  return [txt(p.type), txt(p.websiteText), txt(p.priceText), txt(p.startDate) || txt(p.startText), txt(p.expireDate) || txt(p.expireText)].join(FP_SEP);
+  return [txt(p.type), txt(p.websiteText), txt(p.priceText), txt(p.startDate) || txt(p.startText), txt(p.expireDate) || txt(p.expireText), txt(p.siteUrl)].join(FP_SEP);
 }
 
 export interface PackageMatchInput { key: string; fingerprint: string; stale?: boolean }
@@ -267,7 +289,7 @@ export function insertRowsRequest(sheetId: number, startIndex0: number, count: n
   return { insertDimension: { range: { sheetId, dimension: "ROWS", startIndex: startIndex0, endIndex: startIndex0 + count }, inheritFromBefore: true } };
 }
 
-/** รวมเซลล์คอลัมน์ข้อมูลแพ็กเกจ (Type..EXP.) ตลอดก้อน — คืน [] เมื่อก้อนมีแถวเดียว */
+/** รวมเซลล์คอลัมน์ข้อมูลแพ็กเกจ (Type..EXP. รวม URL) ตลอดก้อน — คืน [] เมื่อก้อนมีแถวเดียว */
 export function mergePackageRequests(sheetId: number, columns: QuotaColumns, firstRow: number, rows: number): object[] {
   if (rows <= 1) return [];
   const out: object[] = [];
@@ -304,7 +326,7 @@ export function packageCellsHaveData(columns: QuotaColumns, firstRow: number, la
 
 /** คัดลอกรูปแบบ + dropdown ของช่อง (คอลัมน์ Link URL..REMARK) จากแถวต้นแบบไปทั้งก้อนใหม่ */
 export function copySlotFormatRequests(sheetId: number, columns: QuotaColumns, fromRow: number, toFirstRow: number, toRows: number): object[] {
-  const cols = (["linkUrl", "publishedDate", "client", "status", "remark"] as QuotaSlotField[])
+  const cols = QUOTA_SLOT_FIELDS
     .map((f) => columns[f]).filter((c): c is number => c !== undefined);
   if (!cols.length) return [];
   const startColumnIndex = Math.min(...cols);
@@ -394,4 +416,76 @@ export function assertOverwritesApproved(overwrites: QuotaOverwrite[], approved:
 export function readConfirmOverwrite(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return v.filter((x): x is string => typeof x === "string").slice(0, 500);
+}
+
+// ───────────────────────── ลงเสร็จ (publish) ─────────────────────────
+
+/** สะกดคำว่า "Published" ที่ชีทใช้อยู่ (ตัวพิมพ์/ช่องว่างตามที่เจอ) — ไม่เจอใช้ QUOTA_STATUS_PUBLISHED; เทียบด้วยตัวพิมพ์เล็กและตัดทุกอย่างที่ไม่ใช่ตัวอักษรออก */
+export function publishedStatusSpelling(statuses: readonly string[]): string {
+  for (const st of statuses) {
+    if (typeof st !== "string") continue;
+    const t = st.trim();
+    if (t.toLowerCase().replace(/[^a-z]/g, "") === "published") return t;
+  }
+  return QUOTA_STATUS_PUBLISHED;
+}
+
+/**
+ * เซลล์ที่ต้องเขียนเมื่อคำขอที่ผูกกับช่องนี้ถูกทำเครื่องหมายว่าเสร็จ
+ * - Link URL: เขียนเมื่อเซลล์ว่าง; เท่ากับ liveUrl อยู่แล้วไม่แตะ; มีลิงก์อื่นอยู่ = ไม่เขียนอะไรเลย และ skipped = ["Link URL มีลิงก์อื่นอยู่แล้ว"]
+ * - Published Date: เขียน (วันนี้ รูปแบบ "long" เหมือน slotUpdates) เฉพาะเมื่อเซลล์ว่าง
+ * - Status: เขียน publishedStatus เฉพาะเมื่อเซลล์ว่างหรือเป็น On Process (ค่าที่การจองเขียน); ตรงกับ /publish/i อยู่แล้วไม่แตะ;
+ *   สถานะอื่นที่คนกรอกไว้ไม่เขียนทับ และ skipped ได้ `Status เป็น "<ค่า>" ระบบไม่เปลี่ยนให้`
+ * - คอลัมน์ที่ชีทไม่มีข้ามเงียบ ๆ ยกเว้น Link URL หาย = skipped "ชีทไม่มีคอลัมน์ Link URL" และไม่เขียนอะไรเลย
+ * - เซลล์ปลายทางที่เป็นสูตร (formulas[row-1][col] ขึ้นต้น "=") ไม่เขียน; skipped ได้ `${หัวคอลัมน์} เป็นสูตร`
+ */
+export function publishSlotUpdates(
+  tab: string,
+  columns: QuotaColumns,
+  row: number,
+  current: { linkUrl: string; publishedText: string; status: string },
+  input: { liveUrl: string; today: string; publishedStatus: string },
+  formulas?: unknown[][],
+): { updates: CellUpdate[]; skipped: string[] } {
+  const updates: CellUpdate[] = [];
+  const skipped: string[] = [];
+  if (columns.linkUrl === undefined) return { updates, skipped: ["ชีทไม่มีคอลัมน์ Link URL"] };
+
+  const isFormula = (field: QuotaField): boolean => {
+    const c = columns[field];
+    if (c === undefined) return false;
+    const f = formulas?.[row - 1]?.[c];
+    return typeof f === "string" && f.trim().startsWith("=");
+  };
+  const blank = (v: string): boolean => (typeof v === "string" ? v.trim() : "") === "";
+  const liveUrl = cleanText(input.liveUrl);
+  const curLink = typeof current.linkUrl === "string" ? current.linkUrl.trim() : "";
+  if (curLink !== "" && curLink !== liveUrl) return { updates, skipped: ["Link URL มีลิงก์อื่นอยู่แล้ว"] };
+
+  if (curLink === "") {
+    if (isFormula("linkUrl")) skipped.push(`${QUOTA_HEADERS.linkUrl} เป็นสูตร`);
+    else updates.push(cell(tab, columns, "linkUrl", row, liveUrl, "RAW"));
+  }
+  if (columns.publishedDate !== undefined && blank(current.publishedText)) {
+    if (isFormula("publishedDate")) skipped.push(`${QUOTA_HEADERS.publishedDate} เป็นสูตร`);
+    else updates.push(dateCell(tab, columns, "publishedDate", row, cleanText(input.today), "long", "Published Date"));
+  }
+  const curStatus = typeof current.status === "string" ? current.status.trim() : "";
+  if (columns.status !== undefined && !/publish/i.test(curStatus)) {
+    if (isFormula("status")) skipped.push(`${QUOTA_HEADERS.status} เป็นสูตร`);
+    else if (curStatus !== "" && !isOnProcessStatus(curStatus)) {
+      // สถานะที่คนกรอกเอง (ไม่ใช่ On Process ที่การจองเขียน) ระบบไม่เขียนทับ
+      skipped.push(`${QUOTA_HEADERS.status} เป็น "${curStatus.slice(0, 40)}" ระบบไม่เปลี่ยนให้`);
+    } else updates.push(cell(tab, columns, "status", row, cleanText(input.publishedStatus), "RAW"));
+  }
+  return { updates, skipped };
+}
+
+/**
+ * การเขียนทับที่ยังต้องให้ผู้ใช้ยืนยัน เมื่อปล่อยการจองของคำขอตัวเอง:
+ * เซลล์สูตร (oldValue ขึ้นต้น "=") และเซลล์อื่นที่ไม่ใช่ Clients / Status / ชื่อผู้จอง
+ */
+export function releaseOverwritesNeedingApproval(overwrites: QuotaOverwrite[]): QuotaOverwrite[] {
+  const own = new Set<string>([QUOTA_HEADERS.client, QUOTA_HEADERS.status, QUOTA_HEADERS.booker]);
+  return overwrites.filter((o) => o.oldValue.trim().startsWith("=") || !own.has(o.header));
 }

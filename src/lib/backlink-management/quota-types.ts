@@ -2,28 +2,31 @@
  * ชนิดข้อมูลกลางของ "โควต้า" Backlink (ไฟล์บริสุทธิ์ — ใช้ได้ทั้งฝั่งเซิร์ฟเวอร์และหน้าจอ ห้าม import prisma / googleapis)
  *
  * รูปแบบชีทโควต้า (1 แท็บ):
- *   หัวตาราง: Type | Website | Price / Link | Unit | Start | EXP. | Link URL | Published Date | Clients | Status | REMARK
- *   - 6 ช่องแรก (Type..EXP.) คือข้อมูล "แพ็กเกจ" — เซลล์ถูก merge ลงมาเท่าจำนวน Unit ค่าจึงอยู่แถวแรกของก้อนเท่านั้น
- *   - 5 ช่องหลัง (Link URL..REMARK) คือ "ช่อง" (slot) 1 แถว = 1 ลิงก์ที่ใช้โควต้า
+ *   หัวตาราง: Type | Website (ชื่อ vendor) | URL | Price / Link | Unit | Start | EXP. | Link URL | Published Date | ชื่อผู้จอง | Clients | Status | REMARK
+ *   - 7 ช่องแรก (Type..EXP.) คือข้อมูล "แพ็กเกจ" — เซลล์ถูก merge ลงมาเท่าจำนวน Unit ค่าจึงอยู่แถวแรกของก้อนเท่านั้น
+ *   - 6 ช่องหลัง (Link URL..REMARK) คือ "ช่อง" (slot) 1 แถว = 1 ลิงก์ที่ใช้โควต้า
+ *   - ชีทเก่า 11 คอลัมน์ (ไม่มี URL / ชื่อผู้จอง) ยังใช้ได้ — หาคอลัมน์จากชื่อหัวตารางเสมอ ไม่ใช้ตำแหน่ง
  */
 
-export type QuotaPackageField = "type" | "website" | "price" | "unit" | "start" | "expire";
-export type QuotaSlotField = "linkUrl" | "publishedDate" | "client" | "status" | "remark";
+export type QuotaPackageField = "type" | "website" | "siteUrl" | "price" | "unit" | "start" | "expire";
+export type QuotaSlotField = "linkUrl" | "publishedDate" | "booker" | "client" | "status" | "remark";
 export type QuotaField = QuotaPackageField | QuotaSlotField;
 
-export const QUOTA_PACKAGE_FIELDS: QuotaPackageField[] = ["type", "website", "price", "unit", "start", "expire"];
-export const QUOTA_SLOT_FIELDS: QuotaSlotField[] = ["linkUrl", "publishedDate", "client", "status", "remark"];
+export const QUOTA_PACKAGE_FIELDS: QuotaPackageField[] = ["type", "website", "siteUrl", "price", "unit", "start", "expire"];
+export const QUOTA_SLOT_FIELDS: QuotaSlotField[] = ["linkUrl", "publishedDate", "booker", "client", "status", "remark"];
 
-/** หัวตารางมาตรฐาน (ใช้ตอนสร้างหัวตารางในแท็บว่าง และเป็นลำดับคอลัมน์เริ่มต้น A..K) */
+/** หัวตารางมาตรฐาน (ใช้ตอนสร้างหัวตารางในแท็บว่าง และเป็นลำดับคอลัมน์เริ่มต้น A..M) */
 export const QUOTA_HEADERS: Record<QuotaField, string> = {
   type: "Type",
   website: "Website",
+  siteUrl: "URL",
   price: "Price / Link",
   unit: "Unit",
   start: "Start",
   expire: "EXP.",
   linkUrl: "Link URL",
   publishedDate: "Published Date",
+  booker: "ชื่อผู้จอง",
   client: "Clients",
   status: "Status",
   remark: "REMARK",
@@ -48,10 +51,12 @@ export interface ParsedSlot {
   publishedDate: string | null;
   /** ข้อความวันที่ตามที่อยู่ในชีท (เก็บไว้แสดงเมื่ออ่านเป็นวันที่ไม่ได้) */
   publishedText: string;
+  /** ชื่อผู้จอง (คอลัมน์ "ชื่อผู้จอง" — ไม่นับเป็นการใช้ช่อง) */
+  booker: string;
   client: string;
   status: string;
   remark: string;
-  /** มีการใช้ช่องนี้แล้ว = ช่องใดช่องหนึ่งใน 5 ช่อง (linkUrl / publishedDate / client / status / remark) ไม่ว่าง */
+  /** มีการใช้ช่องนี้แล้ว = ช่องใดช่องหนึ่งใน 5 ช่อง (linkUrl / publishedDate / client / status / remark) ไม่ว่าง — booker ไม่นับ */
   used: boolean;
   /** used และสถานะตรงกับ /publish/i */
   published: boolean;
@@ -70,6 +75,8 @@ export interface ParsedPackage {
   type: string;
   /** ข้อความช่อง Website ทั้งช่อง (หลายบรรทัด) */
   websiteText: string;
+  /** ข้อความคอลัมน์ URL ของเว็บ (ทั้งช่อง หลายบรรทัด) — "" เมื่อชีทไม่มีคอลัมน์นี้ */
+  siteUrl: string;
   /** บรรทัดแรกที่ไม่ใช่โดเมน เช่น "Nectar" */
   vendorName: string;
   /** บรรทัดที่เป็นโดเมน ตามที่เขียนในชีท เช่น "www.bltbangkok.com (TH-EN)" */
@@ -118,6 +125,8 @@ export interface QuotaPackageView extends Omit<ParsedPackage, "slots"> {
   sourceId: string;
   sourceTitle: string;
   spreadsheetUrl: string;
+  /** ชีทนี้มีคอลัมน์ URL ของเว็บ (แยกจาก Link URL) */
+  hasSiteUrlColumn: boolean;
   /** หมดอายุแล้ว (expireDate < วันนี้) */
   expired: boolean;
   /** ไม่พบในชีทแล้วตอนดึงครั้งล่าสุด */
@@ -190,6 +199,7 @@ export interface QuotaPackageInput {
   tabTitle?: string;
   type?: string;
   websiteText?: string;
+  siteUrl?: string;
   priceText?: string;
   units?: number | null;
   /** YYYY-MM-DD หรือ "" เพื่อล้าง */
@@ -202,6 +212,8 @@ export interface QuotaSlotInput {
   linkUrl?: string;
   /** YYYY-MM-DD หรือ "" */
   publishedDate?: string;
+  /** ชื่อผู้จอง */
+  booker?: string;
   client?: string;
   status?: string;
   remark?: string;

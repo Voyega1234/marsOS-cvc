@@ -14,6 +14,7 @@ import { CHECK_LABEL, CHECK_TONE, STATUS_LABEL, STATUS_TONE, type BlmStatus, typ
 import { ACTION_LABEL, allowedActions, type BlmAction } from "@/lib/backlink-management/workflow";
 import { api, fmtDate, fmtDateTime, money, type BlmRow } from "./shared";
 import { RequestAttachments } from "./RequestAttachments";
+import { OverwriteCancelled, quotaWrite, useOverwriteConfirm } from "./QuotaOverwriteConfirm";
 
 interface EventRow {
   id: string; type: string; fromStatus: string; toStatus: string; amount: number | null; note: string;
@@ -42,7 +43,9 @@ export default function RequestDrawer({ id, onClose, role, userId, onChanged, on
   const [publishOpen, setPublishOpen] = useState(false);
   const [liveUrl, setLiveUrl] = useState("");
   const [actualPrice, setActualPrice] = useState("");
+  const [publishComment, setPublishComment] = useState("");
   const [block, setBlock] = useState<BudgetBlock | null>(null);
+  const overwrite = useOverwriteConfirm();
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -61,9 +64,10 @@ export default function RequestDrawer({ id, onClose, role, userId, onChanged, on
     if (!row) return;
     setBusy(true);
     try {
-      const d = await api<{ request: BlmRow }>(`/api/backlink-management/requests/${row.id}`, { method: "PATCH", json: { action, ...extra } });
+      const d = await api<{ request: BlmRow; warning?: string }>(`/api/backlink-management/requests/${row.id}`, { method: "PATCH", json: { action, ...extra } });
       setRow(d.request);
       toast.success(`${ACTION_LABEL[action]} แล้ว`);
+      if (d.warning) toast.warning(d.warning, { duration: 10_000 });
       setRejectOpen(false); setPublishOpen(false); setBlock(null);
       onChanged();
       void load();
@@ -93,15 +97,17 @@ export default function RequestDrawer({ id, onClose, role, userId, onChanged, on
   }
 
   async function remove() {
-    if (!row || !confirm("ลบคำขอนี้?")) return;
+    if (!row || !confirm("ลบคำขอนี้? งานใน Asana จะถูกลบ และโควต้าที่จองไว้ให้คำขอนี้จะถูกคืน")) return;
     setBusy(true);
     try {
-      await api(`/api/backlink-management/requests/${row.id}`, { method: "DELETE" });
+      // quotaWrite รับ json (ไม่ใช่ body/headers) และใส่ confirmOverwrite ลงใน json เอง
+      const d = await quotaWrite<{ ok: boolean; warning?: string }>(`/api/backlink-management/requests/${row.id}`, { method: "DELETE", json: {} }, overwrite.ask);
       toast.success("ลบแล้ว");
+      if (d?.warning) toast.warning(d.warning, { duration: 10_000 });
       onChanged();
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "ลบไม่สำเร็จ");
+      if (!(e instanceof OverwriteCancelled)) toast.error(e instanceof Error ? e.message : "ลบไม่สำเร็จ");
     } finally {
       setBusy(false);
     }
@@ -111,6 +117,7 @@ export default function RequestDrawer({ id, onClose, role, userId, onChanged, on
     if (!row) return;
     setLiveUrl(row.liveUrl);
     setActualPrice(row.actualPrice !== null ? String(row.actualPrice) : String(row.quotedPrice));
+    setPublishComment("");
     setPublishOpen(true);
   }
 
@@ -232,10 +239,15 @@ export default function RequestDrawer({ id, onClose, role, userId, onChanged, on
           <div className="grid gap-3">
             <div><Label>URL ที่ลิงก์อยู่</Label><Input value={liveUrl} onChange={(e) => setLiveUrl(e.target.value)} placeholder="https://" /></div>
             <div><Label>ราคาจริง (บาท)</Label><Input type="number" min={0} value={actualPrice} onChange={(e) => setActualPrice(e.target.value)} /></div>
+            <div>
+              <Label>Comment (ไม่บังคับ)</Label>
+              <Textarea rows={3} maxLength={2000} value={publishComment} onChange={(e) => setPublishComment(e.target.value)} />
+              <p className="mt-1 text-xs text-gray-500">กดแล้วงานใน Asana ถูก mark complete ให้ และลิงก์กับ comment นี้จะไปอยู่ใน comment ของงาน Asana</p>
+            </div>
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setPublishOpen(false)}>ยกเลิก</Button>
-            <Button disabled={busy || !/^https?:\/\//i.test(liveUrl.trim())} onClick={() => act("publish", { liveUrl: liveUrl.trim(), actualPrice: actualPrice === "" ? undefined : Number(actualPrice) })}>บันทึก</Button>
+            <Button disabled={busy || !/^https?:\/\//i.test(liveUrl.trim())} onClick={() => act("publish", { liveUrl: liveUrl.trim(), actualPrice: actualPrice === "" ? undefined : Number(actualPrice), comment: publishComment.trim() || undefined })}>Mark complete</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -257,6 +269,7 @@ export default function RequestDrawer({ id, onClose, role, userId, onChanged, on
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {overwrite.dialog}
     </>
   );
 }

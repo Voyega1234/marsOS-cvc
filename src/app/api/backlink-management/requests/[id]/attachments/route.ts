@@ -70,6 +70,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       if (jref.asanaTaskGid) {
         const sent = await pushPendingAttachments(ctx.orgId, jref.id, 25_000, made.id);
         if (sent.failed > 0) linkWarning = `บันทึกลิงก์ ${name} แล้ว แต่ส่งไป Asana ไม่สำเร็จ — กด "ส่งไป Asana อีกครั้ง" ได้`;
+        else if (sent.descriptionError) linkWarning = `บันทึกลิงก์ ${name} แล้ว แต่เพิ่มลงใน description ของงาน Asana ไม่สำเร็จ: ${sent.descriptionError}`;
         else if (sent.reason === "no_token") linkWarning = `บันทึกลิงก์ ${name} แล้ว แต่ยังไม่ได้ส่งไป Asana — ยังไม่ได้ตั้ง Asana token`;
       }
       const jfresh = await findRequestRef(ctx.orgId, jref.id);
@@ -113,6 +114,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     if (ref.asanaTaskGid) {
       const sent = await pushPendingAttachments(ctx.orgId, ref.id, 25_000, created.id);
       if (sent.failed > 0) warning = `บันทึกไฟล์ ${check.fileName} แล้ว แต่ส่งไป Asana ไม่สำเร็จ — กด "ส่งไป Asana อีกครั้ง" ได้`;
+      else if (sent.descriptionError) warning = `บันทึกไฟล์ ${check.fileName} แล้ว แต่เพิ่มลงใน description ของงาน Asana ไม่สำเร็จ: ${sent.descriptionError}`;
       else if (sent.reason === "no_token") warning = `บันทึกไฟล์ ${check.fileName} แล้ว แต่ยังไม่ได้ส่งไป Asana — ยังไม่ได้ตั้ง Asana token`;
     }
     // อ่านรหัสงานอีกครั้ง: งานอาจถูกสร้าง/ล้างระหว่างที่อัปโหลด

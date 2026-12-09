@@ -60,11 +60,12 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
     const rid = requestId;
     setSyncing(true);
     try {
-      const r = await api<{ attachments: AttachmentRow[]; pushed: number; failed: number; reason?: "no_task" | "no_token" }>(`${baseUrl(rid)}/sync`, { method: "POST" });
+      const r = await api<{ attachments: AttachmentRow[]; pushed: number; failed: number; reason?: "no_task" | "no_token"; descriptionError?: string }>(`${baseUrl(rid)}/sync`, { method: "POST" });
       if (requestIdRef.current !== rid) return;
       setData((p) => (p ? { ...p, attachments: r.attachments } : p));
       if (r.pushed > 0 && !silentSuccess) toast.success(`ส่งไป Asana แล้ว ${r.pushed} ไฟล์`);
       if (r.failed > 0) toast.error(`ส่งไป Asana ไม่สำเร็จ ${r.failed} ไฟล์`);
+      if (r.descriptionError) toast.error("ส่งไฟล์เข้า Asana แล้ว แต่เพิ่มลงใน description ไม่สำเร็จ: " + r.descriptionError);
       // กดปุ่มเองแล้วไม่ได้ส่งอะไรเลย ต้องบอกเหตุ (ตอนเปิดหน้าเองไม่เด้งเตือน)
       if (!silentSuccess && r.reason === "no_token") toast.error("ยังส่งไป Asana ไม่ได้ — ยังไม่ได้ตั้ง Asana token ของระบบ");
       if (!silentSuccess && r.reason === "no_task") toast.error("คำขอนี้ยังไม่มีงานใน Asana");
@@ -192,7 +193,7 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
           {addingLink ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <LinkIcon className="mr-1 h-4 w-4" />}แนบลิงก์
         </Button>
       </div>
-      {asanaTaskGid ? <p className="text-xs text-gray-400">ไฟล์ที่แนบจะถูกส่งไปที่งานใน Asana ของคำขอนี้โดยอัตโนมัติ</p> : null}
+      {asanaTaskGid ? <p className="text-xs text-gray-400">ไฟล์และลิงก์ที่แนบจะถูกเพิ่มลงใน description ของงาน Asana ของคำขอนี้โดยอัตโนมัติ</p> : null}
       {uploading ? <p className="mt-1 text-xs text-gray-500">{uploading}</p> : null}
 
       {attachments.length === 0 ? (

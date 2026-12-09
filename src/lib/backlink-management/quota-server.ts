@@ -10,20 +10,24 @@ import { getServiceIdentity } from "@/lib/google-auth";
 import { isApprover } from "./types";
 import type { StaffCtx } from "./server";
 import { findProject, isMissingTable } from "./projects";
-import { requestIdFromNote, requestMarker, requestReservationNote, sheetClientForProject, stripRequestMarker } from "./quota-request";
+import {
+  clientEqualsProject, clientMatchesProject, hasRequestMarker, isOnProcessStatus, linkedReservationNote, quotaOptionsForProject, requestIdFromNote, requestLinkKind, requestMarker, requestReservationNote,
+  sheetClientForProject, stripRequestMarker, unlinkedReservationNote, type QuotaRequestProject,
+} from "./quota-request";
 import { parseSpreadsheetId } from "./sheet-tables";
 import { sheetErrorMessage } from "./sheet-sync";
 import { columnLetter, isQuotaTabCandidate, packageStats, parseQuotaTab } from "./quota-sheet";
 import type { CellListOptions, SheetsPort, SheetTabInfo } from "./quota-sheets-port";
 import {
-  QUOTA_DEFAULT_STATUSES, QUOTA_STATUS_IN_PROCESS,
+  QUOTA_DEFAULT_STATUSES, QUOTA_FIELD_ORDER, QUOTA_HEADERS, QUOTA_STATUS_IN_PROCESS,
   type ParsedPackage, type ParsedTab, type QuotaColumns, type QuotaPackageInput, type QuotaPackageView,
-  type QuotaReservationInput, type QuotaReservationView, type QuotaSlotInput, type QuotaSlotView,
+  type QuotaReservationInput, type QuotaReservationView, type QuotaSlotField, type QuotaSlotInput, type QuotaSlotView,
   type QuotaSourceView, type QuotaTotals, type QuotaView, type QuotaWriteResult, type SheetSourcesView,
 } from "./quota-types";
 import {
-  MERGE_SKIPPED_MSG, QuotaError, assertOverwritesApproved, findOverwrites, appendColumnsRequest, appendRowsRequest, checkUnits, cleanText, copySlotFormatRequests, insertRowsRequest,
+  BOOKER_COLUMN_MISSING_MSG, MERGE_SKIPPED_MSG, QuotaError, assertOverwritesApproved, bookerUpdate, findOverwrites, appendColumnsRequest, appendRowsRequest, checkUnits, cleanText, copySlotFormatRequests, insertRowsRequest,
   isBlankGrid, matchPackages, mergePackageRequests, newPackageStartRow, packageCellsHaveData, packageFingerprint, packageUpdates, planBlockGrowth, planSlot, mayGrow,
+  publishSlotUpdates, publishedStatusSpelling, releaseOverwritesNeedingApproval,
   reservationClearUpdates, slotUpdates, standardHeaderUpdate, type CellUpdate, type SlotPlan,
 } from "./quota-write";
 
@@ -111,6 +115,12 @@ function addDays(iso: string, days: number): string {
   const d = new Date(`${iso}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+/** รวมคำเตือนหลายข้อเป็นข้อความเดียว (ข้ามที่ว่าง) — ไม่มีเลย = undefined */
+function joinWarnings(...parts: (string | undefined)[]): string | undefined {
+  const w = parts.filter((x): x is string => !!x);
+  return w.length ? w.join(" · ") : undefined;
 }
 
 function tabList(v: unknown): string[] {
@@ -463,7 +473,8 @@ export async function loadQuotaView(ctx: StaffCtx, deps?: QuotaDeps): Promise<Qu
       if (!data || !Array.isArray(data.slots) || !src) continue;
       const rm = byPkg.get(row.id) ?? new Map<number, QuotaReservationView>();
       const st = packageStats(data, today, new Set(rm.keys()));
-      const slots: QuotaSlotView[] = data.slots.map((s) => ({ ...s, reservation: rm.get(s.index) ?? null }));
+      // สำเนาที่เขียนก่อนมีคอลัมน์ชื่อผู้จอง / URL ไม่มี booker / siteUrl — เติมค่าว่างให้ครบ
+      const slots: QuotaSlotView[] = data.slots.map((s) => ({ ...s, booker: s.booker ?? "", reservation: rm.get(s.index) ?? null }));
       for (const s of data.slots) {
         if (s.client) clients.add(s.client);
         if (s.status && !statuses.includes(s.status)) statuses.push(s.status);
@@ -471,7 +482,8 @@ export async function loadQuotaView(ctx: StaffCtx, deps?: QuotaDeps): Promise<Qu
       const { slots: _drop, ...rest } = data;
       void _drop;
       packages.push({
-        ...rest, id: row.id, sourceId: row.sourceId, sourceTitle: src.label || src.title, spreadsheetUrl: src.spreadsheetUrl,
+        ...rest, siteUrl: data.siteUrl ?? "", hasSiteUrlColumn: typeof (row.columns as QuotaColumns | null)?.siteUrl === "number",
+        id: row.id, sourceId: row.sourceId, sourceTitle: src.label || src.title, spreadsheetUrl: src.spreadsheetUrl,
         stale: row.stale, ...st, slots,
       });
     }
@@ -516,7 +528,7 @@ export async function updatePackage(ctx: StaffCtx, packageId: string, input: Quo
   const { parsed, pkg, next } = await locateOrSync(ctx, source, fresh, row);
   const edit: QuotaPackageInput = {
     type: input.type, websiteText: input.websiteText, priceText: input.priceText,
-    units: input.units, startDate: input.startDate, expireDate: input.expireDate,
+    units: input.units, startDate: input.startDate, expireDate: input.expireDate, siteUrl: input.siteUrl,
   };
   for (const k of Object.keys(edit) as (keyof QuotaPackageInput)[]) if (edit[k] === undefined) delete edit[k];
   if (typeof edit.units === "number") {
@@ -608,17 +620,23 @@ export async function createPackage(ctx: StaffCtx, input: QuotaPackageInput, dep
     const h = standardHeaderUpdate(tabTitle);
     columns = h.columns; headerRow = 1; packages = [];
     updates.push(h.update);
-    if (fresh.tab.columnCount < 11) reqs.push(appendColumnsRequest(fresh.tab.sheetId, 11 - fresh.tab.columnCount));
+    const need = QUOTA_FIELD_ORDER.length;
+    if (fresh.tab.columnCount < need) reqs.push(appendColumnsRequest(fresh.tab.sheetId, need - fresh.tab.columnCount));
   } else {
     throw new QuotaError(400, "แท็บนี้ไม่มีหัวตารางโควต้า");
   }
   const startRow = newPackageStartRow(headerRow, packages);
   const lastRow = startRow + units - 1;
   if (lastRow > fresh.tab.rowCount) reqs.unshift(appendRowsRequest(fresh.tab.sheetId, lastRow - fresh.tab.rowCount));
+  // ชีทเก่าไม่มีคอลัมน์ URL: ใส่ URL ต่อท้ายช่อง Website (รูปแบบหลายบรรทัดเดิม) แทนการส่ง siteUrl
+  const siteUrl = cleanText(input.siteUrl);
+  const foldUrl = columns.siteUrl === undefined && siteUrl !== "";
+  const websiteText = foldUrl ? [cleanText(input.websiteText), siteUrl].filter(Boolean).join("\n") : input.websiteText;
   updates.push(...packageUpdates(tabTitle, columns, startRow, {
     units,
     ...(input.type ? { type: input.type } : {}),
-    ...(input.websiteText ? { websiteText: input.websiteText } : {}),
+    ...(websiteText ? { websiteText } : {}),
+    ...(!foldUrl && siteUrl ? { siteUrl } : {}),
     ...(input.priceText ? { priceText: input.priceText } : {}),
     ...(input.startDate !== undefined ? { startDate: input.startDate } : {}),
     ...(input.expireDate !== undefined ? { expireDate: input.expireDate } : {}),
@@ -665,9 +683,17 @@ export async function removeStalePackage(ctx: StaffCtx, packageId: string, deps?
 
 // ───────────────────────── เขียน: การจอง ─────────────────────────
 
-async function checkUser(orgId: string, id: string): Promise<void> {
-  const u = id ? await prisma.user.findFirst({ where: { id, organizationId: orgId }, select: { id: true } }) : null;
+/** ตรวจว่าผู้จองอยู่ในองค์กร — คืนชื่อที่แสดง (ชื่อ ไม่มีใช้อีเมล) ไว้เขียนลงคอลัมน์ชื่อผู้จอง */
+async function checkUser(orgId: string, id: string): Promise<string> {
+  const u = id ? await prisma.user.findFirst({ where: { id, organizationId: orgId }, select: { id: true, name: true, email: true } }) : null;
   if (!u) throw new QuotaError(400, "ไม่พบผู้จองในองค์กร");
+  return (u.name ?? "").trim() || u.email;
+}
+
+/** ชื่อที่แสดงของผู้ใช้ในองค์กร (ไม่พบ = "") — ไม่ throw */
+async function userDisplayName(orgId: string, id: string): Promise<string> {
+  const u = id ? await prisma.user.findFirst({ where: { id, organizationId: orgId }, select: { name: true, email: true } }) : null;
+  return u ? (u.name ?? "").trim() || u.email : "";
 }
 
 /** ช่องที่เลือกแล้วพร้อมเขียน — ยังไม่ได้แตะ DB หรือชีท */
@@ -680,6 +706,8 @@ interface SlotBooking {
   index: number;
   plan: SlotPlan;
   updates: CellUpdate[];
+  /** คำเตือนจากขั้นวางแผน (เช่น ชีทไม่มีคอลัมน์ชื่อผู้จอง) — ไม่ทำให้การจองล้มเหลว */
+  warning?: string;
 }
 
 interface SlotBookingInput {
@@ -688,6 +716,8 @@ interface SlotBookingInput {
   client: string;
   status: string;
   remark?: string;
+  /** ชื่อผู้จอง — เขียนลงคอลัมน์ "ชื่อผู้จอง" (ชีทไม่มีคอลัมน์นี้ = ข้าม แจ้งเป็นคำเตือน) */
+  booker?: string;
   /** ข้ามช่องที่มีคนกำลังจองอยู่ (แถวจองใน DB ที่ยังไม่พ้นช่วง grace) ตอนให้ระบบเลือกช่องเอง */
   skipClaimed?: boolean;
 }
@@ -725,8 +755,15 @@ async function planBooking(ctx: StaffCtx, row: PackageRow, source: SourceRow, in
     status: input.status,
     ...(input.remark !== undefined ? { remark: input.remark } : {}),
   });
+  let warning: string | undefined;
+  if (input.booker) {
+    // ชื่อผู้จองผ่านการตรวจเขียนทับและเขียนพร้อมกับเซลล์อื่นของช่อง
+    const bu = bookerUpdate(row.tabTitle, parsed.columns, plan.row, input.booker);
+    if (bu) updates.push(bu);
+    else warning = BOOKER_COLUMN_MISSING_MSG;
+  }
   assertOverwritesApproved(plan.insertAt0 !== null ? [] : findOverwrites(row.tabTitle, parsed.columns, fresh.rows, updates, fresh.formulas), deps.confirmOverwrite);
-  return { row, source, fresh, parsed, pkg, index, plan, updates };
+  return { row, source, fresh, parsed, pkg, index, plan, updates, ...(warning ? { warning } : {}) };
 }
 
 interface SlotClaimData {
@@ -766,7 +803,7 @@ async function writeBooking(b: SlotBooking, deps: QuotaDeps): Promise<string | u
 export async function createReservation(ctx: StaffCtx, input: QuotaReservationInput, deps: QuotaDeps): Promise<QuotaWriteResult> {
   const client = cleanText(input.client);
   if (!client) throw new QuotaError(400, "ต้องระบุ Clients");
-  await db(() => checkUser(ctx.orgId, cleanText(input.reservedById)));
+  const booker = await db(() => checkUser(ctx.orgId, cleanText(input.reservedById)));
   const { row, source } = await findLivePackage(ctx.orgId, input.packageId);
   const project = input.projectId ? await db(() => findProject(ctx.orgId, cleanText(input.projectId))) : null;
   if (input.projectId && !project) throw new QuotaError(400, "ไม่พบโปรเจกต์");
@@ -775,6 +812,7 @@ export async function createReservation(ctx: StaffCtx, input: QuotaReservationIn
     client,
     status: cleanText(input.status) || QUOTA_STATUS_IN_PROCESS,
     ...(input.remark !== undefined ? { remark: cleanText(input.remark) } : {}),
+    booker,
   }, deps);
   // จองใน DB ก่อนเขียนชีท: unique (packageId, slotIndex) กันสองคนจองช่องเดียวกันพร้อมกัน
   let claimId: string;
@@ -788,14 +826,14 @@ export async function createReservation(ctx: StaffCtx, input: QuotaReservationIn
     if (isUniqueViolation(e)) throw new QuotaError(409, SLOT_TAKEN_MSG);
     throw e;
   }
-  let warning: string | undefined;
+  let writeWarning: string | undefined;
   try {
-    warning = await writeBooking(booking, deps);
+    writeWarning = await writeBooking(booking, deps);
   } catch (e) {
     await prisma.blmQuotaReservation.deleteMany({ where: { id: claimId } }).catch(() => {});
     throw e;
   }
-  return finish(ctx, source, row.tabTitle, deps, warning);
+  return finish(ctx, source, row.tabTitle, deps, joinWarnings(booking.warning, writeWarning));
 }
 
 // ───────────────────────── คำขอ backlink จองโควต้า ─────────────────────────
@@ -816,6 +854,8 @@ export interface RequestQuotaBooking {
   /** ชื่อที่เขียนลงคอลัมน์ Clients */
   client: string;
   project: { id: string; name: string };
+  /** คำเตือนจากขั้นวางแผน (ชีทไม่มีคอลัมน์ชื่อผู้จอง) — ผู้เรียกส่งต่อให้ผู้ใช้ ไม่ทำให้การจองล้มเหลว */
+  warning?: string;
   /** ภายใน — ผู้เรียกไม่ต้องอ่าน */
   booking: SlotBooking;
 }
@@ -839,7 +879,9 @@ export async function planRequestQuota(
   }
   const client = cleanText(sheetClientForProject(input.project, Array.from(known)));
   if (!client) throw new QuotaError(400, "โปรเจกต์ไม่มีชื่อลูกค้าให้ใส่ในคอลัมน์ Clients");
-  const booking = await planBooking(ctx, row, source, { client, status: QUOTA_STATUS_IN_PROCESS, skipClaimed: true }, deps);
+  const booking = await planBooking(ctx, row, source, {
+    client, status: QUOTA_STATUS_IN_PROCESS, skipClaimed: true, ...(cleanText(ctx.userName) ? { booker: cleanText(ctx.userName) } : {}),
+  }, deps);
   const pkg = booking.pkg;
   const sites = (pkg.websites ?? []).map((w) => String(w ?? "").trim()).filter(Boolean);
   const wanted = cleanText(input.website, 500);
@@ -849,6 +891,7 @@ export async function planRequestQuota(
     pricePerLink: typeof pkg.pricePerLink === "number" && Number.isFinite(pkg.pricePerLink) ? pkg.pricePerLink : null,
     sourceTitle: source.label || source.title, tabTitle: row.tabTitle, client,
     project: { id: input.project.id, name: input.project.name }, booking,
+    ...(booking.warning ? { warning: booking.warning } : {}),
   };
 }
 
@@ -909,16 +952,323 @@ export async function clearRequestMarker(orgId: string, requestId: string): Prom
   }
 }
 
+// ───────────────────────── คำขอใช้ช่องที่จองไว้แล้ว / ปิดงาน / ลบคำขอ ─────────────────────────
+
+/** ช่องที่จองไว้ก่อนแล้ว (ในชีท หรือจอง MarsOS) ที่คำขอเลือกใช้ — ส่งต่อให้ขั้น claim */
+export interface RequestSlotLink {
+  packageId: string;
+  slotIndex: number;
+  /** "reserved" = มีแถวจองใน MarsOS อยู่แล้ว · "sheet" = จองไว้ในชีท (คอลัมน์ Clients) ไม่มีแถวจอง */
+  kind: "reserved" | "sheet";
+  /** แถวจองเดิม (null เมื่อ kind = "sheet") */
+  reservationId: string | null;
+  website: string;
+  vendorName: string;
+  pricePerLink: number | null;
+  sourceTitle: string;
+  tabTitle: string;
+}
+
+/**
+ * วางแผนผูกช่องที่จองไว้แล้วกับคำขอ — อ่าน DB อย่างเดียว ไม่เขียนชีท
+ * throw QuotaError: 404 ไม่พบแพ็กเกจ · 400 ไม่ใช่ช่องที่จองไว้ของโปรเจกต์นี้ที่ยังเปิดอยู่ · 409 มีคำขออื่นถือช่องนี้อยู่
+ */
+export async function planRequestSlotLink(
+  ctx: StaffCtx, input: { packageId: string; slotIndex: number; project: QuotaRequestProject },
+): Promise<RequestSlotLink> {
+  const view = await loadQuotaView(ctx);
+  const pkg = view.packages.find((p) => p.id === input.packageId);
+  if (!pkg) throw new QuotaError(404, NOT_FOUND);
+  const notBooked = () => new QuotaError(400, "ช่องนี้ไม่ใช่ช่องที่จองไว้ของโปรเจกต์นี้แล้ว — เลือกใหม่");
+  const slot = Number.isInteger(input.slotIndex) ? pkg.slots[input.slotIndex] : undefined;
+  if (!slot) throw notBooked();
+  if (hasRequestMarker(slot.reservation?.note)) throw new QuotaError(409, SLOT_TAKEN_MSG);
+  const key = `${pkg.id}:${slot.index}`;
+  const opt = quotaOptionsForProject([pkg], input.project).find((o) => o.key === key && (o.kind === "reserved" || o.kind === "sheet"));
+  if (!opt) throw notBooked();
+  // ช่องที่ชีทระบุว่าเป็นของโปรเจกต์นี้ แต่มีแถวจองใน MarsOS อยู่แล้ว: แถวจองของโปรเจกต์อื่น = ไม่ใช่ของเรา, ไม่มีโปรเจกต์ = ผูกต่อจากแถวเดิม
+  const reservation = slot.reservation;
+  if (reservation && reservation.projectId && reservation.projectId !== input.project.id) throw new QuotaError(409, SLOT_TAKEN_MSG);
+  return {
+    packageId: pkg.id, slotIndex: slot.index, kind: reservation ? "reserved" : "sheet", reservationId: reservation?.id ?? null,
+    website: opt.website, vendorName: opt.vendorName, pricePerLink: opt.pricePerLink, sourceTitle: opt.sourceTitle, tabTitle: opt.tabTitle,
+  };
+}
+
+/**
+ * ผูกช่องที่จองไว้แล้วกับคำขอ ใน transaction เดียวกับการสร้างคำขอ — ไม่เขียนชีท
+ * ช่องถูกคำขออื่นผูก/แถวจองเปลี่ยนไประหว่างนี้ = throw QuotaError 409 (transaction ถูก rollback ทั้งก้อน)
+ */
+export async function claimRequestSlotLink(
+  tx: Prisma.TransactionClient, ctx: StaffCtx, link: RequestSlotLink, request: { id: string; targetUrl: string }, project: QuotaRequestProject,
+): Promise<void> {
+  const taken = () => new QuotaError(409, SLOT_TAKEN_MSG);
+  if (link.kind === "reserved") {
+    if (!link.reservationId) throw taken();
+    const cur = await tx.blmQuotaReservation.findFirst({
+      where: { id: link.reservationId, organizationId: ctx.orgId, packageId: link.packageId, slotIndex: link.slotIndex },
+      select: { note: true },
+    });
+    if (!cur || hasRequestMarker(cur.note)) throw taken();
+    // เงื่อนไข note = ค่าที่เพิ่งอ่าน: ถ้ามีคำขออื่นผูกช่องนี้ไปก่อนในระหว่างนี้ จะไม่มีแถวไหนตรง → 409
+    const done = await tx.blmQuotaReservation.updateMany({
+      where: { id: link.reservationId, organizationId: ctx.orgId, note: cur.note },
+      data: { note: linkedReservationNote(request.id, "reserved", cur.note ?? "") },
+    });
+    if (done.count !== 1) throw taken();
+    return;
+  }
+  try {
+    await tx.blmQuotaReservation.create({
+      data: {
+        organizationId: ctx.orgId, packageId: link.packageId, slotIndex: link.slotIndex, reservedById: ctx.userId,
+        website: cleanText(link.website, 500), projectId: project.id, projectName: project.name,
+        note: linkedReservationNote(request.id, "sheet", request.targetUrl), createdById: ctx.userId,
+      },
+      select: { id: true },
+    });
+  } catch (e) {
+    // มีแถวจองของช่องนี้แล้ว (คำขออื่นผูกไปก่อน) — แปลงเป็น 409 เหมือน requestQuotaClaimError
+    if (isUniqueViolation(e)) throw taken();
+    throw e;
+  }
+}
+
+/** อ่านแท็บกลับแล้วอัปเดตสำเนา (throw เมื่ออ่าน/บันทึกไม่ได้) */
+async function refreshTab(ctx: StaffCtx, source: SourceRow, tabTitle: string, deps: QuotaDeps): Promise<void> {
+  const rows = await sheetCall(deps, () => deps.port.readTabs(source.spreadsheetId, [tabTitle]));
+  const parsed = parseQuotaTab(tabTitle, rows[tabTitle] ?? []);
+  await db(() => applyTab(ctx.orgId, source.id, tabTitle, parsed));
+}
+
+/** แถวจองของคำขอ (marker ขึ้นต้นหมายเหตุ ตรง id เป๊ะ) */
+async function reservationsOfRequest(orgId: string, requestId: string) {
+  const rows = await db(() => prisma.blmQuotaReservation.findMany({
+    where: { organizationId: orgId, note: { startsWith: requestMarker(requestId) } },
+    select: { id: true, packageId: true, slotIndex: true, note: true, reservedById: true, projectName: true },
+  }));
+  return rows.filter((r) => requestIdFromNote(r.note) === requestId);
+}
+
+/**
+ * ปิดงานคำขอ: เขียนลิงก์ที่ลงจริงลงช่องโควต้าของคำขอในชีท (Link URL + Status + Published Date)
+ * ไม่ throw — คืนข้อความเตือนให้ผู้ใช้ (หรือ undefined) · getDeps ถูกเรียกเมื่อต้องแตะชีทเท่านั้น
+ * ไม่ถามยืนยันเขียนทับ: เป็นการเขียนที่ตั้งใจ และ publishSlotUpdates ปฏิเสธเองเมื่อช่องมีลิงก์อื่น/เป็นสูตร
+ */
+export async function publishRequestQuota(ctx: StaffCtx, requestId: string, liveUrl: string, getDeps: () => QuotaDeps): Promise<string | undefined> {
+  try {
+    let r: Awaited<ReturnType<typeof reservationsOfRequest>>[number] | undefined;
+    try {
+      r = (await reservationsOfRequest(ctx.orgId, requestId))[0];
+    } catch (e) {
+      if (e instanceof QuotaError && e.tableMissing) return undefined; // ยังไม่มีตารางโควต้า = คำขอนี้ไม่ได้ใช้โควต้า
+      throw e;
+    }
+    if (!r) return undefined;
+    const deps = getDeps();
+    const { row, source } = await findLivePackage(ctx.orgId, r.packageId);
+    const fresh = await freshTab(source, row.tabTitle, deps);
+    const { parsed, pkg } = await locateOrSync(ctx, source, fresh, row);
+    const slot = pkg.slots[r.slotIndex];
+    if (!slot) return "ไม่พบช่องโควต้าของคำขอนี้ในชีทแล้ว จึงไม่ได้ใส่ลิงก์ — แก้ที่หน้า Quota เอง";
+    // ช่องต้องยังเป็นของคำขอนี้: ช่องที่ถูกล้างในชีท หรือถูกยกให้ลูกค้าอื่น ระบบไม่เขียนอะไรลงไป
+    if (!slot.used) return "ช่องโควต้าของคำขอนี้ในชีทว่างอยู่ (ถูกล้างไปแล้ว) จึงไม่ได้ใส่ลิงก์ — แก้ที่หน้า Quota เอง";
+    if (slot.client.trim()) {
+      const project = await requestProjectOf(ctx.orgId, requestId, r.projectName);
+      // ช่องที่ระบบจองให้เอง = ชื่อลูกค้าต้องตรงกับที่ระบบเขียน · ช่องที่คนจอง/กรอกในชีท = เทียบแบบเดียวกับตอนเสนอให้เลือก
+      const kind = requestLinkKind(r.note);
+      const mine = kind === "reserved" || kind === "sheet"
+        ? clientMatchesProject(slot.client, project) || (!!r.projectName && clientMatchesProject(slot.client, { id: "", name: r.projectName }))
+        : clientEqualsProject(slot.client, project);
+      if (!mine) {
+        return `ช่องโควต้าในชีทเป็นของลูกค้า "${slot.client.trim().slice(0, 60)}" ไม่ตรงกับโปรเจกต์ของคำขอ จึงไม่ได้ใส่ลิงก์ — ใส่ลิงก์ที่หน้า Quota เอง`;
+      }
+    }
+    const publishedStatus = publishedStatusSpelling(parsed.packages.flatMap((p) => p.slots.map((x) => x.status)));
+    const { updates, skipped } = publishSlotUpdates(
+      row.tabTitle, parsed.columns, slot.row,
+      { linkUrl: slot.linkUrl, publishedText: slot.publishedText, status: slot.status },
+      { liveUrl, today: todayBangkok(), publishedStatus }, fresh.formulas,
+    );
+    await writeCells(source, updates, deps);
+    let refreshWarning: string | undefined;
+    if (updates.length) {
+      try {
+        await refreshTab(ctx, source, row.tabTitle, deps);
+      } catch {
+        refreshWarning = "อัปเดตชีทโควต้าแล้ว แต่หน้า Quota ยังไม่อัปเดต — กด ดึงข้อมูลชีท ในหน้า Quota";
+      }
+    }
+    return joinWarnings(skipped.length ? `อัปเดตชีทโควต้าไม่ครบ: ${skipped.join(", ")}` : undefined, refreshWarning);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return `อัปเดตชีทโควต้าไม่สำเร็จ: ${msg} — แก้ที่หน้า Quota เอง`;
+  }
+}
+
+type ReleaseStep =
+  | { kind: "note"; reservationId: string; note: string }
+  | { kind: "delete"; reservationId: string }
+  | { kind: "sheet"; reservationId: string; source: SourceRow; tabTitle: string; updates: CellUpdate[] };
+
+/** แผนคืนโควต้าตอนลบคำขอ — สร้างโดย planRequestQuotaRelease, ใช้โดย applyRequestQuotaRelease */
+export interface RequestQuotaRelease {
+  /** ทำตามลำดับ (เขียนชีทก่อนลบแถวจองของช่องนั้น) */
+  steps: ReleaseStep[];
+  /** คำเตือนที่เกิดตอนวางแผน */
+  warnings: string[];
+}
+
+/** โปรเจกต์ของคำขอ (ชื่อ + ชื่อลูกค้า) ไว้เทียบกับช่อง Clients — คำขอไม่มีโปรเจกต์ = ใช้ชื่อโปรเจกต์ที่เก็บในแถวจอง */
+async function requestProjectOf(orgId: string, requestId: string, fallbackName: string): Promise<QuotaRequestProject> {
+  const req = await db(() => prisma.blmRequest.findFirst({ where: { id: requestId, organizationId: orgId }, select: { projectId: true } }));
+  const p = req?.projectId ? await db(() => findProject(orgId, req.projectId)) : null;
+  return p ? { id: p.id, name: p.name, clientName: p.clientName } : { id: req?.projectId ?? "", name: fallbackName, clientName: "" };
+}
+
+/**
+ * วางแผนคืนโควต้าของคำขอที่กำลังถูกลบ — อ่านอย่างเดียว ยังไม่แตะชีท/DB
+ * ช่องที่ระบบจองให้คำขอ (system) = ล้างเซลล์ในชีทเหมือนยกเลิกการจอง · ช่องที่คำขอผูกมาจากที่จองไว้ก่อน = คืนสภาพเดิม ไม่แตะชีท
+ * throw QuotaError: 409 พร้อม overwrites เมื่อต้องยืนยันก่อน, ข้อผิดพลาดของชีท/แพ็กเกจ (รวม 409 แพ็กเกจเปลี่ยน)
+ * getDeps ถูกเรียกเมื่อมีช่องที่ระบบจองให้และต้องอ่านชีทเท่านั้น
+ */
+export async function planRequestQuotaRelease(ctx: StaffCtx, requestId: string, getDeps: () => QuotaDeps): Promise<RequestQuotaRelease> {
+  let rows: Awaited<ReturnType<typeof reservationsOfRequest>>;
+  try {
+    rows = await reservationsOfRequest(ctx.orgId, requestId);
+  } catch (e) {
+    if (e instanceof QuotaError && e.tableMissing) return { steps: [], warnings: [] }; // ยังไม่มีตารางโควต้า = ไม่มีอะไรต้องคืน
+    throw e;
+  }
+  const steps: ReleaseStep[] = [];
+  const warnings: string[] = [];
+  let deps: QuotaDeps | undefined;
+  let requestProject: QuotaRequestProject | undefined;
+  for (const r of rows) {
+    const kind = requestLinkKind(r.note);
+    if (kind === "reserved") {
+      steps.push({ kind: "note", reservationId: r.id, note: unlinkedReservationNote(r.note) });
+      continue;
+    }
+    if (kind === "sheet") {
+      steps.push({ kind: "delete", reservationId: r.id });
+      continue;
+    }
+    // system: ทำเหมือน cancelReservation
+    let found: { row: PackageRow; source: SourceRow };
+    try {
+      found = await findLivePackage(ctx.orgId, r.packageId);
+    } catch (e) {
+      if (e instanceof QuotaError && !e.tableMissing) {
+        steps.push({ kind: "delete", reservationId: r.id });
+        warnings.push("แพ็กเกจโควต้าไม่อยู่ในชีทแล้ว จึงไม่ได้ล้างช่องในชีท");
+        continue;
+      }
+      throw e;
+    }
+    const { row, source } = found;
+    deps = deps ?? getDeps();
+    const fresh = await freshTab(source, row.tabTitle, deps);
+    const { parsed, pkg } = await locateOrSync(ctx, source, fresh, row);
+    const slot = pkg.slots[r.slotIndex];
+    if (!slot || !slot.used) {
+      steps.push({ kind: "delete", reservationId: r.id });
+      continue;
+    }
+    // ช่องที่มีลิงก์ / ลงแล้ว (Published หรือมีวันที่ลง) ไม่คืนโควต้า — เอา marker ออก เก็บแถวจองไว้
+    if (slot.linkUrl || /publish/i.test(slot.status) || slot.publishedDate || slot.publishedText.trim()) {
+      steps.push({ kind: "note", reservationId: r.id, note: unlinkedReservationNote(r.note) });
+      warnings.push("ช่องโควต้ามีลิงก์งานแล้ว จึงไม่ได้คืนโควต้า");
+      continue;
+    }
+    // ล้างเฉพาะเซลล์ที่การจองเขียนเอง และเฉพาะที่ยังเป็นค่าที่การจองเขียน — ไม่ลบข้อมูลที่คนกรอกไว้ในชีท
+    const fields: QuotaSlotField[] = [];
+    if (slot.client.trim()) {
+      requestProject = requestProject ?? (await requestProjectOf(ctx.orgId, requestId, r.projectName));
+      if (!clientEqualsProject(slot.client, requestProject)) {
+        // ชื่อลูกค้าไม่ใช่ค่าที่ระบบเขียนไว้ตอนจอง (มีคนแก้ / ยกช่องให้ลูกค้าอื่น): ไม่แตะชีท ลบเฉพาะแถวจอง
+        steps.push({ kind: "delete", reservationId: r.id });
+        warnings.push("ช่องโควต้าในชีทถูกแก้เป็นของลูกค้าอื่นแล้ว จึงไม่ได้ล้างช่อง");
+        continue;
+      }
+      fields.push("client");
+    }
+    if (isOnProcessStatus(slot.status)) fields.push("status");
+    if (slot.booker.trim()) {
+      const name = await userDisplayName(ctx.orgId, r.reservedById);
+      if (name && slot.booker.trim().toLowerCase() === name.toLowerCase()) fields.push("booker");
+    }
+    // ข้อมูลที่คนกรอกและระบบไม่ลบ: ช่องยังนับว่าใช้อยู่ในชีท
+    const kept: string[] = [];
+    if (slot.status.trim() && !fields.includes("status")) kept.push(QUOTA_HEADERS.status);
+    if (slot.remark.trim()) kept.push(QUOTA_HEADERS.remark);
+    if (kept.length) {
+      warnings.push(`ช่องในชีทยังมีข้อมูลที่คนกรอกไว้ (${kept.join(", ")}) ระบบไม่ลบให้ ช่องจึงยังนับว่าใช้อยู่ — ตรวจในชีท`);
+    }
+    const updates = reservationClearUpdates(row.tabTitle, parsed.columns, slot.row, fields);
+    if (!updates.length) {
+      steps.push({ kind: "delete", reservationId: r.id });
+      continue;
+    }
+    const overwrites = findOverwrites(row.tabTitle, parsed.columns, fresh.rows, updates, fresh.formulas);
+    assertOverwritesApproved(releaseOverwritesNeedingApproval(overwrites), deps.confirmOverwrite);
+    steps.push({ kind: "sheet", reservationId: r.id, source, tabTitle: row.tabTitle, updates });
+  }
+  return { steps, warnings };
+}
+
+/**
+ * ทำตามแผนคืนโควต้า — throw QuotaError เมื่อเขียนชีทไม่ผ่าน (ขั้นหลังจากนั้นไม่ถูกทำ) · คืนคำเตือนรวมด้วย " · " (หรือ undefined)
+ * อัปเดตสำเนาของแท็บที่แตะแบบ best effort (พัง = แค่คำเตือน)
+ */
+export async function applyRequestQuotaRelease(ctx: StaffCtx, plan: RequestQuotaRelease, getDeps: () => QuotaDeps): Promise<string | undefined> {
+  const warnings = [...plan.warnings];
+  const touched = new Map<string, { source: SourceRow; tabTitle: string }>();
+  let deps: QuotaDeps | undefined;
+  try {
+    for (const step of plan.steps) {
+      if (step.kind === "sheet") {
+        deps = deps ?? getDeps();
+        await writeCells(step.source, step.updates, deps);
+        touched.set(`${step.source.id}\u0000${step.tabTitle}`, { source: step.source, tabTitle: step.tabTitle });
+        await db(() => prisma.blmQuotaReservation.deleteMany({ where: { id: step.reservationId, organizationId: ctx.orgId } }));
+      } else if (step.kind === "delete") {
+        await db(() => prisma.blmQuotaReservation.deleteMany({ where: { id: step.reservationId, organizationId: ctx.orgId } }));
+      } else {
+        await db(() => prisma.blmQuotaReservation.updateMany({ where: { id: step.reservationId, organizationId: ctx.orgId }, data: { note: step.note } }));
+      }
+    }
+  } finally {
+    // เขียนชีทไปแล้วบางส่วนแล้วขั้นถัดไปพัง: สำเนายังควรตามชีท
+    if (touched.size) {
+      let failed = false;
+      for (const t of Array.from(touched.values())) {
+        try {
+          deps = deps ?? getDeps();
+          await refreshTab(ctx, t.source, t.tabTitle, deps);
+        } catch {
+          failed = true;
+        }
+      }
+      if (failed) warnings.push("คืนโควต้าในชีทแล้ว แต่หน้า Quota ยังไม่อัปเดต — กด ดึงข้อมูลชีท ในหน้า Quota");
+    }
+  }
+  return joinWarnings(...warnings);
+}
+
 export async function updateReservation(
   ctx: StaffCtx, id: string, input: { reservedById?: string; website?: string; projectId?: string; note?: string }, deps?: QuotaDeps,
 ): Promise<QuotaWriteResult> {
   const r = await db(() => prisma.blmQuotaReservation.findFirst({ where: { id, organizationId: ctx.orgId } }));
   if (!r) throw new QuotaError(404, NOT_FOUND);
-  await findLivePackage(ctx.orgId, r.packageId);
+  const { row, source } = await findLivePackage(ctx.orgId, r.packageId);
   const data: Prisma.BlmQuotaReservationUpdateInput = {};
+  let newBooker: string | null = null; // ไม่ null = เปลี่ยนผู้จอง ต้องแก้เซลล์ชื่อผู้จองในชีทด้วย
   if (input.reservedById !== undefined) {
-    await db(() => checkUser(ctx.orgId, cleanText(input.reservedById)));
-    data.reservedById = cleanText(input.reservedById);
+    const reservedById = cleanText(input.reservedById);
+    const name = await db(() => checkUser(ctx.orgId, reservedById));
+    data.reservedById = reservedById;
+    if (reservedById !== r.reservedById) newBooker = name;
   }
   if (input.website !== undefined) data.website = cleanText(input.website, 500);
   if (input.note !== undefined) data.note = cleanText(input.note, 1000);
@@ -929,8 +1279,38 @@ export async function updateReservation(
     data.projectId = p?.id ?? "";
     data.projectName = p?.name ?? "";
   }
+  // เปลี่ยนผู้จอง: เขียนชื่อใหม่ลงชีทก่อน (ชีทเป็นที่เก็บจริง) แล้วค่อยบันทึก DB — เขียนชีทไม่ผ่าน = ไม่บันทึกอะไร
+  let warning: string | undefined;
+  let wrote = false;
+  if (newBooker !== null && deps) {
+    const fresh = await freshTab(source, row.tabTitle, deps);
+    const { parsed, pkg } = await locateOrSync(ctx, source, fresh, row);
+    const slot = pkg.slots[r.slotIndex];
+    const bu = slot ? bookerUpdate(row.tabTitle, parsed.columns, slot.row, newBooker) : null;
+    if (bu && slot) {
+      // ไม่มีหน้ายืนยันในขั้นนี้: เขียนเฉพาะเมื่อเซลล์ว่างหรือยังเป็นชื่อผู้จองคนเดิม — สูตร / ชื่ออื่นที่คนกรอกไว้ ไม่เขียนทับ
+      const formula = findOverwrites(row.tabTitle, parsed.columns, fresh.rows, [bu], fresh.formulas).some((o) => o.oldValue.trim().startsWith("="));
+      const cur = slot.booker.trim();
+      const oldName = cur ? await db(() => userDisplayName(ctx.orgId, r.reservedById)) : "";
+      if (formula) warning = "เซลล์ชื่อผู้จองในชีทเป็นสูตร จึงไม่ได้อัปเดตชื่อผู้จอง — แก้ที่ชีทเอง";
+      else if (cur && cur.toLowerCase() !== oldName.trim().toLowerCase() && cur.toLowerCase() !== newBooker.trim().toLowerCase()) {
+        warning = `ชื่อผู้จองในชีทเป็น "${cur.slice(0, 60)}" ซึ่งไม่ใช่ชื่อผู้จองคนเดิมในระบบ จึงไม่ได้เขียนทับ — แก้ที่ชีทเอง`;
+      } else if (cur.toLowerCase() === newBooker.trim().toLowerCase()) {
+        // ชีทเป็นชื่อใหม่อยู่แล้ว ไม่ต้องเขียน
+      } else {
+        await writeCells(source, [bu], deps);
+        wrote = true;
+      }
+    } else if (slot) {
+      warning = BOOKER_COLUMN_MISSING_MSG;
+    }
+  }
   await db(() => prisma.blmQuotaReservation.update({ where: { id: r.id }, data }));
-  return { view: await loadQuotaView(ctx, deps) };
+  if (wrote && deps) {
+    return finish(ctx, source, row.tabTitle, deps);
+  }
+  const view = await loadQuotaView(ctx, deps);
+  return warning ? { view, warning } : { view };
 }
 
 export async function cancelReservation(ctx: StaffCtx, id: string, deps: QuotaDeps): Promise<QuotaWriteResult> {

@@ -25,6 +25,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const { rows } = await listAttachments(ctx.orgId, ref.id, fresh?.asanaTaskGid ?? null, ctx);
     return NextResponse.json({
       attachments: rows, pushed: sent.pushed, failed: sent.failed, ...(sent.reason ? { reason: sent.reason } : {}),
+      ...(sent.descriptionError ? { descriptionError: sent.descriptionError } : {}),
     });
   } catch (e) {
     return serverError(e);

@@ -169,6 +169,27 @@ export async function getTask(token: string, gid: string): Promise<AsanaTask | n
   }
 }
 
+/** ลบงานใน Asana — 404 (งานไม่อยู่แล้ว) ถือว่าสำเร็จ */
+export async function deleteTask(token: string, gid: string): Promise<void> {
+  try {
+    await call(token, "DELETE", `/tasks/${encodeURIComponent(gid)}`);
+  } catch (e) {
+    if (e instanceof AsanaError && e.status === 404) return;
+    throw e;
+  }
+}
+
+/** Description ของงาน ทั้งแบบข้อความล้วนและแบบ rich text (html_notes ครอบด้วย <body>) — null = ไม่พบงาน */
+export async function getTaskNotes(token: string, gid: string): Promise<{ notes: string; htmlNotes: string } | null> {
+  try {
+    const r = await call(token, "GET", `/tasks/${encodeURIComponent(gid)}?opt_fields=notes,html_notes`);
+    return { notes: String(r?.data?.notes ?? ""), htmlNotes: String(r?.data?.html_notes ?? "") };
+  } catch (e) {
+    if (e instanceof AsanaError && e.status === 404) return null;
+    throw e;
+  }
+}
+
 export async function addComment(token: string, gid: string, text: string): Promise<void> {
   await call(token, "POST", `/tasks/${encodeURIComponent(gid)}/stories`, { text });
 }

@@ -35,6 +35,7 @@ async function main() {
   const stamp = Date.now();
   const orgId = `itest-quota-${stamp}`;
   const userId = `itest-user-${stamp}`;
+  const userId2 = `itest-user2-${stamp}`;
   const port = new FakeSheetsPort();
   const deps = { port, serviceEmail: "svc@example.test" };
   port.addTab(TAB, [
@@ -51,6 +52,7 @@ async function main() {
   try {
     await prisma.organization.create({ data: { id: orgId, name: "itest quota", slug: orgId } });
     await prisma.user.create({ data: { id: userId, email: `${userId}@itest.local`, name: "ผู้ทดสอบ", organizationId: orgId } });
+    await prisma.user.create({ data: { id: userId2, email: `${userId2}@itest.local`, name: "คนใหม่", organizationId: orgId } });
 
     // 1) add source (+pull)
     const added = await q.addSource(ctx, { url: `https://docs.google.com/spreadsheets/d/${sheetId}/edit`, label: "ชีทเทส" }, deps);
@@ -581,6 +583,270 @@ async function main() {
       await prisma.blmRequest.deleteMany({ where: { organizationId: orgId } });
     }
 
+    // 8l) ชื่อผู้จอง / ผูกช่องที่จองไว้ก่อน / ปิดงานลงชีท / คืนโควต้าตอนลบคำขอ — แท็บแยกที่มีคอลัมน์ "ชื่อผู้จอง"
+    {
+      const QT = "Pkg Q";
+      const [cLink, cDate, cBooker, cClient, cStatus, cRemark] = [6, 7, 8, 9, 10, 11];
+      port.addTab(QT, [
+        ["Type", "Website", "Price / Link", "Unit", "Start", "EXP.", "Link URL", "Published Date", "ชื่อผู้จอง", "Clients", "Status", "REMARK"],
+        ["Guest", "q.com", "฿600", 6, "", "", "", "", "", "", "", ""],
+        [], [], [], [], [],
+      ], 8);
+      await q.pullSource(orgId, sourceId, deps);
+      view = await q.loadQuotaView(ctx, deps);
+      const qpkg = () => view.packages.find((p) => p.tabTitle === QT)!;
+      const qid = qpkg().id;
+      const rowOf = (i: number) => qpkg().rowNumber + i;
+      const reload = async () => { await q.pullSource(orgId, sourceId, deps); view = await q.loadQuotaView(ctx, deps); };
+      const wipe = (i: number) => { for (const c of [cLink, cDate, cBooker, cClient, cStatus, cRemark]) port.tab(QT).grid[rowOf(i) - 1][c] = ""; };
+      const ctxQ = { ...ctx, userName: "ผู้ทดสอบ" };
+      const projQ = { id: `itest-projq-${stamp}`, name: "Qcoclient Site", clientName: "Qcoclient" };
+      // โปรเจกต์ต้องมีจริงใน DB — การคืนโควต้า / ปิดงานเทียบ Clients กับชื่อลูกค้าของโปรเจกต์แบบตรงตัว
+      await prisma.blmProject.create({ data: { ...projQ, organizationId: orgId, createdById: userId } });
+      const newRequest = (tx: typeof prisma, targetUrl: string) =>
+        tx.blmRequest.create({ data: { organizationId: orgId, projectId: projQ.id, targetUrl, budgetPeriod: "2026-11", requestedById: userId }, select: { id: true } });
+      /** ส่งคำขอที่ให้ระบบจองช่องว่างให้ (เหมือน route) แล้วเขียนชีท + อัปเดตสำเนา */
+      const bookByRequest = async (targetUrl: string) => {
+        const plan = await q.planRequestQuota(ctxQ, { packageId: qid, project: projQ, website: "" }, deps);
+        const made = await prisma.$transaction(async (tx) => {
+          const r = await newRequest(tx as unknown as typeof prisma, targetUrl);
+          await q.claimRequestQuota(tx, ctxQ, plan, { id: r.id, targetUrl });
+          return r;
+        });
+        await q.writeRequestQuota(plan, deps);
+        await q.refreshRequestQuota(ctxQ, plan, deps);
+        view = await q.loadQuotaView(ctx, deps);
+        return { id: made.id, slot: plan.slotIndex, row: rowOf(plan.slotIndex) };
+      };
+      const resOf = (requestId: string) => prisma.blmQuotaReservation.findMany({ where: { organizationId: orgId, note: { startsWith: `[คำขอ ${requestId}]` } } });
+
+      // (a) ชื่อผู้จองถูกเขียนตอนจอง และถูกล้างตอนยกเลิก ; แท็บที่ไม่มีคอลัมน์นี้ได้คำเตือน ไม่ล้มเหลว
+      const made = await q.createReservation(ctx, { packageId: qid, reservedById: userId, client: "Qcoclient" }, deps);
+      view = made.view;
+      assert.equal(made.warning, undefined);
+      assert.equal(port.cell(QT, rowOf(0), cBooker), "ผู้ทดสอบ");
+      assert.equal(port.cell(QT, rowOf(0), cClient), "Qcoclient");
+      assert.equal(qpkg().slots[0].booker, "ผู้ทดสอบ");
+      const noCol = await q.createReservation(ctx, { packageId: idA, reservedById: userId, client: "NoBooker" }, deps);
+      assert.ok(noCol.warning?.includes("ชื่อผู้จอง"));
+      await confirmed(deps, (d) => q.cancelReservation(ctx, noCol.view.packages.find((p) => p.id === idA)!.slots.find((x) => x.client === "NoBooker")!.reservation!.id, d));
+      const rid = qpkg().slots[0].reservation!.id;
+      view = (await confirmed(deps, (d) => q.cancelReservation(ctx, rid, d))).view;
+      for (const c of [cBooker, cClient, cStatus]) assert.ok(!port.cell(QT, rowOf(0), c));
+      assert.equal(qpkg().slots[0].reservation, null);
+      ok("booker name written on reservation and cleared on cancel; a sheet without the column only warns");
+
+      // (b) ลบคำขอที่ระบบจองให้: ล้างเฉพาะ Clients / Status / ชื่อผู้จอง แล้วลบแถวจอง
+      {
+        const r1 = await bookByRequest("https://q.test/1");
+        assert.equal(port.cell(QT, r1.row, cBooker), "ผู้ทดสอบ");
+        assert.equal(port.cell(QT, r1.row, cStatus), "On Process");
+        const w0 = port.writes.length;
+        const rel = await q.planRequestQuotaRelease(ctxQ, r1.id, () => deps);
+        assert.equal(port.writes.length, w0); // วางแผนอย่างเดียว
+        assert.equal((await resOf(r1.id)).length, 1);
+        assert.equal(await q.applyRequestQuotaRelease(ctxQ, rel, () => deps), undefined);
+        for (const c of [cBooker, cClient, cStatus]) assert.ok(!port.cell(QT, r1.row, c));
+        assert.equal((await resOf(r1.id)).length, 0);
+        view = await q.loadQuotaView(ctx, deps);
+        assert.equal(qpkg().slots[r1.slot].used, false);
+        ok("request deleted: the slot the system booked is cleared (cells + reservation row)");
+
+        // REMARK ที่คนพิมพ์ไว้ไม่ถูกลบ ช่องยังนับว่าใช้อยู่ + คำเตือน
+        const r2 = await bookByRequest("https://q.test/2");
+        port.tab(QT).grid[r2.row - 1][cRemark] = "รอลูกค้าอนุมัติ";
+        const rel2 = await q.planRequestQuotaRelease(ctxQ, r2.id, () => deps);
+        const warn2 = await q.applyRequestQuotaRelease(ctxQ, rel2, () => deps);
+        assert.equal(port.cell(QT, r2.row, cRemark), "รอลูกค้าอนุมัติ");
+        for (const c of [cBooker, cClient, cStatus]) assert.ok(!port.cell(QT, r2.row, c));
+        assert.ok(warn2?.includes("REMARK"));
+        assert.equal((await resOf(r2.id)).length, 0);
+        wipe(r2.slot);
+
+        // ช่องที่คนเปลี่ยน Clients เป็นลูกค้าอื่น: ไม่แตะชีท ลบแค่แถวจอง
+        const r3 = await bookByRequest("https://q.test/3");
+        port.tab(QT).grid[r3.row - 1][cClient] = "Other Corp";
+        const w1 = port.writes.length;
+        const rel3 = await q.planRequestQuotaRelease(ctxQ, r3.id, () => deps);
+        const warn3 = await q.applyRequestQuotaRelease(ctxQ, rel3, () => deps);
+        assert.equal(port.writes.length, w1);
+        assert.equal(port.cell(QT, r3.row, cClient), "Other Corp");
+        assert.equal(port.cell(QT, r3.row, cStatus), "On Process");
+        assert.equal(warn3, "ช่องโควต้าในชีทถูกแก้เป็นของลูกค้าอื่นแล้ว จึงไม่ได้ล้างช่อง");
+        assert.equal((await resOf(r3.id)).length, 0);
+        wipe(r3.slot);
+
+        // Status อื่นนอกจาก On Process และชื่อผู้จองที่คนแก้ ไม่ถูกลบ
+        const r3b = await bookByRequest("https://q.test/3b");
+        port.tab(QT).grid[r3b.row - 1][cStatus] = "Waiting";
+        port.tab(QT).grid[r3b.row - 1][cBooker] = "คนอื่น";
+        const warn3b = await q.applyRequestQuotaRelease(ctxQ, await q.planRequestQuotaRelease(ctxQ, r3b.id, () => deps), () => deps);
+        assert.equal(port.cell(QT, r3b.row, cStatus), "Waiting");
+        assert.equal(port.cell(QT, r3b.row, cBooker), "คนอื่น");
+        assert.ok(!port.cell(QT, r3b.row, cClient));
+        assert.ok(warn3b?.includes("Status"));
+        wipe(r3b.slot);
+
+        // Clients ที่แค่คล้ายชื่อโปรเจกต์ (ไม่ตรงทั้งคำ) ถือว่าคนแก้เอง — ไม่ล้างช่อง ไม่เขียนชีท
+        const r3c = await bookByRequest("https://q.test/3c");
+        port.tab(QT).grid[r3c.row - 1][cClient] = "Qcoclient Thailand";
+        const w1c = port.writes.length;
+        const warn3c = await q.applyRequestQuotaRelease(ctxQ, await q.planRequestQuotaRelease(ctxQ, r3c.id, () => deps), () => deps);
+        assert.equal(port.writes.length, w1c);
+        assert.equal(port.cell(QT, r3c.row, cClient), "Qcoclient Thailand");
+        assert.equal(port.cell(QT, r3c.row, cStatus), "On Process");
+        assert.equal(warn3c, "ช่องโควต้าในชีทถูกแก้เป็นของลูกค้าอื่นแล้ว จึงไม่ได้ล้างช่อง");
+        assert.equal((await resOf(r3c.id)).length, 0);
+        wipe(r3c.slot);
+        ok("release keeps what people typed (REMARK, other Status, other booker) and leaves a slot given to another client untouched, even a similar client name");
+
+        // (d) ปิดงาน: ลิงก์ + Status + Published Date ลงชีท ; ช่องที่ลงแล้วถูกลบคำขอ = ไม่คืนโควต้า
+        const r4 = await bookByRequest("https://q.test/4");
+        assert.equal(await q.publishRequestQuota(ctxQ, r4.id, "https://live.test/p4", () => deps), undefined);
+        assert.equal(port.cell(QT, r4.row, cLink), "https://live.test/p4");
+        assert.equal(port.cell(QT, r4.row, cStatus), "Published");
+        assert.ok(String(port.cell(QT, r4.row, cDate) ?? "").length > 0);
+        view = await q.loadQuotaView(ctx, deps);
+        assert.equal(qpkg().slots[r4.slot].published, true);
+        assert.equal(await q.publishRequestQuota(ctxQ, "no-such-request", "https://live.test/x", () => { throw new Error("no sheet call expected"); }), undefined);
+        const w2 = port.writes.length;
+        const warn4 = await q.applyRequestQuotaRelease(ctxQ, await q.planRequestQuotaRelease(ctxQ, r4.id, () => deps), () => deps);
+        assert.equal(warn4, "ช่องโควต้ามีลิงก์งานแล้ว จึงไม่ได้คืนโควต้า");
+        assert.equal(port.writes.length, w2);
+        const kept = await prisma.blmQuotaReservation.findMany({ where: { organizationId: orgId, packageId: qid, slotIndex: r4.slot } });
+        assert.equal(kept.length, 1);
+        assert.ok(!kept[0].note.includes("[คำขอ"));
+        ok("mark complete writes Link URL + Status + Published Date; a published slot is not released");
+
+        // ช่องที่มีลิงก์อื่นอยู่ก่อน: ไม่เขียนทับ คืนคำเตือน ไม่ throw
+        const r5 = await bookByRequest("https://q.test/5");
+        port.tab(QT).grid[r5.row - 1][cLink] = "http://other.test/a";
+        const warn5 = await q.publishRequestQuota(ctxQ, r5.id, "https://live.test/p5", () => deps);
+        assert.ok(warn5?.startsWith("อัปเดตชีทโควต้าไม่ครบ:") && warn5.includes("Link URL มีลิงก์อื่นอยู่แล้ว"));
+        assert.equal(port.cell(QT, r5.row, cLink), "http://other.test/a");
+        assert.notEqual(port.cell(QT, r5.row, cStatus), "Published");
+        port.failReads = { code: 500, message: "boom" };
+        const warn5b = await q.publishRequestQuota(ctxQ, r5.id, "https://live.test/p5", () => deps);
+        port.failReads = null;
+        assert.ok(warn5b?.startsWith("อัปเดตชีทโควต้าไม่สำเร็จ:") && warn5b.endsWith("แก้ที่หน้า Quota เอง"));
+        ok("publish refuses to replace another link (warning), and never throws on a sheet error");
+
+        // ปิดงาน: ช่องที่คนเปลี่ยนเป็นลูกค้าอื่น หรือช่องที่ถูกล้างไปแล้ว — ไม่เขียนอะไรลงชีทเลย
+        const r6 = await bookByRequest("https://q.test/6");
+        port.tab(QT).grid[r6.row - 1][cClient] = "Other Corp";
+        const w3 = port.writes.length;
+        const warn6 = await q.publishRequestQuota(ctxQ, r6.id, "https://live.test/p6", () => deps);
+        assert.ok(warn6?.includes('"Other Corp"') && warn6.includes("ไม่ตรงกับโปรเจกต์ของคำขอ"), String(warn6));
+        assert.equal(port.writes.length, w3);
+        assert.ok(!port.cell(QT, r6.row, cLink));
+        assert.equal(port.cell(QT, r6.row, cStatus), "On Process");
+        wipe(r6.slot);
+        const warn6b = await q.publishRequestQuota(ctxQ, r6.id, "https://live.test/p6", () => deps);
+        assert.ok(warn6b?.includes("ในชีทว่างอยู่"), String(warn6b));
+        assert.equal(port.writes.length, w3);
+        for (const c of [cLink, cDate, cStatus]) assert.ok(!port.cell(QT, r6.row, c));
+        await q.applyRequestQuotaRelease(ctxQ, await q.planRequestQuotaRelease(ctxQ, r6.id, () => deps), () => deps);
+        assert.equal((await resOf(r6.id)).length, 0);
+        ok("publish writes nothing into a slot that now belongs to another client or was wiped");
+
+        // เปลี่ยนผู้จอง: ชื่อที่คนพิมพ์เองในชีทไม่ถูกเขียนทับ ; เซลล์ว่างหรือยังเป็นชื่อผู้จองคนเดิม = เขียนชื่อใหม่
+        await reload();
+        const reservedBefore = new Set(qpkg().slots.filter((x) => x.reservation).map((x) => x.index));
+        view = (await q.createReservation(ctx, { packageId: qid, reservedById: userId, client: "Qcoclient" }, deps)).view;
+        const bs = qpkg().slots.find((x) => x.reservation && !reservedBefore.has(x.index))!;
+        const [bRow, bid] = [rowOf(bs.index), bs.reservation!.id];
+        assert.equal(port.cell(QT, bRow, cBooker), "ผู้ทดสอบ");
+        port.tab(QT).grid[bRow - 1][cBooker] = "คนพิมพ์เอง";
+        const w4 = port.writes.length;
+        const ch1 = await q.updateReservation(ctx, bid, { reservedById: userId2 }, deps);
+        assert.ok(ch1.warning?.includes("ไม่ใช่ชื่อผู้จองคนเดิมในระบบ"), String(ch1.warning));
+        assert.equal(port.writes.length, w4);
+        assert.equal(port.cell(QT, bRow, cBooker), "คนพิมพ์เอง");
+        assert.equal((await prisma.blmQuotaReservation.findUnique({ where: { id: bid } }))?.reservedById, userId2);
+        port.tab(QT).grid[bRow - 1][cBooker] = "";
+        const ch2 = await q.updateReservation(ctx, bid, { reservedById: userId }, deps);
+        assert.equal(ch2.warning, undefined);
+        assert.equal(port.cell(QT, bRow, cBooker), "ผู้ทดสอบ");
+        const ch3 = await q.updateReservation(ctx, bid, { reservedById: userId2 }, deps);
+        assert.equal(ch3.warning, undefined);
+        assert.equal(port.cell(QT, bRow, cBooker), "คนใหม่");
+        const w5 = port.writes.length;
+        const ch4 = await q.updateReservation(ctx, bid, { reservedById: userId2, note: "same booker" }, deps);
+        assert.equal(ch4.warning, undefined);
+        assert.equal(port.writes.length, w5);
+        view = (await confirmed(deps, (d) => q.cancelReservation(ctx, bid, d))).view;
+        for (const c of [cBooker, cClient, cStatus]) assert.ok(!port.cell(QT, bRow, c));
+        ok("changing the booker never replaces a name a person typed; blank or the old booker's name is replaced");
+        await reload();
+      }
+
+      // (c) ผูกช่องที่จองไว้ก่อนกับคำขอ — ไม่เขียนชีท ; ลบคำขอ = คืนสภาพเดิม ไม่แตะชีท
+      {
+        const free = qpkg().slots.filter((x) => !x.used && !x.reservation).map((x) => x.index);
+        assert.ok(free.length >= 2, "package Q needs two free slots here");
+        const [iRes, iSheet] = free;
+        const setBooked = (i: number) => { port.tab(QT).grid[rowOf(i) - 1][cClient] = "Qcoclient"; port.tab(QT).grid[rowOf(i) - 1][cStatus] = "On Process"; };
+        setBooked(iRes);
+        setBooked(iSheet);
+        await prisma.blmQuotaReservation.create({
+          data: { organizationId: orgId, packageId: qid, slotIndex: iRes, reservedById: userId, website: "q.com", projectId: projQ.id, projectName: projQ.name, note: "ต้นฉบับ", createdById: userId },
+        });
+        await reload();
+        const w0 = port.writes.length;
+        const link = await q.planRequestSlotLink(ctxQ, { packageId: qid, slotIndex: iRes, project: projQ });
+        assert.equal(link.kind, "reserved");
+        assert.ok(link.reservationId);
+        const linkS = await q.planRequestSlotLink(ctxQ, { packageId: qid, slotIndex: iSheet, project: projQ });
+        assert.equal(linkS.kind, "sheet");
+        assert.equal(linkS.reservationId, null);
+        await assert.rejects(() => q.planRequestSlotLink(ctxQ, { packageId: qid, slotIndex: 0, project: projQ }), (e) => e instanceof q.QuotaError && e.status === 400);
+        await assert.rejects(() => q.planRequestSlotLink(ctxQ, { packageId: "nope", slotIndex: 0, project: projQ }), (e) => e instanceof q.QuotaError && e.status === 404);
+
+        const claim = (l: typeof link, targetUrl: string) =>
+          prisma.$transaction(async (tx) => {
+            const r = await newRequest(tx as unknown as typeof prisma, targetUrl);
+            await q.claimRequestSlotLink(tx, ctxQ, l, { id: r.id, targetUrl }, projQ);
+            return r;
+          });
+        const rReq = await claim(link, "https://q.test/res");
+        const sReq = await claim(linkS, "https://q.test/sheet");
+        const { requestLinkKind } = await import("./quota-request");
+        const rRow = (await resOf(rReq.id))[0];
+        const sRow = (await resOf(sReq.id))[0];
+        assert.equal(rRow.note, `[คำขอ ${rReq.id}] [จองไว้ก่อน] ต้นฉบับ`);
+        assert.equal(requestLinkKind(rRow.note), "reserved");
+        assert.equal(sRow.note, `[คำขอ ${sReq.id}] [จองจากชีท] https://q.test/sheet`);
+        assert.equal(sRow.projectId, projQ.id);
+        assert.equal(sRow.reservedById, userId);
+        assert.equal(port.writes.length, w0);
+        // ช่องที่ถูกผูกแล้วผูกซ้ำไม่ได้ (ทั้งตอนวางแผน และตอน claim ที่วางแผนไว้ก่อน)
+        for (const i of [iRes, iSheet]) {
+          await assert.rejects(() => q.planRequestSlotLink(ctxQ, { packageId: qid, slotIndex: i, project: projQ }), (e) => e instanceof q.QuotaError && e.status === 409);
+        }
+        for (const l of [link, linkS]) {
+          const lost = await claim(l, "https://q.test/late").then(() => null, (e: unknown) => q.requestQuotaClaimError(e));
+          assert.ok(lost instanceof q.QuotaError && lost.status === 409 && lost.message === "ช่องนี้เพิ่งถูกจอง — โหลดใหม่แล้วลองอีกครั้ง");
+        }
+        assert.equal(await prisma.blmRequest.count({ where: { organizationId: orgId, targetUrl: "https://q.test/late" } }), 0);
+        // ลบคำขอ: ช่องที่จองไว้ก่อนกลับเป็นของเดิม ช่องที่จองจากชีทเหลือแต่ในชีท — ไม่เรียกชีทเลย
+        let sheetCalls = 0;
+        const noSheet = () => { sheetCalls++; return deps; };
+        assert.equal(await q.applyRequestQuotaRelease(ctxQ, await q.planRequestQuotaRelease(ctxQ, rReq.id, noSheet), noSheet), undefined);
+        assert.equal(await q.applyRequestQuotaRelease(ctxQ, await q.planRequestQuotaRelease(ctxQ, sReq.id, noSheet), noSheet), undefined);
+        assert.equal(sheetCalls, 0);
+        assert.equal(port.writes.length, w0);
+        assert.equal((await prisma.blmQuotaReservation.findUnique({ where: { id: rRow.id } }))?.note, "ต้นฉบับ");
+        assert.equal(await prisma.blmQuotaReservation.count({ where: { id: sRow.id } }), 0);
+        assert.equal(port.cell(QT, rowOf(iRes), cClient), "Qcoclient");
+        assert.equal(port.cell(QT, rowOf(iSheet), cClient), "Qcoclient");
+        await reload();
+        assert.equal((await q.planRequestSlotLink(ctxQ, { packageId: qid, slotIndex: iRes, project: projQ })).kind, "reserved");
+        assert.equal((await q.planRequestSlotLink(ctxQ, { packageId: qid, slotIndex: iSheet, project: projQ })).kind, "sheet");
+        ok("pre-booked slots link to a request without touching the sheet and go back when the request is deleted");
+      }
+      await prisma.blmRequest.deleteMany({ where: { organizationId: orgId } });
+    }
+
     // 9) pull failure keeps cache + records lastError
     const before = await prisma.blmQuotaPackage.count({ where: { organizationId: orgId } });
     const real = port.getSpreadsheet.bind(port);
@@ -604,10 +870,11 @@ async function main() {
     console.log(`\n${n} passed`);
   } finally {
     await prisma.blmRequest.deleteMany({ where: { organizationId: orgId } }).catch(() => {});
+    await prisma.blmProject.deleteMany({ where: { organizationId: orgId } }).catch(() => {});
     await prisma.blmQuotaReservation.deleteMany({ where: { organizationId: orgId } }).catch(() => {});
     await prisma.blmQuotaPackage.deleteMany({ where: { organizationId: orgId } }).catch(() => {});
     await prisma.blmSheetSource.deleteMany({ where: { organizationId: orgId } }).catch(() => {});
-    await prisma.user.deleteMany({ where: { id: userId } }).catch(() => {});
+    await prisma.user.deleteMany({ where: { id: { in: [userId, userId2] } } }).catch(() => {});
     await prisma.organization.deleteMany({ where: { id: orgId } }).catch(() => {});
     await prisma.$disconnect();
   }

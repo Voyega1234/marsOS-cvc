@@ -1,7 +1,7 @@
 /** ซิงก์ Asana อัตโนมัติ (เซิร์ฟเวอร์เท่านั้น) — ทุกฟังก์ชันไม่ throw ออกไปหาผู้เรียก */
 import { prisma } from "@/lib/prisma";
 import {
-  addComment, createTask, getTask, listProjectTasks, resolveToken, updateTask, type AsanaTask,
+  AsanaError, addComment, createTask, deleteTask, getTask, listProjectTasks, resolveToken, updateTask, type AsanaTask,
 } from "./asana";
 import { decideAsanaApply } from "./asana-apply";
 import { findProject, isMissingTable } from "./projects";
@@ -91,13 +91,18 @@ export async function ensureAsanaTask(orgId: string, requestId: string): Promise
   }
 }
 
-export async function pushRequestChange(orgId: string, requestId: string, note: string): Promise<void> {
+/** ผลของการส่งการเปลี่ยนแปลงไป Asana — ผู้เรียกที่ไม่สนใจผลไม่ต้องอ่านค่า */
+export type PushChangeResult =
+  | { ok: true }
+  | { ok: false; reason: "no_token" | "no_task" | "task_gone" | "error"; message: string };
+
+export async function pushRequestChange(orgId: string, requestId: string, note: string): Promise<PushChangeResult> {
   try {
     const config = await getConfig(orgId);
     const token = resolveToken(config);
-    if (!config || !token) return;
     const req = await prisma.blmRequest.findFirst({ where: { id: requestId, organizationId: orgId } });
-    if (!req || !req.asanaTaskGid) return;
+    if (!req || !req.asanaTaskGid) return { ok: false, reason: "no_task", message: "คำขอนี้ไม่มีงานใน Asana" };
+    if (!config || !token) return { ok: false, reason: "no_token", message: "ยังไม่ได้เชื่อมต่อ Asana" };
     try {
       const remote = await getTask(token, req.asanaTaskGid);
       if (!remote) {
@@ -106,7 +111,7 @@ export async function pushRequestChange(orgId: string, requestId: string, note: 
           data: { asanaTaskGid: null, asanaTaskUrl: "", asanaSyncError: "งานถูกลบใน Asana" },
         });
         await markSheetDirty(orgId);
-        return;
+        return { ok: false, reason: "task_gone", message: "งานถูกลบใน Asana" };
       }
       const fields: Record<string, unknown> = {};
       const due = fmtDue(req.dueDate);
@@ -137,21 +142,44 @@ export async function pushRequestChange(orgId: string, requestId: string, note: 
           } else throw e;
         }
       }
+      // จดสถานะเสร็จ/เปิดงานทันทีที่ Asana รับแล้ว — คอมเมนต์ที่ส่งไม่ผ่านต้องไม่ทำให้สถานะในระบบค้างผิด
+      if ("completed" in fields) {
+        await prisma.blmRequest.update({ where: { id: req.id }, data: { asanaCompleted: shouldComplete, asanaSyncedAt: new Date() } });
+        await markSheetDirty(orgId);
+      }
       if (note) await addComment(token, req.asanaTaskGid, note);
-      await prisma.blmRequest.update({
-        where: { id: req.id },
-        data: {
-          asanaSyncedAt: new Date(), asanaSyncError: "",
-          ...("completed" in fields ? { asanaCompleted: shouldComplete } : {}),
-        },
-      });
-      if ("completed" in fields) await markSheetDirty(orgId);
+      await prisma.blmRequest.update({ where: { id: req.id }, data: { asanaSyncedAt: new Date(), asanaSyncError: "" } });
       if (humanCompleted) await applyAsanaTask(orgId, remote);
+      return { ok: true };
     } catch (e) {
       await prisma.blmRequest.update({ where: { id: req.id }, data: { asanaSyncError: shortErr(e) } }).catch(() => {});
+      return { ok: false, reason: "error", message: shortErr(e) };
     }
-  } catch {
-    /* ไม่ throw */
+  } catch (e) {
+    return { ok: false, reason: "error", message: shortErr(e) }; /* ไม่ throw */
+  }
+}
+
+/** Deletes the request's Asana task. ok when there is no task, or the task is already gone. transient = worth retrying (network / timeout, 429, 5xx). */
+export async function deleteRequestTask(
+  orgId: string,
+  requestId: string,
+): Promise<{ ok: true } | { ok: false; transient: boolean; message: string }> {
+  try {
+    const config = await getConfig(orgId);
+    const token = resolveToken(config);
+    if (!config || !token) return { ok: false, transient: false, message: "ยังไม่ได้เชื่อมต่อ Asana" };
+    const req = await prisma.blmRequest.findFirst({ where: { id: requestId, organizationId: orgId } });
+    if (!req || !req.asanaTaskGid) return { ok: true };
+    try {
+      await deleteTask(token, req.asanaTaskGid); // 404 = งานหายไปแล้ว นับว่าสำเร็จ
+      return { ok: true };
+    } catch (e) {
+      const transient = e instanceof AsanaError && (e.status === 0 || e.status === 429 || e.status >= 500);
+      return { ok: false, transient, message: shortErr(e) };
+    }
+  } catch (e) {
+    return { ok: false, transient: false, message: shortErr(e) };
   }
 }
 

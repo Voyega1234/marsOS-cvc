@@ -220,22 +220,38 @@ function normHeader(v: unknown): string {
 
 const HEADER_TESTS: Array<[QuotaField, (h: string) => boolean]> = [
   ["price", (h) => h.includes("price") || h.includes("ราคา")],
-  ["linkUrl", (h) => h.includes("url") || h === "link" || h === "links" || h === "ลิงก์"],
+  // เข้มงวด: ต้องเป็น "Link URL" หรือ "Link" เฉย ๆ — หัว "URL" เฉย ๆ ไม่เข้าตรงนี้ (ดูข้อ a/b หลังลูปหลัก)
+  ["linkUrl", (h) => (h.includes("link") && h.includes("url")) || h === "link" || h === "links" || h === "ลิงก์"],
   [
     "publishedDate",
     (h) => (h.includes("publish") && h.includes("date")) || h === "date" || h === "publisheddate" || h === "วันที่ลง",
   ],
+  // ต้องอยู่ก่อน client — "ชื่อผู้จอง" ต้องไม่ถูกมองเป็นคอลัมน์ลูกค้า
+  ["booker", (h) => h.includes("ผู้จอง") || h.includes("booker") || h.includes("bookedby") || h.includes("reservedby")],
   ["client", (h) => h.startsWith("client") || h === "ลูกค้า"],
   ["status", (h) => h.includes("status") || h.includes("สถานะ")],
   ["remark", (h) => h.startsWith("remark") || h.startsWith("note") || h === "หมายเหตุ"],
   ["expire", (h) => h.startsWith("exp") || h.includes("หมดอายุ")],
   ["start", (h) => h.startsWith("start") || h === "เริ่ม"],
   ["unit", (h) => h.startsWith("unit") || h === "qty" || h === "จำนวน"],
-  ["website", (h) => h.includes("web") || h.includes("site")],
+  ["website", (h) => h.includes("web") || h.includes("site") || h.includes("vendor")],
   ["type", (h) => h === "type" || h === "ประเภท"],
 ];
 
-/** หาแถวหัวตารางใน 10 แถวแรก (headerRow เริ่มที่ 1) — ต้องเจออย่างน้อย 6 จาก 11 ช่อง */
+/** หัวคอลัมน์ URL ของเว็บ (หลัง normHeader) — ต้องตรงพอดี ไม่ใช้การมีคำอยู่ในหัว */
+const SITE_URL_HEADERS = new Set([
+  "url", "siteurl", "websiteurl", "weburl", "website", "web", "site", "domain", "domainname",
+  "โดเมน", "เว็บ", "เว็บไซต์", "urlเว็บ", "urlเว็บไซต์", "ลิงก์เว็บ", "ลิงก์เว็บไซต์",
+]);
+
+/**
+ * หาแถวหัวตารางใน 10 แถวแรก (headerRow เริ่มที่ 1) — ต้องเจออย่างน้อย 6 จาก 11 ช่องเดิม (booker / siteUrl ไม่นับ)
+ * หลังลูปหลักของแถวที่เป็นตัวเลือก:
+ *   a) ยังไม่เจอ linkUrl และมีคอลัมน์ว่างเดียวที่หัวมีคำว่า "url" = คอลัมน์นั้นคือ linkUrl (ชีทเก่าที่หัวคอลัมน์ลิงก์เขียนแค่ "URL")
+ *      มีหลายคอลัมน์ = คอลัมน์แรกที่หัวไม่ใช่ชื่อใน SITE_URL_HEADERS คือ linkUrl (ทุกหัวอยู่ในชุดนั้น = คอลัมน์แรก)
+ *   b) มี linkUrl แล้ว (เจอตรง ๆ หรือจากข้อ a) = คอลัมน์แรกที่ยังว่างและหัวตรงกับชื่อใน SITE_URL_HEADERS พอดีคือ siteUrl (URL ของเว็บ)
+ * siteUrl เป็นช่องของแพ็กเกจ (ค่าในคอลัมน์นี้เริ่มแพ็กเกจใหม่) จึงรับเฉพาะหัวที่ตรงชื่อพอดี — หัวอย่าง "Domain Authority" / "Website traffic" ต้องไม่เข้า
+ */
 export function findQuotaHeader(rows: unknown[][]): { headerRow: number; columns: QuotaColumns } | null {
   const limit = Math.min(rows.length, 10);
   for (let r = 0; r < limit; r++) {
@@ -254,7 +270,23 @@ export function findQuotaHeader(rows: unknown[][]): { headerRow: number; columns
         }
       }
     }
-    if (Object.keys(columns).length >= 6) return { headerRow: r + 1, columns };
+    const free = (test: (h: string) => boolean): number[] =>
+      heads.map((h, i) => (!taken.has(i) && h !== "" && test(h) ? i : -1)).filter((i) => i >= 0);
+    if (columns.linkUrl === undefined) {
+      // หลายคอลัมน์มีคำว่า url: คอลัมน์ลิงก์งานคือคอลัมน์แรกที่หัวไม่ใช่ชื่อ URL ของเว็บ
+      const urls = free((h) => h.includes("url"));
+      const link = urls.length > 1 ? urls.find((i) => !SITE_URL_HEADERS.has(heads[i])) ?? urls[0] : urls[0];
+      if (link !== undefined) {
+        columns.linkUrl = link;
+        taken.add(link);
+      }
+    }
+    if (columns.linkUrl !== undefined) {
+      const site = free((h) => SITE_URL_HEADERS.has(h));
+      if (site.length) columns.siteUrl = site[0];
+    }
+    const matched = Object.keys(columns).filter((k) => k !== "booker" && k !== "siteUrl").length;
+    if (matched >= 6) return { headerRow: r + 1, columns };
   }
   return null;
 }
@@ -264,6 +296,7 @@ export function findQuotaHeader(rows: unknown[][]): { headerRow: number; columns
 function buildSlot(row: unknown[] | undefined, columns: QuotaColumns, index: number, sheetRow: number): ParsedSlot {
   const linkUrl = cellText(cellAt(row, columns.linkUrl));
   const pub = parseSheetDate(cellAt(row, columns.publishedDate));
+  const booker = cellText(cellAt(row, columns.booker));
   const client = cellText(cellAt(row, columns.client));
   const status = cellText(cellAt(row, columns.status));
   const remark = cellText(cellAt(row, columns.remark));
@@ -274,6 +307,7 @@ function buildSlot(row: unknown[] | undefined, columns: QuotaColumns, index: num
     linkUrl,
     publishedDate: pub.iso,
     publishedText: pub.text,
+    booker,
     client,
     status,
     remark,
@@ -343,9 +377,27 @@ export function parseQuotaTab(tabTitle: string, rows: unknown[][]): ParsedTab | 
     }
 
     const web = parseWebsiteText(isImplicitPkg ? undefined : cellAt(first, columns.website));
+    const siteUrl = isImplicitPkg ? "" : cellText(cellAt(first, columns.siteUrl));
+    let vendorName = web.vendorName;
+    let websites = web.websites;
+    if (siteUrl !== "") {
+      // มีคอลัมน์ URL: โดเมนมาจากช่อง URL ส่วนชื่อ vendor มาจากช่อง Website
+      websites = siteUrl.split(/\r\n|\r|\n/).map((l) => l.trim()).filter((l) => l !== "");
+      vendorName = web.vendorName || web.text.split(/\r\n|\r|\n/).map((l) => l.trim()).find((l) => l !== "") || "";
+    }
     const price = parsePriceText(isImplicitPkg ? undefined : cellAt(first, columns.price), units);
-    const start = parseSheetDate(isImplicitPkg ? undefined : cellAt(first, columns.start));
-    const expire = parseSheetDate(isImplicitPkg ? undefined : cellAt(first, columns.expire));
+    let start = parseSheetDate(isImplicitPkg ? undefined : cellAt(first, columns.start));
+    let expire = parseSheetDate(isImplicitPkg ? undefined : cellAt(first, columns.expire));
+    let type = isImplicitPkg ? "" : cellText(cellAt(first, columns.type));
+    // ชีทที่คนรวมเซลล์ vendor คลุมหลายบล็อก URL: บล็อกที่ช่อง Website ว่างแต่มี URL สืบค่าจากแพ็กเกจก่อนหน้า
+    // (websiteText ยังเป็นข้อความดิบของช่อง = ว่าง)
+    if (!isImplicitPkg && web.text === "" && siteUrl !== "" && packages.length > (hasImplicit ? 1 : 0)) {
+      const prev = packages[packages.length - 1];
+      vendorName = prev.vendorName;
+      if (type === "") type = prev.type;
+      if (start.text === "") start = { iso: prev.startDate, text: prev.startText };
+      if (expire.text === "") expire = { iso: prev.expireDate, text: prev.expireText };
+    }
     const ordinal = p + 1;
     packages.push({
       ordinal,
@@ -353,10 +405,11 @@ export function parseQuotaTab(tabTitle: string, rows: unknown[][]): ParsedTab | 
       tabTitle,
       rowNumber: headerRow + 1 + s,
       rowCount,
-      type: isImplicitPkg ? "" : cellText(cellAt(first, columns.type)),
+      type,
       websiteText: web.text,
-      vendorName: web.vendorName,
-      websites: web.websites,
+      siteUrl,
+      vendorName,
+      websites,
       priceText: price.text,
       totalPrice: price.totalPrice,
       pricePerLink: price.pricePerLink,

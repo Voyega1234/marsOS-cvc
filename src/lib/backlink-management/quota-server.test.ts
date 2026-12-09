@@ -6,7 +6,10 @@ import {
   readSlotInput, reservationClearUpdates, slotUpdates, standardHeaderUpdate, mergePackageRequests, isBlankGrid,
   findOverwrites, assertOverwritesApproved, readConfirmOverwrite,
   MERGE_SKIPPED_MSG, blockLastRow, matchPackages, packageCellsHaveData, packageFingerprint,
+  BOOKER_COLUMN_MISSING_MSG, bookerUpdate, publishSlotUpdates, publishedStatusSpelling, releaseOverwritesNeedingApproval,
+  type CellUpdate,
 } from "./quota-write";
+import { QUOTA_FIELD_ORDER, QUOTA_HEADERS, type QuotaColumns, type QuotaOverwrite } from "./quota-types";
 import { FakeSheetsPort, FAKE_HEADER } from "./quota-fake-port";
 
 let n = 0;
@@ -77,9 +80,13 @@ async function main() {
     assert.equal(newPackageStartRow(parsed.headerRow, parsed.packages), 7);
     assert.equal(newPackageStartRow(1, []), 2);
     const h = standardHeaderUpdate(TAB);
-    assert.equal(h.update.range, "'Pkg A'!A1:K1");
-    assert.equal(h.update.values[0][5], "EXP.");
-    assert.equal(h.columns.remark, 10);
+    assert.equal(h.update.range, "'Pkg A'!A1:M1");
+    assert.equal(h.update.values[0][6], "EXP.");
+    assert.equal(h.columns.remark, 12);
+    assert.equal(h.columns.siteUrl, 2);
+    assert.equal(h.columns.booker, 9);
+    assert.deepEqual(h.update.values[0], ["Type", "Website", "URL", "Price / Link", "Unit", "Start", "EXP.", "Link URL", "Published Date", "ชื่อผู้จอง", "Clients", "Status", "REMARK"]);
+    assert.equal(QUOTA_FIELD_ORDER.length, 13);
     assert.ok(isBlankGrid([[], ["", null]]));
     assert.ok(!isBlankGrid([[], ["x"]]));
   });
@@ -366,6 +373,145 @@ async function main() {
     const m = matchPackages([{ key: pkg.key, fingerprint: packageFingerprint(pkg) }], [{ key: after.packages[0].key, fingerprint: packageFingerprint(after.packages[0]) }]);
     assert.deepEqual(m.pairs, [[0, 0]]);
   });
+
+  // ── ชีทรูปแบบใหม่ A..M: ชื่อผู้จอง + URL ──
+  const COLS13: QuotaColumns = { type: 0, website: 1, siteUrl: 2, price: 3, unit: 4, start: 5, expire: 6, linkUrl: 7, publishedDate: 8, booker: 9, client: 10, status: 11, remark: 12 };
+
+  await t("slotUpdates / packageUpdates: booker and siteUrl are RAW cells", () => {
+    const u = slotUpdates(TAB, COLS13, 5, { booker: "Somchai" });
+    assert.deepEqual(u, [{ range: "'Pkg A'!J5", values: [["Somchai"]], mode: "RAW" }]);
+    const pu = packageUpdates(TAB, COLS13, 2, { siteUrl: " a.example.com " });
+    assert.deepEqual(pu, [{ range: "'Pkg A'!C2", values: [["a.example.com"]], mode: "RAW" }]);
+    assert.throws(() => slotUpdates(TAB, COLS, 5, { booker: "x" }), (e) => e instanceof QuotaError && e.status === 400 && e.message === "ชีทนี้ไม่มีคอลัมน์ ชื่อผู้จอง");
+    assert.throws(() => packageUpdates(TAB, COLS, 2, { siteUrl: "x" }), (e) => e instanceof QuotaError && e.status === 400);
+  });
+  await t("readers accept booker and siteUrl", () => {
+    assert.equal(readSlotInput({ booker: "  Somchai " }).booker, "Somchai");
+    assert.equal(readPackageInput({ siteUrl: " a.example.com " }).siteUrl, "a.example.com");
+    assert.throws(() => readSlotInput({ booker: 1 }), QuotaError);
+    assert.throws(() => readPackageInput({ siteUrl: 1 }), QuotaError);
+  });
+  await t("reservationClearUpdates: clears booker when the column exists, skips it when missing", () => {
+    const withBooker = reservationClearUpdates(TAB, COLS13, 4);
+    assert.deepEqual(withBooker.map((u) => u.range), ["'Pkg A'!J4", "'Pkg A'!K4", "'Pkg A'!L4", "'Pkg A'!M4", "'Pkg A'!I4"]);
+    assert.ok(withBooker.every((u) => u.values[0][0] === ""));
+    assert.equal(withBooker.find((u) => u.range === "'Pkg A'!I4")?.mode, "USER_ENTERED");
+    assert.equal(withBooker.find((u) => u.range === "'Pkg A'!J4")?.mode, "RAW");
+    const without = reservationClearUpdates(TAB, COLS, 4);
+    assert.equal(without.length, 4);
+    assert.deepEqual(without.map((u) => u.range), ["'Pkg A'!I4", "'Pkg A'!J4", "'Pkg A'!K4", "'Pkg A'!H4"]); // Clients, Status, REMARK, Published Date
+  });
+  await t("reservationClearUpdates: a field list limits the cells — REMARK, Published Date and Link URL are left alone", () => {
+    const three = reservationClearUpdates(TAB, COLS13, 4, ["client", "status", "booker"]);
+    assert.deepEqual(three.map((u) => u.range), ["'Pkg A'!K4", "'Pkg A'!L4", "'Pkg A'!J4"]);
+    assert.ok(three.every((u) => u.values[0][0] === "" && u.mode === "RAW"));
+    assert.deepEqual(reservationClearUpdates(TAB, COLS13, 4, ["status"]).map((u) => u.range), ["'Pkg A'!L4"]);
+    assert.deepEqual(reservationClearUpdates(TAB, COLS13, 4, []), []);
+    // sheet without the booker column: the field is skipped, nothing else is added
+    assert.deepEqual(reservationClearUpdates(TAB, COLS, 4, ["client", "booker"]).map((u) => u.range), ["'Pkg A'!I4"]);
+  });
+  await t("bookerUpdate: null without the column, one RAW cell with the cleaned name otherwise", () => {
+    assert.equal(bookerUpdate(TAB, COLS, 5, "Somchai"), null);
+    assert.deepEqual(bookerUpdate(TAB, COLS13, 5, "  Somchai  "), { range: "'Pkg A'!J5", values: [["Somchai"]], mode: "RAW" });
+    assert.equal(bookerUpdate(TAB, COLS13, 5, "x".repeat(500))?.values[0][0].toString().length, 200);
+    assert.deepEqual(bookerUpdate(TAB, COLS13, 5, "")?.values, [[""]]);
+    assert.ok(BOOKER_COLUMN_MISSING_MSG.includes("ชื่อผู้จอง"));
+  });
+  await t("packageFingerprint: siteUrl is the sixth part; missing key equals empty string", () => {
+    const base = { type: "Guest", websiteText: "V", priceText: "1", startDate: "2026-11-01", expireDate: "2027-11-01" };
+    assert.equal(packageFingerprint(base), packageFingerprint({ ...base, siteUrl: "" }));
+    assert.equal(packageFingerprint({ ...base, siteUrl: "  " }), packageFingerprint(base));
+    assert.notEqual(packageFingerprint({ ...base, siteUrl: "a.example.com" }), packageFingerprint(base));
+    assert.equal(packageFingerprint({ ...base, siteUrl: " a.example.com " }), packageFingerprint({ ...base, siteUrl: "a.example.com" }));
+    assert.equal(packageFingerprint(base).split("\u0001").length, 6);
+  });
+  await t("mergePackageRequests: siteUrl column is merged too", () => {
+    assert.equal(mergePackageRequests(100, COLS13, 7, 4).length, 7);
+  });
+
+  await t("publishedStatusSpelling: keeps the sheet's own spelling", () => {
+    assert.equal(publishedStatusSpelling([]), "Published");
+    assert.equal(publishedStatusSpelling(["On Process", "Done"]), "Published");
+    assert.equal(publishedStatusSpelling(["On Process", "PUBLISHED"]), "PUBLISHED");
+    assert.equal(publishedStatusSpelling(["published ", "Published"]), "published");
+    assert.equal(publishedStatusSpelling(["Pub lished"]), "Pub lished");
+    assert.equal(publishedStatusSpelling(["Un-published"]), "Published"); // unpublished != published
+  });
+
+  const live = { liveUrl: "https://a.example.com/post", today: "2026-12-09", publishedStatus: "Published" };
+  const emptyCur = { linkUrl: "", publishedText: "", status: "On Process" };
+  const byRange = (u: CellUpdate[]) => Object.fromEntries(u.map((x) => [x.range, x]));
+
+  await t("publishSlotUpdates: empty cells -> link, date (long, USER_ENTERED) and status are written", () => {
+    const r = publishSlotUpdates(TAB, COLS13, 5, emptyCur, live);
+    assert.deepEqual(r.skipped, []);
+    const by = byRange(r.updates);
+    assert.equal(r.updates.length, 3);
+    assert.deepEqual(by["'Pkg A'!H5"], { range: "'Pkg A'!H5", values: [["https://a.example.com/post"]], mode: "RAW" });
+    assert.deepEqual(by["'Pkg A'!I5"], { range: "'Pkg A'!I5", values: [["9 December 2026"]], mode: "USER_ENTERED" });
+    assert.deepEqual(by["'Pkg A'!L5"], { range: "'Pkg A'!L5", values: [["Published"]], mode: "RAW" });
+  });
+  await t("publishSlotUpdates: same link is left alone, filled date is kept, status already Published is kept", () => {
+    const r = publishSlotUpdates(TAB, COLS13, 5, { linkUrl: "https://a.example.com/post", publishedText: "3 November 2026", status: "published" }, live);
+    assert.deepEqual(r, { updates: [], skipped: [] });
+    const r2 = publishSlotUpdates(TAB, COLS13, 5, { linkUrl: "https://a.example.com/post", publishedText: "", status: "On Process" }, live);
+    assert.deepEqual(r2.updates.map((u) => u.range), ["'Pkg A'!I5", "'Pkg A'!L5"]);
+  });
+  await t("publishSlotUpdates: a status a person typed is never replaced; blank and On Process are", () => {
+    for (const status of ["Waiting", "Cancelled", "รอตรวจ", "Hold"]) {
+      const r = publishSlotUpdates(TAB, COLS13, 5, { linkUrl: "", publishedText: "", status }, live);
+      assert.ok(!r.updates.some((u) => u.range === "'Pkg A'!L5"), status);
+      assert.deepEqual(r.skipped, [`Status เป็น "${status}" ระบบไม่เปลี่ยนให้`]);
+      assert.ok(r.updates.some((u) => u.range === "'Pkg A'!H5"));
+    }
+    for (const status of ["", "  ", "On Process", "on process", "In Process"]) {
+      const r = publishSlotUpdates(TAB, COLS13, 5, { linkUrl: "", publishedText: "", status }, live);
+      assert.deepEqual(byRange(r.updates)["'Pkg A'!L5"]?.values, [["Published"]], JSON.stringify(status));
+      assert.deepEqual(r.skipped, []);
+    }
+  });
+  await t("publishSlotUpdates: another link in the cell -> nothing at all is written", () => {
+    const r = publishSlotUpdates(TAB, COLS13, 5, { linkUrl: "https://other.example.com/x", publishedText: "", status: "On Process" }, live);
+    assert.deepEqual(r, { updates: [], skipped: ["Link URL มีลิงก์อื่นอยู่แล้ว"] });
+  });
+  await t("publishSlotUpdates: missing columns", () => {
+    const { linkUrl: _l, ...noLink } = COLS13; void _l;
+    assert.deepEqual(publishSlotUpdates(TAB, noLink, 5, emptyCur, live), { updates: [], skipped: ["ชีทไม่มีคอลัมน์ Link URL"] });
+    const { publishedDate: _p, status: _s, ...noDateStatus } = COLS13; void _p; void _s;
+    const r = publishSlotUpdates(TAB, noDateStatus, 5, emptyCur, live);
+    assert.deepEqual(r.updates.map((u) => u.range), ["'Pkg A'!H5"]);
+    assert.deepEqual(r.skipped, []);
+  });
+  await t("publishSlotUpdates: a formula target cell is not written and is reported", () => {
+    const formulas: unknown[][] = [[], [], [], [], []];
+    formulas[4][8] = '=IF(1=2,"x","")'; // Published Date แถว 5
+    formulas[4][7] = "=A2"; // Link URL แถว 5 (ผลว่าง)
+    const r = publishSlotUpdates(TAB, COLS13, 5, emptyCur, live, formulas);
+    assert.deepEqual(r.updates.map((u) => u.range), ["'Pkg A'!L5"]);
+    assert.deepEqual(r.skipped, ["Link URL เป็นสูตร", "Published Date เป็นสูตร"]);
+    const f2: unknown[][] = [[], [], [], [], []];
+    f2[4][11] = '="On Process"';
+    const r2 = publishSlotUpdates(TAB, COLS13, 5, emptyCur, live, f2);
+    assert.deepEqual(r2.updates.map((u) => u.range), ["'Pkg A'!H5", "'Pkg A'!I5"]);
+    assert.deepEqual(r2.skipped, ["Status เป็นสูตร"]);
+    // สูตรในแถวอื่นไม่เกี่ยว
+    const f3: unknown[][] = [[], [], [], [], [], ["", "", "", "", "", "", "", "=A1"]];
+    assert.equal(publishSlotUpdates(TAB, COLS13, 5, emptyCur, live, f3).updates.length, 3);
+  });
+
+  await t("releaseOverwritesNeedingApproval: only Clients / Status / ชื่อผู้จอง plain values pass without approval", () => {
+    const ov = (header: string, oldValue: string): QuotaOverwrite => ({ tabTitle: TAB, cell: "X1", header, oldValue, newValue: "", key: `${header}|${oldValue}` });
+    const list = [
+      ov(QUOTA_HEADERS.client, "Acme"), ov(QUOTA_HEADERS.status, "On Process"), ov(QUOTA_HEADERS.booker, "Somchai"),
+      ov(QUOTA_HEADERS.remark, "note"), ov(QUOTA_HEADERS.publishedDate, "3 November 2026"), ov(QUOTA_HEADERS.linkUrl, "u"),
+      ov(QUOTA_HEADERS.client, '=IF(1=2,"x","")'), ov(QUOTA_HEADERS.status, "  =A2"), ov("Z", "v"),
+    ];
+    assert.deepEqual(releaseOverwritesNeedingApproval(list).map((o) => o.key), [
+      "REMARK|note", "Published Date|3 November 2026", "Link URL|u", 'Clients|=IF(1=2,"x","")', "Status|  =A2", "Z|v",
+    ]);
+    assert.deepEqual(releaseOverwritesNeedingApproval([]), []);
+  });
+
   console.log(`\n${n} passed`);
 }
 

@@ -239,6 +239,177 @@ t("reordered columns parse", () => {
   assert.equal(p.slots[0].published, true);
 });
 
+
+// ── ชีทรูปแบบใหม่ A..M (URL + ชื่อผู้จอง) ──
+const HEAD13 = ["Type", "Website", "URL", "Price / Link", "Unit", "Start", "EXP.", "Link URL", "Published Date", "ชื่อผู้จอง", "Clients", "Status", "REMARK"];
+
+t("header new A..M layout: every field at its index", () => {
+  const h = findQuotaHeader([HEAD13]);
+  assert.ok(h);
+  assert.deepEqual(h.columns, {
+    type: 0, website: 1, siteUrl: 2, price: 3, unit: 4, start: 5, expire: 6,
+    linkUrl: 7, publishedDate: 8, booker: 9, client: 10, status: 11, remark: 12,
+  });
+});
+t("header old 11-column layout: same columns, no siteUrl, no booker", () => {
+  const h = findQuotaHeader([HEAD]);
+  assert.ok(h);
+  assert.equal(h.columns.siteUrl, undefined);
+  assert.equal(h.columns.booker, undefined);
+  assert.equal(Object.keys(h.columns).length, 11);
+});
+t("header: old sheet whose link column is headed just URL -> linkUrl, no siteUrl", () => {
+  const h = findQuotaHeader([["Type", "Website", "Price / Link", "Unit", "Start", "EXP.", "URL", "Published Date", "Clients", "Status", "REMARK"]]);
+  assert.ok(h);
+  assert.equal(h.columns.linkUrl, 6);
+  assert.equal(h.columns.siteUrl, undefined);
+  assert.equal(h.columns.booker, undefined);
+});
+t("header: Vendor + Website + Link URL -> website = vendor column, siteUrl = Website column", () => {
+  const h = findQuotaHeader([["Type", "Vendor", "Website", "Price / Link", "Unit", "Start", "EXP.", "Link URL", "Published Date", "Clients", "Status", "REMARK"]]);
+  assert.ok(h);
+  assert.equal(h.columns.website, 1);
+  assert.equal(h.columns.siteUrl, 2);
+  assert.equal(h.columns.linkUrl, 7);
+});
+t("header: siteUrl needs an exact site-URL header, not a header that merely mentions web / site / domain", () => {
+  const h = findQuotaHeader([["Type", "Website", "Domain Authority", "Website traffic", "Price / Link", "Unit", "Start", "EXP.", "Link URL", "Published Date", "Clients", "Status", "REMARK"]]);
+  assert.ok(h);
+  assert.equal(h.columns.website, 1);
+  assert.equal(h.columns.siteUrl, undefined);
+  assert.equal(h.columns.linkUrl, 8);
+  for (const name of ["Domain", "Site URL", "Website URL", "URL เว็บไซต์", "โดเมน"]) {
+    const g = findQuotaHeader([["Type", "Vendor", name, "Price / Link", "Unit", "Start", "EXP.", "Link URL", "Published Date", "Clients", "Status", "REMARK"]]);
+    assert.equal(g?.columns.siteUrl, 2, name);
+  }
+});
+t("header: site URL column + a link column headed Live URL -> URL = siteUrl, Live URL = linkUrl", () => {
+  const h = findQuotaHeader([["Type", "Website", "URL", "Price / Link", "Unit", "Start", "EXP.", "Live URL", "Published Date", "Clients", "Status", "REMARK"]]);
+  assert.ok(h);
+  assert.equal(h.columns.siteUrl, 2);
+  assert.equal(h.columns.linkUrl, 7);
+  // two link-like headers, none a site-URL name: the first is the link column, no siteUrl
+  const g = findQuotaHeader([["Type", "Website", "Price / Link", "Unit", "Start", "EXP.", "Post URL", "Live URL", "Published Date", "Clients", "Status", "REMARK"]]);
+  assert.equal(g?.columns.linkUrl, 6);
+  assert.equal(g?.columns.siteUrl, undefined);
+});
+t("header: booker + siteUrl alone do not make a header", () => {
+  assert.equal(findQuotaHeader([["Type", "Website", "URL", "ชื่อผู้จอง", "Clients", "Status"]]), null);
+  assert.equal(findQuotaHeader([["Type", "Website", "Link URL", "URL", "ชื่อผู้จอง", "Clients", "Status"]]), null);
+});
+t("header: booker spellings are not taken as client", () => {
+  const h = findQuotaHeader([["Type", "Website", "Price", "Unit", "Start", "EXP.", "Link URL", "Booked By", "Clients", "Status", "REMARK"]]);
+  assert.equal(h?.columns.booker, 7);
+  assert.equal(h?.columns.client, 8);
+});
+
+const EX13: unknown[][] = [
+  HEAD13,
+  ["News", "Nectar", "www.a.example.com (TH-EN)\nwww.b.example.com (EN Only)", "80,000 THB", 3, "1 Nov 2026", "1 Nov 2027",
+    "https://a.example.com/x", "3 November 2026", "Somchai", "CVC", "Published", "note"],
+  ["", "", "", "", "", "", "", "", "", "Malee", "", "", ""],
+  ["", "", "", "", "", "", "", "", "", "", "", "", ""],
+];
+t("parse new layout: siteUrl, websites from the URL cell, vendor name, booker", () => {
+  const tab = parseQuotaTab("N", EX13)!;
+  assert.equal(tab.packages.length, 1);
+  const p = tab.packages[0];
+  assert.equal(p.siteUrl, "www.a.example.com (TH-EN)\nwww.b.example.com (EN Only)");
+  assert.deepEqual(p.websites, ["www.a.example.com (TH-EN)", "www.b.example.com (EN Only)"]);
+  assert.equal(p.vendorName, "Nectar");
+  assert.equal(p.websiteText, "Nectar");
+  assert.equal(p.units, 3);
+  assert.equal(p.slots[0].booker, "Somchai");
+  assert.equal(p.slots[1].booker, "Malee");
+  assert.equal(p.slots[2].booker, "");
+});
+t("parse: booker alone does not count as used", () => {
+  const p = parseQuotaTab("N", EX13)!.packages[0];
+  assert.equal(p.slots[1].used, false);
+  assert.equal(p.slots[1].published, false);
+  assert.equal(p.slots[0].used, true);
+  assert.equal(packageStats(p, "2026-11-16").used, 1);
+});
+t("parse: vendor name falls back to the first line of the website cell when it has no domain", () => {
+  const rows: unknown[][] = [HEAD13, ["News", "Vendor X\nsecond line", "x.example.com", "", 1]];
+  const p = parseQuotaTab("N", rows)!.packages[0];
+  assert.equal(p.vendorName, "Vendor X");
+  assert.deepEqual(p.websites, ["x.example.com"]);
+});
+t("parse: old layout has siteUrl '' and booker ''", () => {
+  const p = parseQuotaTab("Tab1", example)!.packages[0];
+  assert.equal(p.siteUrl, "");
+  assert.equal(p.slots[0].booker, "");
+  assert.equal(p.vendorName, "Nectar");
+  assert.equal(p.websites.length, 5);
+});
+t("parse: implicit package has empty siteUrl", () => {
+  const rows: unknown[][] = [HEAD13, ["", "", "", "", "", "", "", "u1", "", "", "C", "Published"]];
+  const p = parseQuotaTab("N", rows)!.packages[0];
+  assert.equal(p.siteUrl, "");
+  assert.equal(p.type, "");
+});
+t("parse: blank vendor cell over several URL blocks inherits vendor, type and dates from the previous package", () => {
+  const rows: unknown[][] = [
+    HEAD13,
+    ["News", "Vendor A", "a1.example.com", "1000", 2, "1 Nov 2026", "1 Nov 2027", "u1"],
+    ["", "", "", "", "", "", "", "u2"],
+    ["", "", "a2.example.com", "500", 1, "", "", ""],
+    ["", "", "a3.example.com", "", 1, "", "", "", "", "", "", "", ""],
+    ["Blog", "Vendor B", "b1.example.com", "", 1, "2 Dec 2026", "", ""],
+    ["", "", "b2.example.com", "", 1, "", "5 Dec 2027", ""],
+  ];
+  const pk = parseQuotaTab("N", rows)!.packages;
+  assert.equal(pk.length, 5);
+  assert.equal(pk[0].vendorName, "Vendor A");
+  assert.equal(pk[1].websiteText, "");
+  assert.equal(pk[1].vendorName, "Vendor A");
+  assert.equal(pk[1].type, "News");
+  assert.equal(pk[1].startDate, "2026-11-01");
+  assert.equal(pk[1].startText, "1 Nov 2026");
+  assert.equal(pk[1].expireDate, "2027-11-01");
+  assert.deepEqual(pk[1].websites, ["a2.example.com"]);
+  assert.equal(pk[1].priceText, "500"); // ราคาไม่สืบ
+  assert.equal(pk[2].vendorName, "Vendor A"); // สืบต่อเป็นทอด
+  assert.equal(pk[2].type, "News");
+  assert.equal(pk[3].vendorName, "Vendor B");
+  assert.equal(pk[3].type, "Blog");
+  assert.equal(pk[4].vendorName, "Vendor B");
+  assert.equal(pk[4].type, "Blog");
+  assert.equal(pk[4].startDate, "2026-12-02");
+  assert.equal(pk[4].expireDate, "2027-12-05"); // ช่อง EXP. ของบล็อกนี้ไม่ว่าง ใช้ค่าของตัวเอง
+});
+t("parse: own type / dates win over the inherited ones", () => {
+  const rows: unknown[][] = [
+    HEAD13,
+    ["News", "Vendor A", "a1.example.com", "", 1, "1 Nov 2026", "1 Nov 2027"],
+    ["PR", "", "a2.example.com", "", 1, "1 Jan 2026", "1 Jan 2027"],
+  ];
+  const b = parseQuotaTab("N", rows)!.packages[1];
+  assert.equal(b.vendorName, "Vendor A");
+  assert.equal(b.type, "PR");
+  assert.equal(b.startDate, "2026-01-01");
+  assert.equal(b.expireDate, "2027-01-01");
+});
+t("parse: no inheritance without a previous non-implicit package or without a URL", () => {
+  const first: unknown[][] = [HEAD13, ["", "", "a.example.com", "", 1]];
+  assert.equal(parseQuotaTab("N", first)!.packages[0].vendorName, "");
+  const implicit: unknown[][] = [HEAD13, ["", "", "", "", "", "", "", "u1", "", "", "C"], ["", "", "a.example.com", "", 1]];
+  const pk = parseQuotaTab("N", implicit)!.packages;
+  assert.equal(pk.length, 2);
+  assert.equal(pk[1].vendorName, "");
+  assert.equal(pk[1].type, "");
+  const noUrl: unknown[][] = [HEAD13, ["News", "Vendor A", "a.example.com", "", 1], ["PR", "", "", "", 1]];
+  assert.equal(parseQuotaTab("N", noUrl)!.packages[1].vendorName, "");
+});
+t("parse: each URL row starts its own block", () => {
+  const rows: unknown[][] = [HEAD13, ["News", "V", "a.example.com", "", ""], ["", "", "b.example.com", "", ""]];
+  const pk = parseQuotaTab("N", rows)!.packages;
+  assert.equal(pk.length, 2);
+  assert.equal(pk[0].units, 1);
+  assert.equal(pk[1].rowNumber, 3);
+});
+
 // ── dates ──
 t("date serial 46327", () => {
   assert.deepEqual(parseSheetDate(46327), { iso: "2026-11-01", text: "1 Nov 2026" });
