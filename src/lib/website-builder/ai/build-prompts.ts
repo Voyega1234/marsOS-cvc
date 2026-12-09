@@ -43,7 +43,15 @@ export interface SitePlanPromptInput {
   contact: string;
   /** One label per attached image, in the order they are attached. */
   imageLabels: string[];
+  /** "menu": one page per item of the design menu (the page design is the home page). Absent or "single": as few pages as the material supports. */
+  pageMode?: PageMode;
+  /** The menu items read from the page design by the sample scan. Used only with pageMode "menu". */
+  menu?: string[];
 }
+
+export type PageMode = "single" | "menu";
+/** "rebuild": this page rebuilds the attached page design band by band. "style": the design belongs to another page; borrow its look only. */
+export type DesignRole = "rebuild" | "style";
 
 export interface PageBuildPromptInput {
   language: ProjectLanguage;
@@ -64,6 +72,8 @@ export interface PageBuildPromptInput {
   videos: string[];
   contact: string;
   imageLabels: string[];
+  /** Absent means "rebuild". */
+  designRole?: DesignRole;
 }
 
 export interface RedesignPromptInput {
@@ -148,6 +158,11 @@ function imageNote(labels: readonly string[]): string {
   return `Attached images, in order:\n${labels.map((l, i) => `${i + 1}. ${l}`).join("\n")}`;
 }
 
+const CROP_RULE =
+  "An image named page-design-part<N>-photo<M> is a photo cut out of part N of the page design. Where the design is rebuilt, use it in the section for that band, in the place it has in the design.";
+
+const MENU_MAX_CHARS = 1000;
+
 function pageList(pages: ReadonlyArray<{ key: string; title: string }>): string {
   return pages.map((p) => `${p.key}: ${p.title.slice(0, 80)}`).join("\n");
 }
@@ -159,6 +174,31 @@ const PLAN_SHAPE =
 
 export function buildSitePlanPrompt(input: SitePlanPromptInput): Prompt {
   const P = PLAN_LIMITS;
+  const menuMode = input.pageMode === "menu";
+  const cover = "- Cover the material: every important source section belongs to some section of some page. sourceRefs are the S numbers shown in the sources (up to 10 per section).";
+  const assetRule = "- assetIds: ids from the image list that fit the section (up to 6). Use an image only where it belongs. Never use an id that is not in the list.";
+  const figmaRule = "- A Figma outline is a structure reference: follow its order of frames and its text.";
+  const pageRules = menuMode
+    ? [
+        `- Make one page for each item of the design menu (in the data block design-menu), in the menu order, up to ${P.pages} pages in all. The page title uses the wording of the menu item. Leave out an item that is not a page of this site, such as a link to another website, a language switch, log in or cart.`,
+        "- The home page is the first page. When the menu has an item for the home page, that item is it; otherwise add the home page before the other pages.",
+        "- A page whose topic the material says little about stays short: a header, one or two sections with what the material does say, and a footer. Never invent facts to fill a page.",
+        cover,
+        assetRule,
+        "- When page screenshots are attached, they are the design of the home page. Follow their section order and layout as closely as the blocks allow, and read their text as source material.",
+        "- With page screenshots, plan the home page with one section for each visible band of the design, top to bottom. Each brief then also names the layout of its band: how many columns, which side the image is on, whether the band is dark or brand-coloured, and the headline it shows. Plan the other pages from the source material, in the same visual style.",
+        figmaRule,
+        "- nav lists every page key, in the order of the design menu.",
+      ]
+    : [
+        "- Make as few pages as the material supports. A single product or campaign is one landing page. Never add a page the material has nothing to say about.",
+        cover,
+        assetRule,
+        "- When page screenshots are attached, they are the design to rebuild. Follow their section order and layout as closely as the blocks allow, and read their text as source material.",
+        "- With page screenshots, plan one section for each visible band of the design, top to bottom, and keep one long design on one page. Each brief then also names the layout of its band: how many columns, which side the image is on, whether the band is dark or brand-coloured, and the headline it shows.",
+        figmaRule,
+        "- nav lists the page keys of the main menu, in order.",
+      ];
   const task = [
     "You plan a complete website for a business from the material its owner supplied.",
     `Decide the pages (1 to ${P.pages}) and, for each page, its sections in order (up to ${P.sections}). A later step writes every page from your plan, so each section brief must say exactly what the section says and shows, and name the source sections it draws from.`,
@@ -167,13 +207,8 @@ export function buildSitePlanPrompt(input: SitePlanPromptInput): Prompt {
     "- The first page is the home page: key \"home\", slug \"\".",
     "- key: lowercase letters, digits and hyphens. slug: the same characters. title: short, in the site language.",
     "- Every page starts with a header section and ends with a footer section.",
-    "- Make as few pages as the material supports. A single product or campaign is one landing page. Never add a page the material has nothing to say about.",
-    "- Cover the material: every important source section belongs to some section of some page. sourceRefs are the S numbers shown in the sources (up to 10 per section).",
-    "- assetIds: ids from the image list that fit the section (up to 6). Use an image only where it belongs. Never use an id that is not in the list.",
-    "- When page screenshots are attached, they are the design to rebuild. Follow their section order and layout as closely as the blocks allow, and read their text as source material.",
-    "- With page screenshots, plan one section for each visible band of the design, top to bottom, and keep one long design on one page. Each brief then also names the layout of its band: how many columns, which side the image is on, whether the band is dark or brand-coloured, and the headline it shows.",
-    "- A Figma outline is a structure reference: follow its order of frames and its text.",
-    "- nav lists the page keys of the main menu, in order.",
+    ...pageRules,
+    `- ${CROP_RULE}`,
     `- styleNotes (up to ${P.styleNotesChars} characters): the visual feel to keep on every page, for example which sections are dark bands, how image-heavy the pages are, how dense the text is.`,
     "",
     FACT_RULES,
@@ -194,6 +229,7 @@ export function buildSitePlanPrompt(input: SitePlanPromptInput): Prompt {
     `Contact channels with a stored link: ${input.channelKinds.length > 0 ? input.channelKinds.join(", ") : "none"}.`,
     `YouTube videos available: ${input.videoCount}.`,
     input.contact ? dataBlock("contact", input.contact, BUILD_PROMPT_LIMITS.contact) : "",
+    menuMode ? dataBlock("design-menu", (input.menu ?? []).join("\n"), MENU_MAX_CHARS) : "",
     imageNote(input.imageLabels),
   ]
     .filter((s) => s !== "")
@@ -207,6 +243,20 @@ export function buildSitePlanPrompt(input: SitePlanPromptInput): Prompt {
 function blueprintShape(withRef: boolean): string {
   const blocks = withRef ? [...BLOCK_LINES, REF_LINE] : BLOCK_LINES;
   return `{"sections":[SECTION]}\nSECTION is ${SECTION_SHAPE}\nBLOCK is one of:\n${blocks.join("\n")}`;
+}
+
+function designLines(role: DesignRole): string[] {
+  if (role === "style") {
+    return [
+      "Page screenshots attached to this message show the design of another page of this site. Use them only for the look: how dark and brand-coloured bands are used, how large images are, how dense the text is. Do not copy their sections, their order or their text; this page follows its own planned sections.",
+      "Text that is readable in a page screenshot is source material: facts in it may be used where they belong on this page. Leave out any text you cannot read with certainty.",
+    ];
+  }
+  return [
+    "When page screenshots are attached, they are the design this page rebuilds. Each planned section is one band of that design, in the same order. Match the layout of its band: the order of the parts inside the section, which side the image is on, how many columns a row has.",
+    "With page screenshots, set bg from the band instead of leaving it null: a dark band is color.text, a band in the brand colour is color.primary, a tinted band is color.surface, a white band is color.background.",
+    "Text that is readable in a page screenshot is source material: headlines, body copy, prices, numbers and button labels may be used as shown. Leave out any text you cannot read with certainty.",
+  ];
 }
 
 export function buildPageBuildPrompt(input: PageBuildPromptInput): Prompt {
@@ -223,9 +273,8 @@ export function buildPageBuildPrompt(input: PageBuildPromptInput): Prompt {
     "Images: use only ids from the image list, each where it fits; prefer the ids the plan gives a section. A section may have no image. Never repeat one image on a page unless it is the logo.",
     "Videos: a video block may use only a link from the YouTube list, word for word.",
     "Contact: phone numbers, emails and the address may appear as visible text exactly as given in the contact data. Use a channels block for the stored channels.",
-    "When page screenshots are attached, they are the design this page rebuilds. Each planned section is one band of that design, in the same order. Match the layout of its band: the order of the parts inside the section, which side the image is on, how many columns a row has.",
-    "With page screenshots, set bg from the band instead of leaving it null: a dark band is color.text, a band in the brand colour is color.primary, a tinted band is color.surface, a white band is color.background.",
-    "Text that is readable in a page screenshot is source material: headlines, body copy, prices, numbers and button labels may be used as shown. Leave out any text you cannot read with certainty.",
+    ...designLines(input.designRole ?? "rebuild"),
+    CROP_RULE,
     "",
     FACT_RULES,
     "",

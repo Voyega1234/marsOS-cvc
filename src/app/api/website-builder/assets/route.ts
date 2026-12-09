@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** multipart/form-data: file + kind (IMAGE | LOGO) + optional projectId / customerId / libraryId. */
+/** multipart/form-data: file + kind (IMAGE | LOGO) + optional projectId / customerId / libraryId / alt. */
 export async function POST(req: NextRequest) {
   const ctx = await requireWb();
   if (!isCtx(ctx)) return ctx;
@@ -43,6 +43,7 @@ export async function POST(req: NextRequest) {
       projectId: field(form, "projectId"),
       customerId: field(form, "customerId"),
       libraryId: field(form, "libraryId"),
+      alt: typeof form.get("alt") === "string" ? (form.get("alt") as string) : null,
     });
     return NextResponse.json({ asset }, { status: 201 });
   } catch (e) {

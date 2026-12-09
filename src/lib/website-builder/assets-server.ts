@@ -38,6 +38,15 @@ export interface CreateAssetInput {
   projectId?: string | null;
   customerId?: string | null;
   libraryId?: string | null;
+  /** Short description of the picture (used as alt text and shown to the AI). Control characters removed, capped. */
+  alt?: string | null;
+}
+
+export const ASSET_ALT_MAX = 200;
+
+export function cleanAssetAlt(v: string | null | undefined): string | null {
+  const t = (v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, ASSET_ALT_MAX);
+  return t || null;
 }
 
 /** Validates (size, type, magic bytes), de-duplicates by sha256 and enforces the 300 MB organization quota. */
@@ -86,6 +95,7 @@ export async function createAsset(orgId: string, userId: string, input: CreateAs
         sha256,
         width: dims?.width ?? null,
         height: dims?.height ?? null,
+        alt: cleanAssetAlt(input.alt),
         source: "UPLOAD",
         createdById: userId,
       },

@@ -17,6 +17,7 @@ import type { PageDto, SeoInput } from "../pages-types";
 import type { WbPatch } from "../tree/patch-types";
 import type { WbDocument } from "../tree/types";
 import type { SitePlan } from "./blueprint/types";
+import type { SampleScan } from "../sources/sample-scan-logic";
 
 export type { AiJobListItem, CompanyAnalysis, Finding };
 
@@ -204,6 +205,8 @@ export type PageSeoResponse = PageSeoPreviewResponse | PageSeoApplyResponse;
  */
 export interface SitePlanRequest {
   mode?: "replace" | "append";
+  /** "single" (default): one page that follows the page design. "menu": one page per item of the menu in the page design. */
+  pageMode?: "single" | "menu";
 }
 export interface SitePlanPageRef {
   key: string;
@@ -248,3 +251,13 @@ export interface PageRedesignApplyResponse {
   revision: number;
 }
 export type PageRedesignResponse = PageRedesignPreviewResponse | PageRedesignApplyResponse;
+
+// ── POST /api/website-builder/projects/[id]/ai/sample-scan ──────────────────
+/** Reads one stored page-design image: its menu, its colours and where its photos are. The result is stored with the source. */
+export interface SampleScanRequest {
+  sourceId: string;
+}
+export interface SampleScanResponse extends AiJobRef {
+  scan: SampleScan;
+  dropped: string[];
+}

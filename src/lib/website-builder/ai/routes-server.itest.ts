@@ -420,6 +420,21 @@ async function main() {
       assert.equal(none.calls.length, 0);
       assert.equal(await prisma.wbAiJob.count({ where: { organizationId: orgB } }), 0);
     });
+
+    await test("site plan in menu mode without a saved sample scan: 400 with the menu message, no AI call", async () => {
+      const f = fake(() => "{}");
+      const e = await rejectsWith(() => R.aiSitePlan(ctx, proj.id, { mode: "append", pageMode: "menu" }, { call: f.call }), 400);
+      assert.match(e.message, /ยังไม่มีเมนูจากรูปตัวอย่าง/);
+      assert.equal(f.calls.length, 0);
+    });
+
+    await test("sample scan: a bad source id is 400, an unknown valid-looking id is 404, no AI call", async () => {
+      const f = fake(() => "{}");
+      await rejectsWith(() => R.aiSampleScan(ctx, proj.id, { sourceId: "../bad id!" }, { call: f.call }), 400);
+      await rejectsWith(() => R.aiSampleScan(ctx, proj.id, {}, { call: f.call }), 400);
+      await rejectsWith(() => R.aiSampleScan(ctx, proj.id, { sourceId: "unknownsource123" }, { call: f.call }), 404);
+      assert.equal(f.calls.length, 0);
+    });
   } finally {
     // Rows this run caused in the shared AIJob table are found by the marker in their input summary.
     await prisma.aIJob.deleteMany({ where: { organizationId: orgA, input: { contains: MARK } } });

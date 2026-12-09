@@ -12,6 +12,7 @@ import SourcesPanel, { type SourcesState } from "./SourcesPanel";
 
 export default function BuildClient({ project }: { project: ProjectDto; existingPages: PageDto[] }) {
   const [state, setState] = useState<SourcesState>({ ready: false, dirty: false });
+  const [designKey, setDesignKey] = useState(0);
   const blocked = project.locked || project.status === "ARCHIVED";
 
   return (
@@ -24,12 +25,17 @@ export default function BuildClient({ project }: { project: ProjectDto; existing
           </Link>
         }
         title="สร้างเว็บด้วย AI"
-        subtitle="ใส่ข้อมูลที่มี แล้วให้ AI วางโครงและเขียนทุกหน้าให้จนเสร็จ"
+        subtitle="3 ขั้น: ใส่ข้อมูลธุรกิจ ใส่รูปหน้าเว็บที่อยากได้ แล้วกดสร้าง"
         className="mb-0"
       />
       {blocked ? <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">โปรเจกต์ถูกล็อกหรือเก็บเข้าคลังแล้ว จึงสร้างเว็บไม่ได้</p> : null}
-      {blocked ? null : <DesignInUse projectId={project.id} />}
-      <SourcesPanel projectId={project.id} disabled={blocked} onChange={setState} />
+      <SourcesPanel
+        projectId={project.id}
+        disabled={blocked}
+        onChange={setState}
+        designSlot={blocked ? null : <DesignInUse projectId={project.id} refreshKey={designKey} />}
+        onDesignChanged={() => setDesignKey((k) => k + 1)}
+      />
       <BuildRunner projectId={project.id} disabled={blocked} dirty={state.dirty} ready={state.ready} />
     </div>
   );

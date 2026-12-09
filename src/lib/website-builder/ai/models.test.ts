@@ -81,3 +81,10 @@ test("profile fill: may send page-design images, within the shared limits", () =
   assert.equal(checkImages(OP.profileFill, Array(5).fill(PNG)), null);
   assert.match(checkImages(OP.companyAnalysis, [PNG]) ?? "", /not allowed/);
 });
+
+test("sample scan: may send page-design images, app default model", () => {
+  assert.ok(VISION_OPS.has(OP.sampleScan));
+  assert.equal(checkImages(OP.sampleScan, [PNG]), null);
+  assert.equal(checkImages(OP.sampleScan, Array(5).fill(PNG)), null);
+  withEnv(undefined, () => assert.equal(modelFor(OP.sampleScan), undefined));
+});

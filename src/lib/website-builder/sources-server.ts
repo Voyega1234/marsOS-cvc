@@ -11,6 +11,7 @@ import { docStructureToText, parseDocxStructure } from "./sources/docx-structure
 import { figmaOutline } from "./sources/figma-outline";
 import { normalizeChannels } from "./sources/channels-logic";
 import { checkScreenshotImages, cleanSourceName, sourceKindForFile } from "./sources/upload-logic";
+import { readSampleScan, type SampleScan } from "./sources/sample-scan-logic";
 import {
   EMPTY_CHANNELS,
   SCREENSHOT_LIMITS,
@@ -46,7 +47,13 @@ const FILE_KINDS = ["doc", "figma", "screenshot"];
 function parseMeta(raw: string): SourceMeta {
   try {
     const v = JSON.parse(raw);
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as SourceMeta) : {};
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    const meta = { ...(v as SourceMeta) };
+    // The scan is only passed on when it still reads as a scan.
+    const scan = readSampleScan(meta.scan);
+    if (scan) meta.scan = scan;
+    else delete meta.scan;
+    return meta;
   } catch {
     return {};
   }
@@ -296,4 +303,67 @@ export async function loadSourcesForAi(orgId: string, projectId: string): Promis
     }
   }
   return out;
+}
+
+/* ---------- page-design images: slices and the AI scan ---------- */
+
+export interface ScreenshotSlices {
+  images: string[];
+  /** Size of the original picture in pixels, when the upload reported it. */
+  width?: number;
+  height?: number;
+  scan: SampleScan | null;
+}
+
+/** The stored slices of one screenshot source of the project, or null when there is no such source. */
+export async function readScreenshotSlices(orgId: string, projectId: string, sourceId: string): Promise<ScreenshotSlices | null> {
+  await requireProject(orgId, projectId);
+  return guard(async () => {
+    const row = await prisma.wbProjectSource.findFirst({
+      where: { id: sourceId, organizationId: orgId, projectId, kind: "screenshot" },
+      select: { images: true, meta: true },
+    });
+    if (!row) return null;
+    let images: string[] = [];
+    try {
+      const checked = checkScreenshotImages(JSON.parse(row.images));
+      if (checked.ok) images = checked.value;
+    } catch {
+      images = [];
+    }
+    const meta = parseMeta(row.meta);
+    return { images, width: meta.width, height: meta.height, scan: meta.scan ?? null };
+  });
+}
+
+/** Stores what the AI read from a screenshot source beside its other facts. False when the source is gone. */
+export async function saveSampleScan(orgId: string, projectId: string, sourceId: string, scan: SampleScan): Promise<boolean> {
+  await requireProject(orgId, projectId);
+  return guard(async () => {
+    const where = { id: sourceId, organizationId: orgId, projectId, kind: "screenshot" };
+    const row = await prisma.wbProjectSource.findFirst({ where, select: { meta: true } });
+    if (!row) return false;
+    const r = await prisma.wbProjectSource.updateMany({ where, data: { meta: JSON.stringify({ ...parseMeta(row.meta), scan }) } });
+    return r.count > 0;
+  });
+}
+
+/** The scan of the oldest screenshot that has one (the build reads the oldest screenshot first), or null. */
+export async function loadSampleScan(orgId: string, projectId: string): Promise<SampleScan | null> {
+  let rows: Array<{ meta: string }>;
+  try {
+    rows = await prisma.wbProjectSource.findMany({
+      where: { organizationId: orgId, projectId, kind: "screenshot" },
+      select: { meta: true },
+      orderBy: { createdAt: "asc" },
+    });
+  } catch (e) {
+    if (isMissingStorage(e)) return null;
+    throw e;
+  }
+  for (const r of rows) {
+    const scan = parseMeta(r.meta).scan;
+    if (scan) return scan;
+  }
+  return null;
 }

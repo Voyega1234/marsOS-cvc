@@ -90,3 +90,33 @@ export async function applyDesignToProject(orgId: string, userId: string, projec
   });
   return toDto(orgId, projectId, saved.sys, saved.projectUpdatedAt);
 }
+
+/**
+ * Puts colours (for example the palette read from the page-design image) on top of the project's design, keeping the
+ * chosen library style and its fonts. Without a chosen style a colours-only row is created: it styles the site but
+ * does not count as a design (designMd stays empty), so the design step is not marked done by it.
+ */
+export async function applyColorsToProject(orgId: string, userId: string, projectId: string, colors: unknown): Promise<ProjectDesignSystemDto> {
+  const cleaned = sanitizeOverrides({ colors }).colors;
+  if (!cleaned) throw new WbError("ไม่มีสีที่ใช้ได้ในชุดนี้", 400);
+
+  const saved = await prisma.$transaction(async (tx) => {
+    const project = await tx.wbProject.findFirst({ where: { id: projectId, organizationId: orgId } });
+    if (!project) throw new WbError("ไม่พบโปรเจกต์นี้", 404);
+    if (project.lockedAt) throw new WbError("โปรเจกต์ถูกล็อกหลังลูกค้าอนุมัติแล้ว จึงเปลี่ยนสีไม่ได้", 409);
+    if (project.status === "ARCHIVED") throw new WbError("โปรเจกต์ถูกเก็บเข้าคลังแล้ว จึงเปลี่ยนสีไม่ได้", 409);
+    const existing = await tx.wbDesignSystem.findFirst({ where: { projectId, organizationId: orgId } });
+    const overrides: DesignOverrides = { ...readOverrides(existing?.overrides), colors: cleaned };
+    const sys = existing
+      ? await tx.wbDesignSystem.update({
+          where: { id: existing.id },
+          data: { overrides: JSON.stringify(overrides), updatedById: userId, revision: { increment: 1 } },
+        })
+      : await tx.wbDesignSystem.create({
+          data: { organizationId: orgId, projectId, libraryId: null, designMd: "", tokens: "{}", overrides: JSON.stringify(overrides), updatedById: userId, revision: 1 },
+        });
+    await tx.wbProject.update({ where: { id: project.id }, data: { revision: { increment: 1 } } });
+    return { sys, projectUpdatedAt: project.updatedAt };
+  });
+  return toDto(orgId, projectId, saved.sys, saved.projectUpdatedAt);
+}

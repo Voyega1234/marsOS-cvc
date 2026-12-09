@@ -14,6 +14,7 @@ export const AI_OPERATIONS = [
   "website_builder.site_plan",
   "website_builder.page_build",
   "website_builder.page_redesign",
+  "website_builder.sample_scan",
 ] as const;
 
 export type AiOperation = (typeof AI_OPERATIONS)[number];
@@ -29,6 +30,7 @@ export const OP = {
   sitePlan: "website_builder.site_plan",
   pageBuild: "website_builder.page_build",
   pageRedesign: "website_builder.page_redesign",
+  sampleScan: "website_builder.sample_scan",
 } as const satisfies Record<string, AiOperation>;
 
 /** "website_builder.chat_edit" -> "WEBSITE_BUILDER_CHAT_EDIT" (the AI Cost page groups WEBSITE_BUILDER_*). */

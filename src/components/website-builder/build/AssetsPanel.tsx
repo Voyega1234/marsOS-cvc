@@ -20,7 +20,12 @@ interface UploadedAsset {
  * Logo and photos the AI may place. They are saved with the project id, which is what lets the AI see them.
  * The grid lists every image saved for this project, so earlier uploads can be seen and removed too.
  */
-export default function AssetsPanel({ projectId, disabled }: { projectId: string; disabled?: boolean }) {
+export default function AssetsPanel({ projectId, disabled, refreshKey = 0 }: {
+  projectId: string;
+  disabled?: boolean;
+  /** Bumped by the parent after it saved images here itself (photos cut from the page design). */
+  refreshKey?: number;
+}) {
   const [kind, setKind] = useState<"IMAGE" | "LOGO">("IMAGE");
   const [busy, setBusy] = useState(false);
   const [assets, setAssets] = useState<UploadedAsset[]>([]);
@@ -40,7 +45,7 @@ export default function AssetsPanel({ projectId, disabled }: { projectId: string
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
 
   async function upload(files: File[]) {
     setBusy(true);

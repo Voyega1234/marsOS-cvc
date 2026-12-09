@@ -26,7 +26,7 @@ export function modelFor(op: AiOperation): string | undefined {
 }
 
 /** Operations that may send images to the model. */
-export const VISION_OPS: ReadonlySet<AiOperation> = new Set<AiOperation>([OP.chatEdit, OP.sitePlan, OP.pageBuild, OP.profileFill]);
+export const VISION_OPS: ReadonlySet<AiOperation> = new Set<AiOperation>([OP.chatEdit, OP.sitePlan, OP.pageBuild, OP.profileFill, OP.sampleScan]);
 
 export const IMAGE_LIMITS = { count: 12, dataUrlChars: 2_000_000 } as const;
 

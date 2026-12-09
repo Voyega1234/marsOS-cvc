@@ -28,7 +28,7 @@ import type {
   AiJobsResponse, CompanyAnalysisResponse, DesignDirectionResponse, PageChatEditApplyResponse,
   PageChatEditPreviewResponse, PageCopyApplyResponse, PageCopyPreviewResponse, PageCritiqueResponse,
   PageBuildResponse, PageRedesignApplyResponse, PageRedesignPreviewResponse, PageSeoApplyResponse, PageSeoPreviewResponse, PageSeoValue,
-  ProfileFillResponse, SelectVariantResponse, SitePlanResponse, VariantDto, VariantsResponse,
+  ProfileFillResponse, SampleScanResponse, SelectVariantResponse, SitePlanResponse, VariantDto, VariantsResponse,
 } from "./api-types";
 import { compilePage } from "./blueprint/compile";
 import type { CompileInput, CompileResult } from "./blueprint/compile";
@@ -36,10 +36,14 @@ import { extractContent } from "./blueprint/extract";
 import type { PageBlueprint, SitePlan } from "./blueprint/types";
 import { validatePageBlueprint, validateSitePlan } from "./blueprint/validate";
 import type { BlueprintKnown } from "./blueprint/validate";
-import { attachImages, hasMaterial, loadBuildContext } from "./build-context-server";
+import { attachImages, BUILD_IMAGE_LIMITS, hasMaterial, loadBuildContext } from "./build-context-server";
 import { buildPage, planSite, redesignPage } from "./build-ops";
 import { readChatEditImages } from "./chat-images";
 import { BUILD_PROMPT_LIMITS } from "./build-prompts";
+import type { DesignRole, PageMode } from "./build-prompts";
+import { IMAGE_LIMITS } from "./models";
+import { scanSample } from "./sample-scan";
+import { loadSampleScan, readScreenshotSlices, saveSampleScan } from "../sources-server";
 import { sourcesForPage } from "./build-sources";
 import { analyseCompany, chatEdit, critiquePage, fillCompanyProfile, suggestDesignDirection, writeSeoMeta, writeSiteCopy } from "./operations";
 import { profileFillTargets, profileHasTypedContent } from "./profile-fill";
@@ -524,6 +528,7 @@ export async function aiPageSeo(
 
 const NO_MATERIAL_MESSAGE = "ยังไม่มีข้อมูลให้ AI ใช้สร้างเว็บ กรุณาเพิ่มไฟล์ ข้อความ หรือรูปหน้าเว็บก่อน";
 const PLAN_GONE_MESSAGE = "ไม่พบแผนเว็บชุดนี้ กรุณาให้ AI วางแผนใหม่";
+const NO_MENU_MESSAGE = "ยังไม่มีเมนูจากรูปตัวอย่าง กรุณากด \"ให้ AI อ่านรูปตัวอย่าง\" ก่อน หรือเลือกแบบหน้าเดียวตามรูป";
 
 /** The slug as the document stores it: the page slug may hold any letter, the document slug only a-z, 0-9 and "-". */
 function documentSlug(slug: string): string {
@@ -565,7 +570,7 @@ function compileOrFail(jobId: string, input: CompileInput): CompileResult {
  * Step 1 of a site build: one paid call that plans the pages, then one empty page per planned page.
  * Existing pages are removed only after the plan came back usable.
  */
-export async function aiSitePlan(ctx: AiCtx, projectId: string, body: { mode?: unknown }, deps: AiDeps = {}): Promise<SitePlanResponse> {
+export async function aiSitePlan(ctx: AiCtx, projectId: string, body: { mode?: unknown; pageMode?: unknown }, deps: AiDeps = {}): Promise<SitePlanResponse> {
   const project = await loadProject(ctx.orgId, projectId);
   assertWritable(project);
   const b = isRec(body) ? body : {};
@@ -574,6 +579,10 @@ export async function aiSitePlan(ctx: AiCtx, projectId: string, body: { mode?: u
   if (existing.length > 0 && !mode) {
     throw new PageError("โปรเจกต์นี้มีหน้าอยู่แล้ว กรุณาเลือกเพิ่มต่อหรือแทนที่ทุกหน้า", 409, { code: "PAGES_EXIST", existingPageCount: existing.length });
   }
+  const pageMode: PageMode = b.pageMode === "menu" ? "menu" : "single";
+  // The menu comes from the AI scan of the page-design image; without one there is nothing to follow.
+  const menu = pageMode === "menu" ? ((await loadSampleScan(ctx.orgId, project.id))?.menu ?? []) : [];
+  if (pageMode === "menu" && menu.length === 0) throw new WbError(NO_MENU_MESSAGE, 400);
 
   const context = await loadBuildContext(ctx.orgId, project);
   if (!hasMaterial(context, project.brief)) throw new WbError(NO_MATERIAL_MESSAGE, 400);
@@ -593,6 +602,7 @@ export async function aiSitePlan(ctx: AiCtx, projectId: string, body: { mode?: u
               profile: context.profile, sourcesText: context.numbered.text, sourcesTruncated: context.numbered.truncated,
               figma: context.figma, note: context.sources.note, assets: context.assets, channelKinds: context.channelKinds,
               videoCount: context.videos.size, contact: context.contact, imageLabels: attached.labels,
+              pageMode, menu,
             },
             images: attached.images,
             assetIds: new Set(assetIds),
@@ -622,7 +632,7 @@ export async function aiSitePlan(ctx: AiCtx, projectId: string, body: { mode?: u
     ids[p.key] = row.id;
     pages.push({ key: p.key, sections: p.sections.length, page: row });
   });
-  await prisma.wbAiJob.updateMany({ where: { id: jobId, organizationId: ctx.orgId }, data: { state: JSON.stringify({ pages: ids }) } });
+  await prisma.wbAiJob.updateMany({ where: { id: jobId, organizationId: ctx.orgId }, data: { state: JSON.stringify({ pages: ids, pageMode }) } });
   return { jobId, plan, pages, dropped };
 }
 
@@ -647,7 +657,8 @@ export async function aiPageBuild(ctx: AiCtx, projectId: string, body: { planJob
   if (!checked.ok) throw new WbError(PLAN_GONE_MESSAGE, 409);
   const plan = checked.value;
   const planned = plan.pages.find((p) => p.key === pageKey);
-  const stateIds = parseJobOutput(job.state).pages;
+  const jobState = parseJobOutput(job.state);
+  const stateIds = jobState.pages;
   const pageId = isRec(stateIds) && hasOwn(stateIds, pageKey) && typeof stateIds[pageKey] === "string" ? (stateIds[pageKey] as string) : "";
   if (!planned || !pageId) throw new WbError("ไม่พบหน้านี้ในแผนเว็บ", 404);
 
@@ -672,6 +683,8 @@ export async function aiPageBuild(ctx: AiCtx, projectId: string, body: { planJob
     wantedRefs.push(...s.sourceRefs);
   }
   const attached = await attachImages(ctx.orgId, context, wantedAssets);
+  // In menu mode the page design is the home page; every other page borrows its look only.
+  const designRole: DesignRole = jobState.pageMode === "menu" && plan.pages[0]?.key !== pageKey ? "style" : "rebuild";
 
   const { jobId, result } = await runAiJob(
     ctx,
@@ -686,7 +699,7 @@ export async function aiPageBuild(ctx: AiCtx, projectId: string, body: { planJob
               pages: linkable.map((p) => ({ key: p.key, title: p.title })), nav: plan.nav.filter((k) => pageIds.has(k)), styleNotes: plan.styleNotes,
               sourcesText: sourcesForPage(context.numbered, wantedRefs), figma: context.figma, note: context.sources.note,
               assets: context.assets, channelKinds: context.channelKinds, videos: Array.from(context.videos.values()),
-              contact: context.contact, imageLabels: attached.labels,
+              contact: context.contact, imageLabels: attached.labels, designRole,
             },
             images: attached.images,
             known: { assetIds, pageKeys: new Set(pageIds.keys()), allowedUrls: context.allowedUrls },
@@ -777,6 +790,37 @@ export async function aiPageRedesign(
   const answer = unwrap(jobId, result);
   const compiled = compileWith(jobId, answer.blueprint);
   return { applied: false, jobId, baseRevision: got.doc.revision, doc: compiled.doc, dropped: answer.dropped.concat(compiled.dropped) };
+}
+
+// ---------- 8. sample scan ----------
+
+/**
+ * One paid call that reads a page-design image: the menu items, the colours and where the photos are.
+ * The answer is stored on the image row; the browser then cuts the photos out and the owner decides about the colours.
+ */
+export async function aiSampleScan(ctx: AiCtx, projectId: string, body: { sourceId?: unknown }, deps: AiDeps = {}): Promise<SampleScanResponse> {
+  const project = await loadProject(ctx.orgId, projectId);
+  assertWritable(project);
+  const b = isRec(body) ? body : {};
+  const sourceId = typeof b.sourceId === "string" && SAFE_ID.test(b.sourceId) ? b.sourceId : "";
+  if (!sourceId) throw new WbError("กรุณาเลือกรูปหน้าเว็บตัวอย่างที่จะให้ AI อ่าน", 400);
+  const slices = await readScreenshotSlices(ctx.orgId, project.id, sourceId);
+  const images = (slices?.images ?? []).filter((u) => u.length <= IMAGE_LIMITS.dataUrlChars).slice(0, BUILD_IMAGE_LIMITS.slices);
+  if (!slices || images.length === 0) throw new WbError("ไม่พบรูปหน้าเว็บตัวอย่างนี้ อาจถูกลบไปแล้ว", 404);
+
+  const { jobId, result } = await runAiJob(
+    ctx,
+    {
+      operation: OP.sampleScan, projectId: project.id, customerId: project.customerId,
+      inputSummary: `sample scan: ${images.length} part(s)`,
+      run: (call) => scanSample({ language: languageOf(project), images }, call),
+    },
+    deps,
+  );
+  const answer = unwrap(jobId, result);
+  const scan = { ...answer.scan, scannedAt: new Date().toISOString() };
+  await saveSampleScan(ctx.orgId, project.id, sourceId, scan);
+  return { jobId, scan, dropped: answer.dropped };
 }
 
 // ---------- jobs ----------

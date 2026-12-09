@@ -12,6 +12,7 @@ import type { PageBuildResponse, SitePlanResponse } from "@/lib/website-builder/
 import AiCostNotice from "../ai/AiCostNotice";
 import { ConfirmDialog } from "../shared";
 import { postRaw } from "./build-api";
+import { StepTitle } from "./SourcesPanel";
 import {
   hasPending, homeItem, itemsFromPlan, markBuilding, markDone, markFailed, nextToStart, progress, restore, retry,
   type BuildItem, type BuildStatus,
@@ -50,6 +51,11 @@ function DroppedNote({ dropped }: { dropped: string[] }) {
   );
 }
 
+const PAGE_MODES = [
+  { value: "single", label: "หน้าเดียวตามรูป", hint: "สร้างตามรูปตัวอย่างเป็นหน้ายาวหน้าเดียว ไม่มีรูปก็สร้างเท่าที่ข้อมูลมี" },
+  { value: "menu", label: "สร้างหน้าตามเมนู", hint: "หน้าละ 1 เมนูจากรูปตัวอย่าง หน้าแรกตามรูป หน้าอื่นเขียนจากไฟล์ข้อมูลในสไตล์เดียวกัน ต้องให้ AI อ่านรูปตัวอย่างก่อน" },
+] as const;
+
 export default function BuildRunner({ projectId, disabled, dirty, ready }: {
   projectId: string;
   disabled?: boolean;
@@ -66,6 +72,7 @@ export default function BuildRunner({ projectId, disabled, dirty, ready }: {
   const [mode, setMode] = useState<"append" | "replace">("append");
   const [confirmText, setConfirmText] = useState("");
   const [dirtyAsk, setDirtyAsk] = useState(false);
+  const [pageMode, setPageMode] = useState<"single" | "menu">("single");
 
   const itemsRef = useRef<BuildItem[]>([]);
   const planJobRef = useRef("");
@@ -147,7 +154,7 @@ export default function BuildRunner({ projectId, disabled, dirty, ready }: {
     setExisting(null);
     setDirtyAsk(false);
     setPlanning(true);
-    const res = await postRaw<SitePlanResponse>(`/api/website-builder/projects/${projectId}/ai/site-plan`, planMode ? { mode: planMode } : {});
+    const res = await postRaw<SitePlanResponse>(`/api/website-builder/projects/${projectId}/ai/site-plan`, { ...(planMode ? { mode: planMode } : {}), pageMode });
     setPlanning(false);
     if (!res.ok) {
       if (res.status === 409 && res.code === "PAGES_EXIST") {
@@ -196,9 +203,18 @@ export default function BuildRunner({ projectId, disabled, dirty, ready }: {
   const replaceReady = mode !== "replace" || confirmText === "REPLACE";
 
   return (
-    <Panel title="สร้างเว็บ" subtitle="AI วางโครงเว็บก่อน แล้วเขียนทีละหน้า ทำพร้อมกันครั้งละ 2 หน้า">
+    <Panel title={<StepTitle n={3}>สร้างเว็บ</StepTitle>} subtitle="AI วางโครงเว็บก่อน แล้วเขียนทีละหน้า ทำพร้อมกันครั้งละ 2 หน้า">
       <div className="grid gap-4">
         <div className="grid gap-2">
+          <fieldset className="grid gap-2 sm:grid-cols-2" disabled={disabled || active}>
+            <legend className="mb-1 text-sm font-medium text-brand-navy">จำนวนหน้า</legend>
+            {PAGE_MODES.map((m) => (
+              <label key={m.value} className={cn("flex cursor-pointer items-start gap-2 rounded-2xl border p-3 text-sm", pageMode === m.value ? "border-brand-blue bg-brand-mist" : "border-gray-200 bg-white/70")}>
+                <input type="radio" name="wb-page-mode" className="mt-1 h-4 w-4" checked={pageMode === m.value} onChange={() => setPageMode(m.value)} />
+                <span className="text-brand-navy">{m.label}<span className="block text-xs text-gray-500">{m.hint}</span></span>
+              </label>
+            ))}
+          </fieldset>
           <AiCostNotice />
           {!ready ? <p className="text-xs text-gray-500">ยังไม่มีข้อมูลที่บันทึกไว้ให้ AI ใช้ ถ้าโปรเจกต์มีบรีฟหรือข้อมูลลูกค้า AI จะใช้ข้อมูลนั้น</p> : null}
           <div className="flex flex-wrap items-center gap-2">

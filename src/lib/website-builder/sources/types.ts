@@ -3,6 +3,7 @@
  * (a Word document, a Figma export, a screenshot of a page, a free note, and the contact channels).
  * Shared types only. No server imports here, so tests and the browser can use it.
  */
+import type { SampleScan } from "./sample-scan-logic";
 
 export const SOURCE_KINDS = ["doc", "figma", "screenshot", "note", "channels"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
@@ -108,10 +109,12 @@ export const SOURCE_FILES_PER_PROJECT = 10;
 
 /** Extra facts stored beside a source row. */
 export interface SourceMeta {
-  /** Number of slices of a screenshot source, and the size they were scaled to. */
+  /** Number of slices of a screenshot source, and the size of the original picture in pixels. */
   imageCount?: number;
   width?: number;
   height?: number;
+  /** What the AI read from a screenshot source: menu, colours and photo frames. Read it through readSampleScan. */
+  scan?: SampleScan;
   blockCount?: number;
   tableCount?: number;
   nodeCount?: number;
