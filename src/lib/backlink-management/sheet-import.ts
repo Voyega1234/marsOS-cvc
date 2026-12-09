@@ -234,6 +234,40 @@ export function parseExpenseTab(grid: Grid): ParsedTab<SheetExpenseRow> {
   return { ok: true, error: "", headerRow: h.headerIndex + 1, rows, truncated };
 }
 
+/** ตำแหน่งหัวตารางของแท็บ Expense Log (หาจากชื่อหัว ไม่ใช่ตำแหน่ง): headerRow นับจาก 1, คอลัมน์นับจาก 0 — ไม่พบ = null */
+export interface ExpenseTabLayout {
+  headerRow: number;
+  date?: number; client?: number; project?: number; site?: number; type?: number;
+  cost: number; anchor?: number; status: number; note?: number;
+}
+export function expenseTabLayout(grid: Grid): ExpenseTabLayout | null {
+  const h = findHeader(grid, EXPENSE_COLS, (c) => c.cost !== undefined && c.status !== undefined && (c.project !== undefined || c.client !== undefined));
+  if (!h || h.cols.cost === undefined || h.cols.status === undefined) return null;
+  return {
+    headerRow: h.headerIndex + 1,
+    date: h.cols.date, client: h.cols.client, project: h.cols.project, site: h.cols.site, type: h.cols.type,
+    cost: h.cols.cost, anchor: h.cols.anchor, status: h.cols.status, note: h.cols.note,
+  };
+}
+
+/**
+ * เครื่องหมายในช่อง Note ของแถว Expense Log ที่ MarsOS เขียนเองตอนปิดงานคำขอ: "[MarsOS <id คำขอ> #<ลายนิ้วมือ>]"
+ * ตัวนำเข้าเห็นเครื่องหมายนี้ = แถวนี้คือคำขอนั้นอยู่แล้ว ไม่สร้างซ้ำและไม่แก้คำขอตามแถว
+ * ลายนิ้วมือ (7 ตัว) = ค่าที่ระบบเขียนลงแถวนั้น ใช้ตรวจตอนล้างแถวว่ายังไม่มีใครแก้ (ดู expense-log-write.ts) — ไม่มี = เครื่องหมายแบบเดิม
+ */
+const EXPENSE_MARKER_RE = /\[MarsOS ([A-Za-z0-9_-]{8,64})(?: #([0-9a-z]{7}))?\]/;
+export function expenseMarker(requestId: string, fingerprint = ""): string {
+  return fingerprint ? `[MarsOS ${requestId} #${fingerprint}]` : `[MarsOS ${requestId}]`;
+}
+/** id คำขอจากเครื่องหมายในช่อง Note — ไม่มีเครื่องหมาย = "" */
+export function markerRequestId(note: string): string {
+  return EXPENSE_MARKER_RE.exec(note)?.[1] ?? "";
+}
+/** ลายนิ้วมือจากเครื่องหมายในช่อง Note — ไม่มีเครื่องหมาย / เครื่องหมายแบบเดิม = "" */
+export function markerFingerprint(note: string): string {
+  return EXPENSE_MARKER_RE.exec(note)?.[2] ?? "";
+}
+
 /** หาแท็บจากชื่อ: ตรงเป๊ะก่อน แล้วค่อยดูว่ามีคำนั้นอยู่ในชื่อ */
 export function pickTab(titles: string[], exact: string[], contains: string[]): string | null {
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
@@ -411,6 +445,14 @@ function capKey(keyBase: string): string {
   return keyBase.length > KEY_MAX ? `${keyBase.slice(0, KEY_HEAD)}~${shortHash(keyBase)}` : keyBase;
 }
 
+/**
+ * ฐานของ rowKey ของแถว Expense Log (ยังไม่มี "#ลำดับ" ต่อท้าย) — ตัวนำเข้าและตัวเขียน Expense Log ต้องใช้สูตรเดียวกัน
+ * projectKey = normName ของชื่อโปรเจกต์ในแถว (ใช้เฉพาะแถวที่ไม่มี URL)
+ */
+export function expenseKeyBase(e: { url: string; site: string; type: string }, projectKey: string): string {
+  return capKey(e.url ? `u|${urlKey(e.url)}` : e.site ? `s|${projectKey}|${normName(e.site)}` : `n|${projectKey}|${normName(e.type)}`);
+}
+
 function nameList(items: string[]): string {
   const more = items.length - WARN_NAMES;
   return items.slice(0, WARN_NAMES).join(", ") + (more > 0 ? ` และอีก ${more} โปรเจกต์` : "");
@@ -568,8 +610,26 @@ export function planImport(input: PlanInput): ImportPlan {
   // ───── rowKey ของแต่ละแถว ─────
   // แถวที่ key ฐานเดียวกัน (เช่น URL เดียวกันในสองโปรเจกต์) ต่างกันแค่เลขลำดับท้าย key ถ้านับตามตำแหน่งอย่างเดียว
   // พอแถวบนถูกแก้หรือลบ แถวล่างจะเลื่อนขึ้นไปทับคำขอของแถวบน จึงจับคู่กับแถวจำเดิมจากเนื้อหาก่อน แล้วค่อยตามลำดับ
-  const keyBaseOf = (e: SheetExpenseRow, p: ProjectPlan) =>
-    capKey(e.url ? `u|${urlKey(e.url)}` : e.site ? `s|${p.key}|${normName(e.site)}` : `n|${p.key}|${normName(e.type)}`);
+  const keyBaseOf = (e: SheetExpenseRow, p: ProjectPlan) => expenseKeyBase(e, p.key);
+  // แถวที่ MarsOS เขียนเอง (มีเครื่องหมาย [MarsOS <id>] ใน Note): ผูกกับคำขอนั้นตรง ๆ ไม่เข้ากระบวนการจับคู่ด้วย key / URL
+  // และคำขอนั้นกับแถวจำของมันห้ามถูกแถวอื่น (URL เดียวกัน) หยิบไปใช้
+  // เครื่องหมายเดียวกันซ้ำหลายแถว (คนคัดลอกแถว): แถวแรกเท่านั้นที่เป็นของคำขอ แถวถัดไปเป็นแถวธรรมดาที่คนเพิ่มเอง
+  const markerOf = new Map<SheetExpenseRow, string>();
+  const markerOwned = new Set<string>();
+  const markerCopies = new Set<SheetExpenseRow>();
+  for (const e of input.expenses) {
+    if (expenseStatusKind(e.status) !== "published") continue;
+    const id = markerRequestId(e.note);
+    if (!id) continue;
+    if (markerOwned.has(id) && reqById.has(id)) { markerCopies.add(e); continue; }
+    markerOf.set(e, id);
+    markerOwned.add(id);
+    if (reqById.has(id)) claimed.add(id);
+  }
+  const markerRowKey = new Map<string, string>();
+  for (const r of input.importRows) {
+    if (markerOwned.has(r.requestId) && !markerRowKey.has(r.requestId)) markerRowKey.set(r.requestId, r.rowKey);
+  }
   const rememberedByBase = new Map<string, { occ: number; row: ExistingImportRow }[]>();
   for (const r of input.importRows) {
     const cut = r.rowKey.lastIndexOf("#");
@@ -583,6 +643,7 @@ export function planImport(input: PlanInput): ImportPlan {
   const keyGroups = new Map<string, KeyCandidate[]>();
   for (const e of input.expenses) {
     if (expenseStatusKind(e.status) !== "published") continue;
+    if (markerOf.has(e)) continue;
     const p = planOf(sheetProjectName(e));
     if (!p || p.resolution === "ambiguous") continue;
     const keyBase = keyBaseOf(e, p);
@@ -593,7 +654,8 @@ export function planImport(input: PlanInput): ImportPlan {
   const keyOf = new Map<SheetExpenseRow, string>();
   keyGroups.forEach((rows, keyBase) => {
     const remembered = (rememberedByBase.get(keyBase) ?? []).slice().sort((a, b) => a.occ - b.occ);
-    const used = new Set<number>();
+    // แถวจำของคำขอที่มีแถวเครื่องหมายอยู่ในชีท = ใช้ไปแล้ว แถวอื่นหยิบไม่ได้
+    const used = new Set<number>(remembered.filter((m) => markerOwned.has(m.row.requestId)).map((m) => m.occ));
     let pending = rows;
     const take = (match: (row: KeyCandidate, req: ExistingRequest | null) => boolean) => {
       const rest: KeyCandidate[] = [];
@@ -645,6 +707,26 @@ export function planImport(input: PlanInput): ImportPlan {
     }
     publishedRows++;
     publishedTotal = round2(publishedTotal + (e.cost ?? 0));
+    const markerId = markerOf.get(e);
+    if (markerId) {
+      // แถวที่ MarsOS เขียนเองตอนปิดงาน: คำขอเป็นเจ้าของข้อมูล — ไม่สร้างซ้ำ ไม่เทียบ ไม่แก้คำขอตามแถว (แม้เปิด "แก้ให้ตรงชีท")
+      const req = reqById.get(markerId);
+      base.rowKey = markerRowKey.get(markerId) ?? "";
+      base.hasImportRow = !!base.rowKey;
+      if (!req) {
+        base.rowKey = "";
+        base.hasImportRow = false;
+        base.warnings.push("แถวนี้ MarsOS เขียนเองตอนปิดงาน แต่คำขอถูกลบใน MarsOS แล้ว — ไม่สร้างใหม่ให้เอง (ลบแถวนี้ในชีทได้ถ้าไม่ใช้แล้ว)");
+        skip("deleted_in_app");
+        continue;
+      }
+      base.requestId = req.id;
+      base.action = "same";
+      importTotal = round2(importTotal + costOf(req));
+      expenses.push(base);
+      continue;
+    }
+    if (markerCopies.has(e)) base.warnings.push("ช่อง Note มีเครื่องหมาย MarsOS ซ้ำกับแถวก่อนหน้า (น่าจะคัดลอกแถว) — นับเป็นรายการแยกของชีท ลบเครื่องหมายในช่อง Note ของแถวนี้ออก");
     const p = planOf(name);
     if (!p) { skip("no_project"); continue; }
     if (p.resolution === "ambiguous") { skip("unresolved"); continue; }

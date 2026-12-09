@@ -214,7 +214,7 @@ export default function RequestDialog({ open, onOpenChange, meta, edit, duplicat
     setSaving(true);
     try {
       if (edit) {
-        await api(`/api/backlink-management/requests/${edit.id}`, {
+        const saved = await api<{ warning?: string }>(`/api/backlink-management/requests/${edit.id}`, {
           method: "PATCH",
           json: {
             targetUrl: f.targetUrl, anchorText: f.anchorText, keyword: f.keyword, linkType: f.linkType, notes: f.notes,
@@ -227,6 +227,8 @@ export default function RequestDialog({ open, onOpenChange, meta, edit, duplicat
           },
         });
         toast.success("บันทึกแล้ว");
+        // คำขอที่ปิดงานแล้วและราคาเปลี่ยน: เซิร์ฟเวอร์แก้ Cost ในชีท Budget Tracker ให้ — แก้ไม่ได้ต้องบอก
+        if (saved?.warning) toast.warning(saved.warning, { duration: 12_000 });
       } else {
         // ช่องว่างของแพ็กเกจ: เซิร์ฟเวอร์จองช่องในหน้า Quota + Google Sheet ไปพร้อมกับการสร้างคำขอ
         const bookQuota = libraryQuota;

@@ -19,7 +19,7 @@ import {
 
 const REQ_OPTS = { timeout: 20_000 };
 /** อ่านเกินเพดานของตัว parser เล็กน้อย เพื่อให้รู้ว่าชีทยาวเกินแล้วถูกตัด */
-const READ_ROWS = 6000;
+export const READ_ROWS = 6000;
 const READ_RANGE = `A1:Z${READ_ROWS}`;
 const ASANA_PUSH_CAP = 25;
 

@@ -3,8 +3,11 @@ import { markSheetDirty } from "@/lib/backlink-management/sheet-sync";
 import { prisma } from "@/lib/prisma";
 import { requireStaff, isCtx, serverError, addEvent, parseDateOnly } from "@/lib/backlink-management/server";
 import { deleteRequestTask, pushRequestChange } from "@/lib/backlink-management/asana-sync";
-import { isValidPeriod, round2 } from "@/lib/backlink-management/budget";
-import { budgetFor, enrichOne } from "@/lib/backlink-management/requests-server";
+import { currentPeriod, isValidPeriod, round2 } from "@/lib/backlink-management/budget";
+import { enrichOne } from "@/lib/backlink-management/requests-server";
+import { approveBudgetCheck } from "@/lib/backlink-management/budget-merge";
+import { inSheetRequestIds, readTrackerSheet } from "@/lib/backlink-management/budget-read-server";
+import { listAllProjects } from "@/lib/backlink-management/projects";
 import { isHttpUrl, resolveAction } from "@/lib/backlink-management/workflow";
 import { LINK_TYPES, isApprover, statusLabel } from "@/lib/backlink-management/types";
 import { deleteRequestAttachments } from "@/lib/backlink-management/attachments-server";
@@ -15,6 +18,9 @@ import {
 } from "@/lib/backlink-management/quota-server";
 import { readConfirmOverwrite } from "@/lib/backlink-management/quota-write";
 import { quotaFail } from "@/lib/backlink-management/quota-route";
+import {
+  EXPENSE_DONE_STATUSES, appendRequestToExpenseLog, clearRequestFromExpenseLog, updateExpenseLogCost,
+} from "@/lib/backlink-management/expense-log-write-server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -99,26 +105,56 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         data.approvedAt = null;
       }
 
+      // ด่านเช็คงบตอนอนุมัติ = ยอดคงเหลือทั้งโปรเจกต์ ชุดเดียวกับแท็บ Budget (เจ้าของสั่ง 2026-12-09)
+      // อ่านชีทก่อนเปิดธุรกรรม (เรียก Google ใน Serializable transaction ไม่ได้) · อ่านชีทไม่ได้ = ใช้ตัวเลขใน MarsOS ทั้งหมด
+      const approveCtx = b.action === "approve"
+        ? await (async () => {
+            const projects = await listAllProjects(ctx.orgId);
+            const [tracker, inSheetIds] = await Promise.all([readTrackerSheet(ctx.orgId, projects), inSheetRequestIds(ctx.orgId)]);
+            const project = projects.find((p) => p.id === cur.projectId) ?? { id: cur.projectId, name: "", clientName: "" };
+            return { project, sheet: tracker.sheet, inSheetIds };
+          })()
+        : null;
+
       try {
         await prisma.$transaction(
           async (tx) => {
             const fresh = await tx.blmRequest.findFirst({ where: { id: cur.id, organizationId: ctx.orgId } });
             if (!fresh || fresh.status !== cur.status) throw new Error("สถานะของคำขอเพิ่งถูกเปลี่ยนโดยผู้อื่น กรุณารีเฟรชแล้วลองใหม่");
-            if (b.action === "approve") {
-              const { summary, hasBudgetRow } = await budgetFor(tx, ctx.orgId, fresh.projectId, fresh.budgetPeriod, {
-                id: fresh.id, status: "APPROVED", quotedPrice: fresh.quotedPrice, actualPrice: fresh.actualPrice,
+            if (b.action === "approve" && approveCtx) {
+              const [budgets, requests] = await Promise.all([
+                tx.blmBudget.findMany({
+                  where: { organizationId: ctx.orgId, projectId: fresh.projectId },
+                  select: { id: true, projectId: true, period: true, approvedAmount: true, note: true },
+                }),
+                tx.blmRequest.findMany({
+                  where: { organizationId: ctx.orgId, projectId: fresh.projectId },
+                  select: { id: true, projectId: true, status: true, quotedPrice: true, actualPrice: true, liveUrl: true, publishedAt: true, budgetPeriod: true },
+                }),
+              ]);
+              const check = approveBudgetCheck({
+                project: approveCtx.project,
+                budgets,
+                requests: requests.map((r) => ({
+                  id: r.id, projectId: r.projectId, status: r.status, quotedPrice: r.quotedPrice, actualPrice: r.actualPrice,
+                  liveUrl: r.liveUrl ?? "", publishedPeriod: r.publishedAt ? currentPeriod(r.publishedAt) : "", budgetPeriod: r.budgetPeriod,
+                })),
+                candidate: { id: fresh.id, quotedPrice: fresh.quotedPrice },
+                sheet: approveCtx.sheet,
+                inSheetIds: approveCtx.inSheetIds,
               });
-              if (summary.remaining < 0) {
+              if (check.overBudget) {
                 if (!(b.force === true && ctx.role === "ADMIN")) {
-                  const msg = hasBudgetRow
-                    ? `อนุมัติไม่ได้: งบเดือน ${fresh.budgetPeriod} ไม่พอ — งบที่อนุมัติ ${thb(summary.approved)}, กันงบแล้ว ${thb(summary.reserved)}, ใช้จริง ${thb(summary.actual)}, หลังอนุมัติจะเกินงบ ${thb(-summary.remaining)}`
-                    : `อนุมัติไม่ได้: ยังไม่ได้ตั้งงบของเดือนนี้ (${fresh.budgetPeriod}) — หลังอนุมัติจะเกินงบ ${thb(-summary.remaining)}`;
-                  throw new BudgetBlock({ error: msg, budget: { ...summary, hasBudgetRow, period: fresh.budgetPeriod } });
+                  const src = check.sheetRead ? "" : " (อ่านชีท Budget Tracker ไม่ได้ ตัวเลขนี้มาจาก MarsOS อย่างเดียว)";
+                  const msg = check.hasBudget
+                    ? `อนุมัติไม่ได้: งบทั้งโปรเจกต์ไม่พอ — งบที่อนุมัติ ${thb(check.approved)}, ใช้จริง ${thb(check.actual)}, กันงบรวมคำขอนี้ ${thb(check.reserved)}, หลังอนุมัติจะเกินงบ ${thb(-check.remaining)}${src}`
+                    : `อนุมัติไม่ได้: โปรเจกต์นี้ยังไม่ได้ตั้งงบ — หลังอนุมัติจะเกินงบ ${thb(-check.remaining)}${src}`;
+                  throw new BudgetBlock({ error: msg, budget: { ...check, hasBudgetRow: check.hasBudget, period: "all" } });
                 }
                 eventNote = "อนุมัติเกินงบโดยผู้ดูแล";
               }
             }
-            await tx.blmRequest.update({ where: { id: cur.id }, data });
+          await tx.blmRequest.update({ where: { id: cur.id }, data });
           },
           { isolationLevel: "Serializable" },
         );
@@ -151,6 +187,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       if (b.action === "publish" && savedLiveUrl) {
         const w = await publishRequestQuota(ctx, cur.id, savedLiveUrl, quotaDepsOf(b.confirmOverwrite));
         if (w) warnings.push(w);
+      }
+      // ปิดงาน → เพิ่มแถวใน Expense Log ของชีท Budget Tracker (แท็บ Budget กับหน้า Report อ่านยอดใช้จริงจากชีทนี้)
+      // ไม่ throw; ลงไม่ได้ = เตือน แล้วกด "ลงชีท" ในแท็บ Budget ซ้ำได้
+      if (b.action === "publish") {
+        const log = await appendRequestToExpenseLog({ orgId: ctx.orgId, requestId: cur.id });
+        if (log.warning) warnings.push(log.warning);
       }
       const warning = warnings.join(" · ");
       await markSheetDirty(ctx.orgId);
@@ -236,8 +278,19 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       await addEvent({ organizationId: ctx.orgId, requestId: cur.id, type: "ASSIGN", note: u ? `มอบหมายให้ ${u.name ?? u.email}` : "ยกเลิกผู้รับผิดชอบ", actorId: ctx.userId });
     }
     if ("dueDate" in data || assigneeChanged) await pushRequestChange(ctx.orgId, cur.id, "");
+    // แก้ราคาของคำขอที่ปิดงานแล้ว → แก้ช่อง Cost ของแถวที่ MarsOS เขียนใน Expense Log (เฉพาะเมื่อชีทยังเป็นราคาเดิม)
+    let warning = "";
+    if (EXPENSE_DONE_STATUSES.includes(cur.status)) {
+      const oldCost = cur.actualPrice ?? cur.quotedPrice;
+      const newQuoted = typeof data.quotedPrice === "number" ? data.quotedPrice : cur.quotedPrice;
+      const newActual = "actualPrice" in data ? (data.actualPrice as number | null) : cur.actualPrice;
+      const newCost = newActual ?? newQuoted;
+      if (newCost !== oldCost) {
+        warning = (await updateExpenseLogCost({ orgId: ctx.orgId, requestId: cur.id, oldCost, newCost })).warning;
+      }
+    }
     await markSheetDirty(ctx.orgId);
-    return NextResponse.json({ request: await enrichOne(ctx.orgId, cur.id) });
+    return NextResponse.json({ request: await enrichOne(ctx.orgId, cur.id), ...(warning ? { warning } : {}) });
   } catch (e) {
     return serverError(e);
   }
@@ -289,6 +342,12 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
       if (w) warnings.push(w);
     } catch (e) {
       return e instanceof QuotaError ? quotaFail(e) : serverError(e);
+    }
+
+    // 4) คำขอที่ปิดงานแล้ว: ล้างแถวที่ MarsOS เขียนไว้ใน Expense Log — ไม่ throw; แถวที่ถูกแก้หรือคนพิมพ์เองไม่แตะ แค่เตือน
+    if (EXPENSE_DONE_STATUSES.includes(cur.status)) {
+      const log = await clearRequestFromExpenseLog({ orgId: ctx.orgId, request: cur });
+      if (log.warning) warnings.push(log.warning);
     }
 
     await prisma.blmRequest.delete({ where: { id: cur.id } });

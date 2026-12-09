@@ -1,7 +1,7 @@
 /** Run: npx tsx src/lib/backlink-management/sheet-import.test.ts */
 import assert from "node:assert/strict";
 import {
-  coerceUrl, expenseStatusKind, isTotalRow, normName, parseAmount, parseBudgetTab, parseExpenseTab, parseSheetDate, pickBudgetTab, pickExpenseTab,
+  coerceUrl, expenseMarker, expenseStatusKind, isTotalRow, markerFingerprint, markerRequestId, normName, parseAmount, parseBudgetTab, parseExpenseTab, parseSheetDate, pickBudgetTab, pickExpenseTab,
   planImport, sanitizeProjectMap, shortHash, suggestBudgetPeriod, urlKey,
   type ExistingImportRow, type ExistingRequest, type Grid, type PlanInput,
 } from "./sheet-import";
@@ -632,6 +632,158 @@ t("sanitizeProjectMap: ทิ้งค่าที่ไม่ใช่ข้อ
   assert.deepEqual(sanitizeProjectMap({ a: "x", b: 1, c: "", d: null, e: "new" }), { a: "x", e: "new" });
   assert.deepEqual(sanitizeProjectMap(["a"]), {});
   assert.deepEqual(sanitizeProjectMap(null), {});
+});
+
+// ───────── แถวที่ MarsOS เขียนเอง (เครื่องหมาย [MarsOS <id>] ในช่อง Note) ─────────
+t("expenseMarker / markerRequestId: ไปกลับได้, ฝังในโน้ตยาวได้, ไม่มีเครื่องหมาย = ว่าง", () => {
+  assert.equal(expenseMarker("req-abcdef12"), "[MarsOS req-abcdef12]");
+  assert.equal(markerRequestId(expenseMarker("req-abcdef12")), "req-abcdef12");
+  assert.equal(markerRequestId(`จ่ายแล้ว ${expenseMarker("cm9abc123xyz")} ขอบคุณครับ`), "cm9abc123xyz");
+  assert.equal(markerRequestId(""), "");
+  assert.equal(markerRequestId("ซ้ำ"), "");
+  assert.equal(markerRequestId("[MarsOS ]"), "");
+  assert.equal(markerRequestId("[MarsOS short]"), ""); // id สั้นกว่า 8 ตัวไม่ใช่เครื่องหมาย
+  assert.equal(markerRequestId("MarsOS req-abcdef12"), ""); // ไม่มีวงเล็บ
+});
+
+const MARK_ID = "req-mark0001";
+const MARK_HEAD = EXPENSE[3];
+function markerPlan(rows: unknown[][], requests: ExistingRequest[], extra: Partial<PlanInput> = {}) {
+  const grid: Grid = [MARK_HEAD, ...(rows as Grid)];
+  return planImport(base({
+    budgets: [], expenses: parseExpenseTab(grid).rows,
+    projects: [{ id: "p-beta", name: "Beta Clinic", clientName: "", manual: true }],
+    requests, ...extra,
+  }));
+}
+
+t("marker: แถวที่ Note มี [MarsOS id] ของคำขอที่ยังอยู่ = same ไม่สร้างคำขอใหม่ ไม่แก้คำขอ", () => {
+  // ราคา/URL ในแถวต่างจากคำขอโดยตั้งใจ: แถวที่ MarsOS เขียนเอง คำขอเป็นเจ้าของข้อมูล (แม้ update = true)
+  const mine = handRequest({ id: MARK_ID, liveUrl: NEWS_URL, quotedPrice: 2500 });
+  const plan = markerPlan(
+    [[46058, "Beta Clinic", "Beta Clinic", "https://changed.example/z", "General", 9999, "", "Published", `${expenseMarker(MARK_ID)} โน้ต`]],
+    [mine],
+  );
+  assert.equal(plan.expenses.length, 1);
+  const e = plan.expenses[0];
+  assert.equal(e.action, "same");
+  assert.equal(e.requestId, MARK_ID);
+  assert.equal(e.skipReason, "");
+  assert.equal(plan.summary.expensesSame, 1);
+  assert.equal(plan.summary.expensesCreate, 0);
+  assert.equal(plan.summary.expensesUpdate, 0);
+  assert.equal(plan.summary.expensesLink, 0);
+  assert.deepEqual(plan.summary.skipped, {});
+  assert.equal(plan.summary.importTotal, 2500); // ยอดนับตามคำขอ ไม่ใช่ตามแถว
+});
+
+t("marker: คำขอของเครื่องหมายถูกลบใน MarsOS แล้ว = ข้าม deleted_in_app + คำเตือน ไม่นำเข้าเป็นคำขอใหม่", () => {
+  const plan = markerPlan(
+    [[46058, "Beta Clinic", "Beta Clinic", NEWS_URL, "General", 2500, "", "Published", expenseMarker(MARK_ID)]],
+    [],
+  );
+  const e = plan.expenses[0];
+  assert.equal(e.action, "skip");
+  assert.equal(e.skipReason, "deleted_in_app");
+  assert.equal(e.requestId, null);
+  assert.ok(e.warnings.length > 0);
+  assert.equal(plan.summary.skipped.deleted_in_app, 1);
+  assert.equal(plan.summary.expensesCreate, 0);
+  assert.equal(plan.summary.expensesSame, 0);
+  assert.equal(plan.summary.importTotal, 0);
+  // แถว Published ปกติ (ไม่มีเครื่องหมาย) URL เดียวกัน ยังสร้างได้ — ต่างกันที่เครื่องหมายอย่างเดียว
+  const plain = markerPlan([[46058, "Beta Clinic", "Beta Clinic", NEWS_URL, "General", 2500, "", "Published", ""]], []);
+  assert.equal(plain.expenses[0].action, "create");
+});
+
+t("marker: คำขอของเครื่องหมายไม่ถูกแถวอื่น (URL เดียวกัน ไม่มีเครื่องหมาย) หยิบไปจับคู่", () => {
+  const mine = handRequest({ id: MARK_ID });
+  const plan = markerPlan(
+    [
+      [46058, "Beta Clinic", "Beta Clinic", NEWS_URL, "General", 2500, "", "Published", expenseMarker(MARK_ID)],
+      [46059, "Beta Clinic", "Beta Clinic", NEWS_URL, "General", 2500, "", "Published", ""],
+    ],
+    [mine],
+  );
+  assert.equal(plan.expenses[0].action, "same");
+  assert.equal(plan.expenses[0].requestId, MARK_ID);
+  assert.equal(plan.expenses[1].action, "create"); // ไม่ link เข้าคำขอที่ผูกกับแถว marker แล้ว
+  assert.equal(plan.expenses[1].requestId, null);
+});
+
+t("marker: แถวปกติไม่มีเครื่องหมาย ยังทำงานเหมือนเดิม (สร้างใหม่)", () => {
+  const plan = markerPlan([[46058, "Beta Clinic", "Beta Clinic", "https://news.example.com/other", "General", 1200, "x", "Published", "โน้ตธรรมดา"]], []);
+  const e = plan.expenses[0];
+  assert.equal(e.action, "create");
+  assert.equal(e.data!.cost, 1200);
+  assert.equal(e.data!.note, "โน้ตธรรมดา");
+  assert.equal(plan.summary.expensesCreate, 1);
+});
+
+t("expenseMarker มีลายนิ้วมือ: [MarsOS id #fp] อ่าน id กับลายนิ้วมือกลับได้; เครื่องหมายแบบเก่า = ลายนิ้วมือว่าง", () => {
+  const m = expenseMarker("req-abcdef12", "0ud18mj");
+  assert.equal(m, "[MarsOS req-abcdef12 #0ud18mj]");
+  assert.equal(markerRequestId(m), "req-abcdef12");
+  assert.equal(markerFingerprint(m), "0ud18mj");
+  assert.equal(markerRequestId(`จ่ายแล้ว ${m} ขอบคุณครับ`), "req-abcdef12");
+  assert.equal(markerFingerprint(`จ่ายแล้ว ${m} ขอบคุณครับ`), "0ud18mj");
+  assert.equal(markerFingerprint(expenseMarker("req-abcdef12")), "");
+  assert.equal(markerFingerprint(""), "");
+  assert.equal(markerFingerprint("โน้ตธรรมดา #0ud18mj"), "");
+  // ลายนิ้วมือผิดรูป (สั้น/ตัวพิมพ์ใหญ่) = ไม่ใช่เครื่องหมาย
+  assert.equal(markerRequestId("[MarsOS req-abcdef12 #abc]"), "");
+  assert.equal(markerRequestId("[MarsOS req-abcdef12 #0UD18MJ]"), "");
+});
+
+t("marker: แถวที่ Note มีเครื่องหมายแบบมีลายนิ้วมือ ทำงานเหมือนเครื่องหมายแบบเก่า (same)", () => {
+  const mine = handRequest({ id: MARK_ID, liveUrl: NEWS_URL, quotedPrice: 2500 });
+  const plan = markerPlan(
+    [[46058, "Beta Clinic", "Beta Clinic", NEWS_URL, "General", 2500, "", "Published", expenseMarker(MARK_ID, "0ud18mj")]],
+    [mine],
+  );
+  assert.equal(plan.expenses[0].action, "same");
+  assert.equal(plan.expenses[0].requestId, MARK_ID);
+  assert.equal(plan.summary.expensesCreate, 0);
+});
+
+t("marker: แถวที่คัดลอกมา (เครื่องหมายซ้ำ) = แถวแรกเป็นของคำขอ แถวที่ซ้ำนับเป็นรายการแยก + คำเตือน", () => {
+  const mine = handRequest({ id: MARK_ID, liveUrl: NEWS_URL, quotedPrice: 2500 });
+  const mark = expenseMarker(MARK_ID, "0ud18mj");
+  const plan = markerPlan(
+    [
+      [46058, "Beta Clinic", "Beta Clinic", NEWS_URL, "General", 2500, "", "Published", mark],
+      [46070, "Beta Clinic", "Beta Clinic", "https://copy.example.com/p", "General", 1800, "", "Published", mark],
+    ],
+    [mine],
+  );
+  assert.equal(plan.expenses.length, 2);
+  assert.equal(plan.expenses[0].action, "same");
+  assert.equal(plan.expenses[0].requestId, MARK_ID);
+  assert.deepEqual(plan.expenses[0].warnings.filter((w) => w.includes("ซ้ำกับแถวก่อนหน้า")), []);
+  const copy = plan.expenses[1];
+  assert.equal(copy.action, "create");
+  assert.equal(copy.requestId, null);
+  assert.equal(copy.data!.cost, 1800);
+  assert.ok(copy.warnings.some((w) => w.includes("ซ้ำกับแถวก่อนหน้า")), copy.warnings.join(" | "));
+  assert.equal(plan.summary.expensesSame, 1);
+  assert.equal(plan.summary.expensesCreate, 1);
+});
+
+t("marker: คำขอถูกลบใน MarsOS แล้ว และเครื่องหมายอยู่ 2 แถว = ข้ามทั้ง 2 แถว ไม่นำเข้า", () => {
+  const mark = expenseMarker(MARK_ID, "0ud18mj");
+  const plan = markerPlan(
+    [
+      [46058, "Beta Clinic", "Beta Clinic", NEWS_URL, "General", 2500, "", "Published", mark],
+      [46070, "Beta Clinic", "Beta Clinic", "https://copy.example.com/p", "General", 1800, "", "Published", mark],
+    ],
+    [],
+  );
+  for (const e of plan.expenses) {
+    assert.equal(e.action, "skip");
+    assert.equal(e.skipReason, "deleted_in_app");
+  }
+  assert.equal(plan.summary.skipped.deleted_in_app, 2);
+  assert.equal(plan.summary.expensesCreate, 0);
 });
 
 console.log(`\n${n} tests passed`);

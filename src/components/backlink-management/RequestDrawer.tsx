@@ -263,8 +263,8 @@ export default function RequestDrawer({ id, onClose, role, userId, onChanged, on
           <DialogHeader><DialogTitle>อนุมัติไม่ได้ — งบไม่พอ</DialogTitle><DialogDescription>{block?.error}</DialogDescription></DialogHeader>
           {block ? (
             <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
-              <dt>งบที่อนุมัติ ({block.budget.period})</dt><dd className="text-right">{money(block.budget.approved)}</dd>
-              <dt>กันงบแล้ว</dt><dd className="text-right">{money(block.budget.reserved)}</dd>
+              <dt>{block.budget.period === "all" ? "งบที่อนุมัติ (ทั้งโปรเจกต์)" : `งบที่อนุมัติ (${block.budget.period})`}</dt><dd className="text-right">{money(block.budget.approved)}</dd>
+              <dt>{block.budget.period === "all" ? "กันงบ (รวมคำขอนี้)" : "กันงบแล้ว"}</dt><dd className="text-right">{money(block.budget.reserved)}</dd>
               <dt>ใช้จริง</dt><dd className="text-right">{money(block.budget.actual)}</dd>
               <dt>คงเหลือหลังอนุมัติ</dt><dd className="text-right font-semibold text-red-600">{money(block.budget.remaining)}</dd>
             </dl>
