@@ -510,15 +510,18 @@ async function main() {
     assert.equal(publishSlotUpdates(TAB, COLS13, 5, emptyCur, live, f3).updates.length, 3);
   });
 
-  await t("releaseOverwritesNeedingApproval: only Clients / Status / ชื่อผู้จอง plain values pass without approval", () => {
+  await t("releaseOverwritesNeedingApproval: only Clients / ชื่อผู้จอง plain values and an On Process Status pass without approval", () => {
     const ov = (header: string, oldValue: string): QuotaOverwrite => ({ tabTitle: TAB, cell: "X1", header, oldValue, newValue: "", key: `${header}|${oldValue}` });
     const list = [
       ov(QUOTA_HEADERS.client, "Acme"), ov(QUOTA_HEADERS.status, "On Process"), ov(QUOTA_HEADERS.booker, "Somchai"),
       ov(QUOTA_HEADERS.remark, "note"), ov(QUOTA_HEADERS.publishedDate, "3 November 2026"), ov(QUOTA_HEADERS.linkUrl, "u"),
       ov(QUOTA_HEADERS.client, '=IF(1=2,"x","")'), ov(QUOTA_HEADERS.status, "  =A2"), ov("Z", "v"),
+      // Status ที่ไม่ใช่ On Process (เช่น Published) ระบบแยกไม่ได้ว่าใครเขียน จึงต้องยืนยันก่อนล้าง
+      ov(QUOTA_HEADERS.status, "Published"), ov(QUOTA_HEADERS.status, "Unpublished"), ov(QUOTA_HEADERS.status, " on process "),
     ];
     assert.deepEqual(releaseOverwritesNeedingApproval(list).map((o) => o.key), [
       "REMARK|note", "Published Date|3 November 2026", "Link URL|u", 'Clients|=IF(1=2,"x","")', "Status|  =A2", "Z|v",
+      "Status|Published", "Status|Unpublished",
     ]);
     assert.deepEqual(releaseOverwritesNeedingApproval([]), []);
   });

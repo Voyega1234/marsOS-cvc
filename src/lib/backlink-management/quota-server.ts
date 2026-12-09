@@ -1342,7 +1342,7 @@ const STATUS_NO_PUBLISHED_OPTION = 'dropdown ของ Status ในชีทไ
 
 type ReleaseStep =
   | { kind: "note"; reservationId: string; note: string }
-  | { kind: "delete"; reservationId: string }
+  | { kind: "delete"; reservationId: string; /** ช่องว่างในชีทแล้ว (คนล้างเอง): อัปเดตสำเนาของแท็บให้หน้า Quota เห็นช่องว่างด้วย */ refresh?: { source: SourceRow; tabTitle: string } }
   | { kind: "sheet"; reservationId: string; source: SourceRow; tabTitle: string; updates: CellUpdate[] };
 
 /** แผนคืนโควต้าตอนลบคำขอ — สร้างโดย planRequestQuotaRelease, ใช้โดย applyRequestQuotaRelease */
@@ -1360,9 +1360,17 @@ async function requestProjectOf(orgId: string, requestId: string, fallbackName: 
   return p ? { id: p.id, name: p.name, clientName: p.clientName } : { id: req?.projectId ?? "", name: fallbackName, clientName: "" };
 }
 
+/** สิ่งที่การปิดงานของคำขอเขียนลงช่องโควต้า: ลิงก์ที่ลงจริง + วันที่ปิดงาน (เวลาไทย) — คำขอที่ยังไม่เคยปิดงาน = liveUrl ว่าง */
+async function requestPublishOf(orgId: string, requestId: string): Promise<{ liveUrl: string; day: string }> {
+  const req = await db(() => prisma.blmRequest.findFirst({ where: { id: requestId, organizationId: orgId }, select: { liveUrl: true, publishedAt: true } }));
+  return { liveUrl: (req?.liveUrl ?? "").trim(), day: req?.publishedAt ? todayBangkok(req.publishedAt) : "" };
+}
+
 /**
  * วางแผนคืนโควต้าของคำขอที่กำลังถูกลบ — อ่านอย่างเดียว ยังไม่แตะชีท/DB
  * ช่องที่ระบบจองให้คำขอ (system) = ล้างเซลล์ในชีทเหมือนยกเลิกการจอง · ช่องที่คำขอผูกมาจากที่จองไว้ก่อน = คืนสภาพเดิม ไม่แตะชีท
+ * ช่องที่ปิดงานแล้ว: ลิงก์ / Published / วันที่ลง ที่การปิดงานของคำขอนี้เขียนเองถูกล้างด้วย (Link URL กับ Published Date ต้องยืนยันก่อน)
+ * ช่องที่มีลิงก์อื่นไม่ถูกแตะและไม่คืนโควต้า
  * throw QuotaError: 409 พร้อม overwrites เมื่อต้องยืนยันก่อน, ข้อผิดพลาดของชีท/แพ็กเกจ (รวม 409 แพ็กเกจเปลี่ยน)
  * getDeps ถูกเรียกเมื่อมีช่องที่ระบบจองให้และต้องอ่านชีทเท่านั้น
  */
@@ -1378,6 +1386,7 @@ export async function planRequestQuotaRelease(ctx: StaffCtx, requestId: string, 
   const warnings: string[] = [];
   let deps: QuotaDeps | undefined;
   let requestProject: QuotaRequestProject | undefined;
+  let requestPublish: Awaited<ReturnType<typeof requestPublishOf>> | undefined;
   for (const r of rows) {
     const kind = requestLinkKind(r.note);
     if (kind === "reserved") {
@@ -1406,17 +1415,30 @@ export async function planRequestQuotaRelease(ctx: StaffCtx, requestId: string, 
     const { parsed, pkg } = await locateOrSync(ctx, source, fresh, row);
     const slot = pkg.slots[r.slotIndex];
     if (!slot || !slot.used) {
-      steps.push({ kind: "delete", reservationId: r.id });
+      steps.push({ kind: "delete", reservationId: r.id, refresh: { source, tabTitle: row.tabTitle } });
       continue;
     }
-    // ช่องที่มีลิงก์ / ลงแล้ว (Published หรือมีวันที่ลง) ไม่คืนโควต้า — เอา marker ออก เก็บแถวจองไว้
-    if (slot.linkUrl || /publish/i.test(slot.status) || slot.publishedDate || slot.publishedText.trim()) {
-      steps.push({ kind: "note", reservationId: r.id, note: unlinkedReservationNote(r.note) });
-      warnings.push("ช่องโควต้ามีลิงก์งานแล้ว จึงไม่ได้คืนโควต้า");
-      continue;
-    }
-    // ล้างเฉพาะเซลล์ที่การจองเขียนเอง และเฉพาะที่ยังเป็นค่าที่การจองเขียน — ไม่ลบข้อมูลที่คนกรอกไว้ในชีท
+    // ล้างเฉพาะเซลล์ที่ระบบเขียนเอง และเฉพาะที่ยังเป็นค่าที่ระบบเขียน — ไม่ลบข้อมูลที่คนกรอกไว้ในชีท
     const fields: QuotaSlotField[] = [];
+    const slotLink = slot.linkUrl.trim();
+    const slotPublished = /publish/i.test(slot.status);
+    /** Status ที่การปิดงานเขียนได้: คำว่า Published / Publish ตรงตัวเท่านั้น ("Unpublished", "Publish pending" = คนพิมพ์เอง ไม่ล้าง) */
+    const statusIsPublishWord = /^publish(ed)?$/i.test(slot.status.trim());
+    const slotHasDate = !!(slot.publishedDate || slot.publishedText.trim());
+    if (slotLink || slotPublished || slotHasDate) {
+      // ช่องที่ลงแล้ว: คืนโควต้าได้เฉพาะเมื่อสิ่งที่ลงเป็นของคำขอนี้เอง (ลิงก์ในช่อง = ลิงก์ที่การปิดงานของคำขอนี้เขียน
+      // หรือลิงก์ถูกลบออกจากชีทไปแล้ว) ลิงก์อื่น / คำขอที่ไม่เคยปิดงาน = งานของคนอื่น ไม่คืน เอา marker ออก เก็บแถวจองไว้
+      requestPublish = requestPublish ?? (await requestPublishOf(ctx.orgId, requestId));
+      if (!requestPublish.liveUrl || (slotLink && slotLink !== requestPublish.liveUrl)) {
+        steps.push({ kind: "note", reservationId: r.id, note: unlinkedReservationNote(r.note) });
+        warnings.push("ช่องโควต้ามีลิงก์งานแล้ว จึงไม่ได้คืนโควต้า");
+        continue;
+      }
+      if (slotLink) fields.push("linkUrl");
+      if (statusIsPublishWord) fields.push("status");
+      // วันที่ลง: ล้างเฉพาะเมื่อตรงกับวันที่ปิดงานของคำขอ (ค่าที่ระบบเขียน) วันอื่น = คนกรอกเอง ไม่ลบ
+      if (slot.publishedDate && slot.publishedDate === requestPublish.day) fields.push("publishedDate");
+    }
     if (slot.client.trim()) {
       requestProject = requestProject ?? (await requestProjectOf(ctx.orgId, requestId, r.projectName));
       // ชื่อโปรเจกต์ตอนจอง (r.projectName) ก็นับว่าเป็นค่าที่ระบบเขียน: โปรเจกต์ถูกเปลี่ยนชื่อ / ลบหลังจอง ยังล้างช่องได้
@@ -1428,7 +1450,7 @@ export async function planRequestQuotaRelease(ctx: StaffCtx, requestId: string, 
       }
       fields.push("client");
     }
-    if (isOnProcessStatus(slot.status)) fields.push("status");
+    if (isOnProcessStatus(slot.status) && !fields.includes("status")) fields.push("status");
     if (slot.booker.trim()) {
       const name = await userDisplayName(ctx.orgId, r.reservedById);
       if (name && slot.booker.trim().toLowerCase() === name.toLowerCase()) fields.push("booker");
@@ -1437,6 +1459,7 @@ export async function planRequestQuotaRelease(ctx: StaffCtx, requestId: string, 
     const kept: string[] = [];
     if (slot.status.trim() && !fields.includes("status")) kept.push(QUOTA_HEADERS.status);
     if (slot.remark.trim()) kept.push(QUOTA_HEADERS.remark);
+    if (slotHasDate && !fields.includes("publishedDate")) kept.push(QUOTA_HEADERS.publishedDate);
     if (kept.length) {
       warnings.push(`ช่องในชีทยังมีข้อมูลที่คนกรอกไว้ (${kept.join(", ")}) ระบบไม่ลบให้ ช่องจึงยังนับว่าใช้อยู่ — ตรวจในชีท`);
     }
@@ -1460,15 +1483,18 @@ export async function applyRequestQuotaRelease(ctx: StaffCtx, plan: RequestQuota
   const warnings = [...plan.warnings];
   const touched = new Map<string, { source: SourceRow; tabTitle: string }>();
   let deps: QuotaDeps | undefined;
+  let wroteSheet = false;
   try {
     for (const step of plan.steps) {
       if (step.kind === "sheet") {
         deps = deps ?? getDeps();
         await writeCells(step.source, step.updates, deps);
+        wroteSheet = true;
         touched.set(`${step.source.id}\u0000${step.tabTitle}`, { source: step.source, tabTitle: step.tabTitle });
         await db(() => prisma.blmQuotaReservation.deleteMany({ where: { id: step.reservationId, organizationId: ctx.orgId } }));
       } else if (step.kind === "delete") {
         await db(() => prisma.blmQuotaReservation.deleteMany({ where: { id: step.reservationId, organizationId: ctx.orgId } }));
+        if (step.refresh) touched.set(`${step.refresh.source.id}\u0000${step.refresh.tabTitle}`, step.refresh);
       } else {
         await db(() => prisma.blmQuotaReservation.updateMany({ where: { id: step.reservationId, organizationId: ctx.orgId }, data: { note: step.note } }));
       }
@@ -1485,7 +1511,7 @@ export async function applyRequestQuotaRelease(ctx: StaffCtx, plan: RequestQuota
           failed = true;
         }
       }
-      if (failed) warnings.push("คืนโควต้าในชีทแล้ว แต่หน้า Quota ยังไม่อัปเดต — กด ดึงข้อมูลชีท ในหน้า Quota");
+      if (failed) warnings.push(`${wroteSheet ? "คืนโควต้าในชีทแล้ว แต่หน้า Quota" : "หน้า Quota"} ยังไม่อัปเดต — กด ดึงข้อมูลชีท ในหน้า Quota`);
     }
   }
   return joinWarnings(...warnings);

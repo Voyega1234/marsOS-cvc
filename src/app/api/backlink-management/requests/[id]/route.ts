@@ -249,8 +249,9 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   try {
     const cur = await prisma.blmRequest.findFirst({ where: { id: params.id, organizationId: ctx.orgId } });
     if (!cur) return NextResponse.json({ error: "ไม่พบคำขอ" }, { status: 404 });
-    if (!["REQUESTED", "REJECTED", "CANCELLED"].includes(cur.status)) {
-      return NextResponse.json({ error: "ลบได้เฉพาะคำขอที่รออนุมัติ ไม่อนุมัติ หรือยกเลิกแล้ว" }, { status: 400 });
+    // ผู้อนุมัติ (ADMIN / SEO_MANAGER) ลบได้ทุกสถานะ เช่นคำขอทดสอบที่ปิดงานไปแล้ว ; ผู้ขอลบได้เฉพาะคำขอที่ยังไม่เริ่มงาน
+    if (!isApprover(ctx.role) && !["REQUESTED", "REJECTED", "CANCELLED"].includes(cur.status)) {
+      return NextResponse.json({ error: "ลบได้เฉพาะคำขอที่รออนุมัติ ไม่อนุมัติ หรือยกเลิกแล้ว — คำขอสถานะอื่นให้ผู้อนุมัติลบ" }, { status: 400 });
     }
     if (!isApprover(ctx.role) && cur.requestedById !== ctx.userId) {
       return NextResponse.json({ error: "ลบได้เฉพาะผู้ขอหรือผู้อนุมัติ" }, { status: 403 });

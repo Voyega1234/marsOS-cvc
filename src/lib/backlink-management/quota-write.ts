@@ -741,8 +741,11 @@ export function publishSlotUpdates(
 /**
  * การเขียนทับที่ยังต้องให้ผู้ใช้ยืนยัน เมื่อปล่อยการจองของคำขอตัวเอง:
  * เซลล์สูตร (oldValue ขึ้นต้น "=") และเซลล์อื่นที่ไม่ใช่ Clients / Status / ชื่อผู้จอง
+ * Status นับว่าเป็นของการจองเฉพาะเมื่อยังเป็น On Process (ค่าที่การจองเขียน) — Status อื่น เช่น Published ระบบแยกไม่ได้ว่า
+ * ใครเขียน (การปิดงานไม่เขียนทับ Published ที่คนพิมพ์ไว้ก่อน) จึงต้องยืนยันก่อนล้าง
  */
 export function releaseOverwritesNeedingApproval(overwrites: QuotaOverwrite[]): QuotaOverwrite[] {
   const own = new Set<string>([QUOTA_HEADERS.client, QUOTA_HEADERS.status, QUOTA_HEADERS.booker]);
-  return overwrites.filter((o) => o.oldValue.trim().startsWith("=") || !own.has(o.header));
+  return overwrites.filter((o) =>
+    o.oldValue.trim().startsWith("=") || !own.has(o.header) || (o.header === QUOTA_HEADERS.status && !isOnProcessStatus(o.oldValue)));
 }

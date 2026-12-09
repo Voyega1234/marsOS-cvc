@@ -718,6 +718,98 @@ async function main() {
         assert.ok(!kept[0].note.includes("[คำขอ"));
         ok("mark complete writes Link URL + Status + Published Date; a published slot is not released");
 
+        // (d2) ลบคำขอที่ปิดงานแล้ว (เช่นคำขอทดสอบ): ลิงก์ / Published / วันที่ ที่การปิดงานของคำขอนี้เขียนเองถูกล้าง โควต้ากลับมา
+        {
+          /** ปิดงานเหมือน route: บันทึก liveUrl + publishedAt ที่คำขอ แล้วเขียนช่องโควต้า */
+          const complete = async (id: string, liveUrl: string) => {
+            await prisma.blmRequest.update({ where: { id }, data: { status: "PUBLISHED", liveUrl, publishedAt: new Date() } });
+            assert.equal(await q.publishRequestQuota(ctxQ, id, liveUrl, () => deps), undefined);
+          };
+          const p1 = await bookByRequest("https://q.test/d2-1");
+          await complete(p1.id, "https://live.test/d2-1");
+          assert.equal(port.cell(QT, p1.row, cLink), "https://live.test/d2-1");
+          assert.equal(port.cell(QT, p1.row, cStatus), "Published");
+          // Link URL กับ Published Date ไม่ใช่เซลล์ของการจอง: ต้องยืนยันก่อน และยังไม่มีอะไรถูกเขียน
+          const wd0 = port.writes.length;
+          let eP: { status?: number; overwrites?: { header: string }[] } | undefined;
+          try { await q.planRequestQuotaRelease(ctxQ, p1.id, () => deps); } catch (e) { eP = e as typeof eP; }
+          assert.equal(eP?.status, 409, "expected 409 overwrite confirmation");
+          const asked = (eP?.overwrites ?? []).map((o) => o.header).sort();
+          // Status = Published ก็ต้องยืนยัน: ระบบแยกไม่ได้ว่าใครพิมพ์ ; Clients / ชื่อผู้จอง เป็นของการจอง ไม่ต้องถาม
+          assert.deepEqual(asked, ["Link URL", "Published Date", "Status"].sort(), asked.join(","));
+          assert.equal(port.writes.length, wd0);
+          assert.equal((await resOf(p1.id)).length, 1);
+          const relP = await confirmed(deps, (d) => q.planRequestQuotaRelease(ctxQ, p1.id, () => d));
+          assert.equal(await q.applyRequestQuotaRelease(ctxQ, relP, () => deps), undefined);
+          for (const c of [cLink, cDate, cBooker, cClient, cStatus]) assert.ok(!port.cell(QT, p1.row, c), `cell ${c} should be blank`);
+          assert.equal((await resOf(p1.id)).length, 0);
+          assert.equal((await prisma.blmQuotaReservation.count({ where: { organizationId: orgId, packageId: qid, slotIndex: p1.slot } })), 0);
+          view = await q.loadQuotaView(ctx, deps);
+          assert.equal(qpkg().slots[p1.slot].used, false);
+          ok("deleting a completed request clears the link / Published / date it wrote (after confirmation) and returns the quota");
+
+          // ลิงก์ในช่องถูกคนเปลี่ยนเป็นลิงก์อื่น: ไม่แตะชีท ไม่คืนโควต้า
+          const p2 = await bookByRequest("https://q.test/d2-2");
+          await complete(p2.id, "https://live.test/d2-2");
+          port.tab(QT).grid[p2.row - 1][cLink] = "https://someone-else.test/x";
+          const wd1 = port.writes.length;
+          const warnP2 = await q.applyRequestQuotaRelease(ctxQ, await q.planRequestQuotaRelease(ctxQ, p2.id, () => deps), () => deps);
+          assert.equal(warnP2, "ช่องโควต้ามีลิงก์งานแล้ว จึงไม่ได้คืนโควต้า");
+          assert.equal(port.writes.length, wd1);
+          assert.equal(port.cell(QT, p2.row, cLink), "https://someone-else.test/x");
+          assert.equal(port.cell(QT, p2.row, cStatus), "Published");
+          await prisma.blmQuotaReservation.deleteMany({ where: { organizationId: orgId, packageId: qid, slotIndex: p2.slot } });
+          wipe(p2.slot);
+          ok("a completed request whose slot now holds another link is not released and the sheet is not touched");
+
+          // วันที่ลงถูกคนแก้เป็นวันอื่น: ล้างลิงก์ + Status ; วันที่อยู่ต่อ + คำเตือน
+          const p3 = await bookByRequest("https://q.test/d2-3");
+          await complete(p3.id, "https://live.test/d2-3");
+          port.tab(QT).grid[p3.row - 1][cDate] = "1 January 2020";
+          const relP3 = await confirmed(deps, (d) => q.planRequestQuotaRelease(ctxQ, p3.id, () => d));
+          const warnP3 = await q.applyRequestQuotaRelease(ctxQ, relP3, () => deps);
+          assert.ok(warnP3?.includes("Published Date"), String(warnP3));
+          assert.equal(port.cell(QT, p3.row, cDate), "1 January 2020");
+          for (const c of [cLink, cBooker, cClient, cStatus]) assert.ok(!port.cell(QT, p3.row, c), `cell ${c} should be blank`);
+          assert.equal((await resOf(p3.id)).length, 0);
+          wipe(p3.slot);
+          ok("a Published Date someone changed by hand is kept, with a warning");
+
+          // ลิงก์ถูกลบออกจากชีทเองแล้ว แต่ Published + วันที่ยังอยู่: ล้างส่วนที่เหลือ โควต้ากลับมา
+          const p4 = await bookByRequest("https://q.test/d2-4");
+          await complete(p4.id, "https://live.test/d2-4");
+          port.tab(QT).grid[p4.row - 1][cLink] = "";
+          const relP4 = await confirmed(deps, (d) => q.planRequestQuotaRelease(ctxQ, p4.id, () => d));
+          assert.equal(await q.applyRequestQuotaRelease(ctxQ, relP4, () => deps), undefined);
+          for (const c of [cLink, cDate, cBooker, cClient, cStatus]) assert.ok(!port.cell(QT, p4.row, c), `cell ${c} should be blank`);
+          assert.equal((await resOf(p4.id)).length, 0);
+
+          // Status ที่แค่มีคำว่า publish อยู่ข้างใน (คนพิมพ์เอง) ไม่ถูกล้าง ช่องยังนับว่าใช้อยู่ + คำเตือน
+          const p4b = await bookByRequest("https://q.test/d2-4b");
+          await complete(p4b.id, "https://live.test/d2-4b");
+          port.tab(QT).grid[p4b.row - 1][cStatus] = "Unpublished";
+          const relP4b = await confirmed(deps, (d) => q.planRequestQuotaRelease(ctxQ, p4b.id, () => d));
+          const warnP4b = await q.applyRequestQuotaRelease(ctxQ, relP4b, () => deps);
+          assert.equal(port.cell(QT, p4b.row, cStatus), "Unpublished");
+          assert.ok(warnP4b?.includes("Status"), String(warnP4b));
+          assert.ok(!port.cell(QT, p4b.row, cLink));
+          assert.equal((await resOf(p4b.id)).length, 0);
+          wipe(p4b.slot);
+          ok("a Status that only contains the word publish (typed by a person) is kept, with a warning");
+
+          // ทั้งแถวถูกล้างในชีทเองแล้ว (กรณีที่เจ้าของลบในชีท): ไม่เขียนชีท ลบแค่แถวจอง
+          const p5 = await bookByRequest("https://q.test/d2-5");
+          await complete(p5.id, "https://live.test/d2-5");
+          wipe(p5.slot);
+          const wd2 = port.writes.length;
+          assert.equal(await q.applyRequestQuotaRelease(ctxQ, await q.planRequestQuotaRelease(ctxQ, p5.id, () => deps), () => deps), undefined);
+          assert.equal(port.writes.length, wd2);
+          assert.equal((await resOf(p5.id)).length, 0);
+          view = await q.loadQuotaView(ctx, deps);
+          assert.equal(qpkg().slots[p5.slot].used, false);
+          ok("a slot already cleared in the sheet by hand: only the reservation row is removed, the sheet is not written");
+        }
+
         // ช่องที่มีลิงก์อื่นอยู่ก่อน: ไม่เขียนทับ คืนคำเตือน ไม่ throw
         const r5 = await bookByRequest("https://q.test/5");
         port.tab(QT).grid[r5.row - 1][cLink] = "http://other.test/a";

@@ -97,7 +97,12 @@ export default function RequestDrawer({ id, onClose, role, userId, onChanged, on
   }
 
   async function remove() {
-    if (!row || !confirm("ลบคำขอนี้? งานใน Asana จะถูกลบ และโควต้าที่จองไว้ให้คำขอนี้จะถูกคืน")) return;
+    if (!row) return;
+    const started = !["REQUESTED", "REJECTED", "CANCELLED"].includes(row.status);
+    const question = started
+      ? `ลบคำขอนี้ถาวร? สถานะตอนนี้คือ "${STATUS_LABEL[row.status as BlmStatus] ?? row.status}" — ยอดของคำขอจะหายจากงบ งานใน Asana จะถูกลบ และโควต้าของคำขอนี้จะถูกคืน (ลิงก์ที่ระบบเขียนไว้ในชีทโควต้าจะถูกล้าง) กู้คืนไม่ได้`
+      : "ลบคำขอนี้? งานใน Asana จะถูกลบ และโควต้าที่จองไว้ให้คำขอนี้จะถูกคืน";
+    if (!confirm(question)) return;
     setBusy(true);
     try {
       // quotaWrite รับ json (ไม่ใช่ body/headers) และใส่ confirmOverwrite ลงใน json เอง
@@ -122,7 +127,8 @@ export default function RequestDrawer({ id, onClose, role, userId, onChanged, on
   }
 
   const actions = row ? allowedActions(row.status, role) : [];
-  const canDelete = !!row && ["REQUESTED", "REJECTED", "CANCELLED"].includes(row.status) && (["ADMIN", "SEO_MANAGER"].includes(role) || row.requestedById === userId);
+  // ผู้อนุมัติลบได้ทุกสถานะ (เช่นคำขอทดสอบที่ปิดงานแล้ว) ; ผู้ขอลบได้เฉพาะคำขอที่ยังไม่เริ่มงาน — ตรงกับ DELETE ของ API
+  const canDelete = !!row && (["ADMIN", "SEO_MANAGER"].includes(role) || (["REQUESTED", "REJECTED", "CANCELLED"].includes(row.status) && row.requestedById === userId));
   const tone = (s: string) => STATUS_TONE[s as BlmStatus] ?? "muted";
 
   return (
