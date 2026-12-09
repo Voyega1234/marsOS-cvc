@@ -6,7 +6,7 @@ import {
   readSlotInput, reservationClearUpdates, slotUpdates, standardHeaderUpdate, mergePackageRequests, isBlankGrid,
   findOverwrites, assertOverwritesApproved, readConfirmOverwrite,
   MERGE_SKIPPED_MSG, blockLastRow, matchPackages, packageCellsHaveData, packageFingerprint,
-  BOOKER_COLUMN_MISSING_MSG, bookerUpdate, publishSlotUpdates, publishedStatusSpelling, releaseOverwritesNeedingApproval,
+  BOOKER_COLUMN_MISSING_MSG, bookerUpdate, publishSlotUpdates, publishedStatusSpelling, publishedStatusFromOptions, releaseOverwritesNeedingApproval,
   type CellUpdate,
 } from "./quota-write";
 import { QUOTA_FIELD_ORDER, QUOTA_HEADERS, type QuotaColumns, type QuotaOverwrite } from "./quota-types";
@@ -436,6 +436,15 @@ async function main() {
     assert.equal(publishedStatusSpelling(["published ", "Published"]), "published");
     assert.equal(publishedStatusSpelling(["Pub lished"]), "Pub lished");
     assert.equal(publishedStatusSpelling(["Un-published"]), "Published"); // unpublished != published
+  });
+
+  await t("publishedStatusFromOptions: the dropdown's own Published spelling, or null", () => {
+    assert.equal(publishedStatusFromOptions(["On Process", "Published"]), "Published");
+    assert.equal(publishedStatusFromOptions([" PUBLISHED "]), "PUBLISHED");
+    assert.equal(publishedStatusFromOptions(["Publish"]), "Publish");
+    assert.equal(publishedStatusFromOptions(["On Process", "Done"]), null);
+    assert.equal(publishedStatusFromOptions([]), null);
+    assert.equal(publishedStatusFromOptions(["Un-published"]), null); // letters-only form is "unpublished"
   });
 
   const live = { liveUrl: "https://a.example.com/post", today: "2026-12-09", publishedStatus: "Published" };

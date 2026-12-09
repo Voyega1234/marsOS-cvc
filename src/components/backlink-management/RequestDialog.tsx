@@ -20,9 +20,9 @@ import SearchSelect from "./SearchSelect";
 import AsanaProjectSelect from "./AsanaProjectSelect";
 import type { AsanaStatus } from "./AsanaDialog";
 import { LINK_ERROR_TEXT, addAttachmentLink, checkAttachmentFile, uploadAttachment } from "./RequestAttachments";
-import type { QuotaPackageView } from "@/lib/backlink-management/quota-types";
+import type { QuotaPackageView, QuotaSheetLink } from "@/lib/backlink-management/quota-types";
 import { quotaNoteLine, quotaOptionsForProject, withQuotaNote, type QuotaRequestOption } from "@/lib/backlink-management/quota-request";
-import { OverwriteCancelled, quotaWrite, useOverwriteConfirm } from "./QuotaOverwriteConfirm";
+import { OverwriteCancelled, quotaWarningToast, quotaWrite, useOverwriteConfirm } from "./QuotaOverwriteConfirm";
 
 const QUOTA_KIND_LABEL: Record<QuotaRequestOption["kind"], string> = { reserved: "จองไว้แล้ว (On Process · จองใน MarsOS)", sheet: "จองไว้แล้ว (On Process ในชีท)", free: "ช่องว่าง — ระบบจองให้ตอนส่งคำขอ" };
 /** ค่าในตัวเลือกของแท็บคลังเว็บที่หมายถึงโควต้าว่าง (ไม่ใช่ id ของเว็บในคลัง) */
@@ -243,11 +243,11 @@ export default function RequestDialog({ open, onOpenChange, meta, edit, duplicat
           budgetPeriod: f.budgetPeriod || undefined, assigneeId: f.assigneeId || undefined, dueDate: f.dueDate || undefined, notes: f.notes,
           ...(asanaOn && asanaProjectGid ? { asanaProjectGid } : {}),
         };
-        type Created = { request: { id: string; asanaSyncError?: string }; quotaWarning?: string };
+        type Created = { request: { id: string; asanaSyncError?: string }; quotaWarning?: string; quotaWarningLink?: QuotaSheetLink };
         const created = bookQuota
           ? await quotaWrite<Created>("/api/backlink-management/requests", { method: "POST", json }, overwrite.ask)
           : await api<Created>("/api/backlink-management/requests", { method: "POST", json });
-        if (created?.quotaWarning) toast.warning(created.quotaWarning, { duration: 10_000 });
+        if (created?.quotaWarning) quotaWarningToast(created.quotaWarning, created.quotaWarningLink);
         // คำขอถูกสร้างแล้ว — ไฟล์ที่แนบไม่ได้ต้องบอกชัด และไม่เปิดฟอร์มค้างไว้ (กดส่งซ้ำจะได้คำขอซ้ำ)
         let missed = 0;
         const totalStaged = staged.length + stagedLinks.length;

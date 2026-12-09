@@ -1,5 +1,5 @@
 /** ชีทจำลองในหน่วยความจำ สำหรับเทสโควต้า (ไม่ใช่โค้ดที่ใช้จริง — ห้าม import prisma / googleapis) */
-import type { ReadTabsOptions, SheetsPort, SheetTabInfo } from "./quota-sheets-port";
+import type { CellListOptions, ReadTabsOptions, SheetsPort, SheetTabInfo } from "./quota-sheets-port";
 
 /** formulas = ตารางคู่ขนานกับ grid เก็บข้อความสูตรของเซลล์ที่เป็นสูตร (grid เก็บผลลัพธ์ของสูตร) */
 export interface FakeTab { sheetId: number; title: string; rowCount: number; columnCount: number; grid: unknown[][]; formulas: unknown[][] }
@@ -21,6 +21,15 @@ export class FakeSheetsPort implements SheetsPort {
   reads = 0;
   /** เรียกก่อนเขียนค่าทุกครั้ง (เทสจังหวะแข่งกัน / ล้มเฉพาะบางครั้ง) */
   beforeWrite: (() => void | Promise<void>) | null = null;
+  /** dropdown ของเซลล์ (ทดสอบ readCellOptions): key = `${ชื่อแท็บ}!${เซลล์ A1}` หรือ "*" = ทุกเซลล์ */
+  cellOptions: Record<string, CellListOptions> = {};
+  /** ตั้งให้ readCellOptions ล้ม */
+  failOptions: unknown = null;
+
+  async readCellOptions(_id: string, tabTitle: string, a1Cell: string): Promise<CellListOptions | null> {
+    if (this.failOptions) throw this.failOptions;
+    return this.cellOptions[`${tabTitle}!${a1Cell}`] ?? this.cellOptions["*"] ?? null;
+  }
 
   addTab(title: string, grid: unknown[][] = [], rowCount = Math.max(grid.length, 10), columnCount = 26): FakeTab {
     const t: FakeTab = { sheetId: 100 + this.tabs.length, title, rowCount, columnCount, grid: grid.map((r) => [...r]), formulas: [] };

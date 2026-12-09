@@ -11,23 +11,23 @@ import { isApprover } from "./types";
 import type { StaffCtx } from "./server";
 import { findProject, isMissingTable } from "./projects";
 import {
-  clientEqualsProject, clientMatchesProject, hasRequestMarker, isOnProcessStatus, linkedReservationNote, quotaOptionsForProject, requestIdFromNote, requestLinkKind, requestMarker, requestReservationNote,
+  clientEqualsProject, clientFromOptions, clientMatchesProject, hasRequestMarker, isOnProcessStatus, linkedReservationNote, quotaOptionsForProject, requestIdFromNote, requestLinkKind, requestMarker, requestReservationNote,
   sheetClientForProject, stripRequestMarker, unlinkedReservationNote, type QuotaRequestProject,
 } from "./quota-request";
 import { parseSpreadsheetId } from "./sheet-tables";
-import { sheetErrorMessage } from "./sheet-sync";
+import { SHEET_VALIDATION_MESSAGE, sheetErrorMessage } from "./sheet-sync";
 import { columnLetter, isQuotaTabCandidate, packageStats, parseQuotaTab } from "./quota-sheet";
 import type { CellListOptions, SheetsPort, SheetTabInfo } from "./quota-sheets-port";
 import {
   QUOTA_DEFAULT_STATUSES, QUOTA_FIELD_ORDER, QUOTA_HEADERS, QUOTA_STATUS_IN_PROCESS,
   type ParsedPackage, type ParsedTab, type QuotaColumns, type QuotaPackageInput, type QuotaPackageView,
-  type QuotaReservationInput, type QuotaReservationView, type QuotaSlotField, type QuotaSlotInput, type QuotaSlotView,
+  type QuotaReservationInput, type QuotaReservationView, type QuotaSheetLink, type QuotaSlotField, type QuotaSlotInput, type QuotaSlotView,
   type QuotaSourceView, type QuotaTotals, type QuotaView, type QuotaWriteResult, type SheetSourcesView,
 } from "./quota-types";
 import {
   BOOKER_COLUMN_MISSING_MSG, MERGE_SKIPPED_MSG, QuotaError, assertOverwritesApproved, bookerUpdate, findOverwrites, appendColumnsRequest, appendRowsRequest, checkUnits, cleanText, copySlotFormatRequests, insertRowsRequest,
   isBlankGrid, matchPackages, mergePackageRequests, newPackageStartRow, packageCellsHaveData, packageFingerprint, packageUpdates, planBlockGrowth, planSlot, mayGrow,
-  publishSlotUpdates, publishedStatusSpelling, releaseOverwritesNeedingApproval,
+  publishSlotUpdates, publishedStatusFromOptions, publishedStatusSpelling, releaseOverwritesNeedingApproval,
   reservationClearUpdates, slotUpdates, standardHeaderUpdate, type CellUpdate, type SlotPlan,
 } from "./quota-write";
 
@@ -266,12 +266,82 @@ async function locateOrSync(ctx: StaffCtx, source: SourceRow, fresh: FreshTab, r
 }
 
 /** อ่านแท็บกลับ → อัปเดต cache → คืน view ล่าสุด */
-async function finish(ctx: StaffCtx, source: SourceRow, tabTitle: string, deps: QuotaDeps, warning?: string): Promise<QuotaWriteResult> {
+async function finish(
+  ctx: StaffCtx, source: SourceRow, tabTitle: string, deps: QuotaDeps, warning?: string, warningLink?: QuotaSheetLink,
+): Promise<QuotaWriteResult> {
   const rows = await sheetCall(deps, () => deps.port.readTabs(source.spreadsheetId, [tabTitle]));
   const parsed = parseQuotaTab(tabTitle, rows[tabTitle] ?? []);
   await db(() => applyTab(ctx.orgId, source.id, tabTitle, parsed));
   const view = await loadQuotaView(ctx, deps);
-  return warning ? { view, warning } : { view };
+  return warning ? { view, warning, ...(warningLink ? { warningLink } : {}) } : { view };
+}
+
+// ───────────────────────── dropdown ของคอลัมน์ Clients ─────────────────────────
+// ลูกค้าเจ้าใหม่ที่ยังไม่มีใน dropdown: เซลล์จะขึ้น invalid และไม่มีสี chip. Sheets API ตั้งสีของตัวเลือกไม่ได้ และการเขียน
+// validation rule ใหม่ทำให้สีเดิมของทั้งคอลัมน์หาย — ระบบจึงไม่แตะ rule เลย (คำสั่งเจ้าของ 2026-12-09: อ่านอย่างเดียว
+// แล้วเตือนให้คนเพิ่มชื่อในชีทเองครั้งเดียว พร้อมลิงก์เปิดชีทตรงเซลล์นั้น)
+
+/** ลิงก์เปิดชีทตรงเซลล์ (สร้างจาก spreadsheetId + sheetId ของแท็บ ไม่ใช้ URL ที่ผู้ใช้วางมา) */
+function sheetCellLink(spreadsheetId: string, sheetId: number, a1Cell: string): QuotaSheetLink {
+  return { url: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit#gid=${sheetId}&range=${a1Cell}`, label: "เปิดชีท" };
+}
+
+function clientNotInDropdownMsg(client: string): string {
+  return `ลูกค้า "${client.slice(0, 60)}" ยังไม่มีใน dropdown ของคอลัมน์ Clients ในชีท เซลล์จึงขึ้น invalid และยังไม่มีสี — เพิ่มชื่อนี้ใน dropdown พร้อมเลือกสี (ทำครั้งเดียว) กดปุ่ม "เปิดชีท"`;
+}
+
+interface ClientDropdownCheck {
+  /** ชื่อที่ควรเขียน: ตัวสะกดของตัวเลือกใน dropdown ถ้ามีตัวที่ตรงกัน ไม่งั้นชื่อเดิม */
+  client: string;
+  warning?: string;
+  link?: QuotaSheetLink;
+}
+
+/**
+ * เทียบชื่อลูกค้ากับ dropdown ของเซลล์ Clients — อ่านอย่างเดียว ไม่แก้ rule ของชีท
+ * - มีตัวเลือกที่ตรงกัน (หลัง normalize) = ใช้ตัวสะกดของชีท ไม่เตือน
+ * - ไม่มีในรายการ = เขียนชื่อเดิมต่อ แล้วเตือนพร้อมลิงก์ ; dropdown แบบเข้ม (ปฏิเสธค่านอกรายการ) = 400 ก่อนแตะอะไร
+ * - ไม่มี dropdown / อ่านไม่ได้ / รายการว่าง = ไม่เตือน การจองเดินต่อตามเดิม
+ * targetRow = แถวที่จะเขียน ; probeRow = แถวที่ใช้อ่าน rule (แถวที่ยังไม่มีในชีทใช้แถวแรกของแพ็กเกจแทน)
+ */
+/** เวลารออ่าน dropdown สูงสุด — เกินนี้ถือว่าอ่านไม่ได้ การจองเดินต่อตามเดิม ไม่เตือน */
+const DROPDOWN_PROBE_MS = 6_000;
+
+async function checkClientDropdown(
+  source: SourceRow, tab: SheetTabInfo, tabTitle: string, columns: QuotaColumns,
+  rows: { target: number; probe: number }, client: string, deps: QuotaDeps,
+): Promise<ClientDropdownCheck> {
+  const col = columns.client;
+  if (!client || col === undefined || !deps.port.readCellOptions) return { client };
+  const letter = columnLetter(col);
+  let list: CellListOptions | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), DROPDOWN_PROBE_MS); });
+    list = await Promise.race([
+      deps.port.readCellOptions(source.spreadsheetId, tabTitle, `${letter}${rows.probe}`),
+      timeout,
+    ]);
+  } catch (e) {
+    console.error("[quota] read Clients dropdown failed", e instanceof Error ? e.message : e);
+    return { client };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  if (!list || !list.options.length) return { client };
+  const option = clientFromOptions(client, list.options);
+  if (option) return { client: option };
+  const link = sheetCellLink(source.spreadsheetId, tab.sheetId, `${letter}${rows.target}`);
+  if (list.strict && rows.probe === rows.target) {
+    throw new QuotaError(400, `ลูกค้า "${client.slice(0, 60)}" ไม่อยู่ใน dropdown ของคอลัมน์ Clients และชีทตั้งให้ปฏิเสธค่านอกรายการ — เพิ่มชื่อนี้ใน dropdown ก่อนแล้วลองใหม่: ${link.url}`);
+  }
+  return { client, warning: clientNotInDropdownMsg(client), link };
+}
+
+/** แถวที่ใช้อ่าน dropdown ของช่อง: แถวที่ต้องแทรก/ต่อท้ายยังไม่มีในชีท จึงอ่านจากแถวแรกของแพ็กเกจ */
+function dropdownRows(plan: SlotPlan, pkg: ParsedPackage): { target: number; probe: number } {
+  const missing = plan.insertAt0 !== null || plan.appendRows > 0;
+  return { target: plan.row, probe: missing ? pkg.rowNumber : plan.row };
 }
 
 /** เตรียมโครงสร้างก่อนเขียนช่อง (ต่อท้ายแถว / แทรกแถว + รวมเซลล์ใหม่แบบ best effort) */
@@ -510,12 +580,18 @@ export async function updateSlot(ctx: StaffCtx, packageId: string, slotIndex: nu
   const { parsed, pkg, next } = await locateOrSync(ctx, source, fresh, row);
   const plan = planSlot(pkg, next, slotIndex, fresh.tab.rowCount);
   if (!plan) throw new QuotaError(400, "ไม่มีช่องนี้ในแพ็กเกจ");
-  const updates = slotUpdates(row.tabTitle, parsed.columns, plan.row, input); // ตรวจค่า/คอลัมน์ก่อนแตะชีท
+  // เปลี่ยนชื่อลูกค้าของช่อง: เทียบกับ dropdown ของชีทก่อน (ชื่อเดิมของช่อง = ไม่ตรวจ)
+  const typed = typeof input.client === "string" ? cleanText(input.client) : "";
+  const check = typed && typed !== cleanText(pkg.slots[slotIndex]?.client)
+    ? await checkClientDropdown(source, fresh.tab, row.tabTitle, parsed.columns, dropdownRows(plan, pkg), typed, deps)
+    : null;
+  const edit = check && check.client !== typed ? { ...input, client: check.client } : input;
+  const updates = slotUpdates(row.tabTitle, parsed.columns, plan.row, edit); // ตรวจค่า/คอลัมน์ก่อนแตะชีท
   // แถวที่กำลังจะแทรกใหม่ยังไม่มีข้อมูลของตัวเอง (ตำแหน่งนั้นในชีทตอนนี้เป็นของแพ็กเกจถัดไป)
   assertOverwritesApproved(plan.insertAt0 !== null ? [] : findOverwrites(row.tabTitle, parsed.columns, fresh.rows, updates, fresh.formulas), deps.confirmOverwrite);
   const warning = await prepareSlot(source, fresh, parsed.columns, pkg, plan, deps);
   await writeCells(source, updates, deps);
-  return finish(ctx, source, row.tabTitle, deps, warning);
+  return finish(ctx, source, row.tabTitle, deps, joinWarnings(warning, check?.warning), check?.link);
 }
 
 // ───────────────────────── เขียน: แพ็กเกจ ─────────────────────────
@@ -706,8 +782,12 @@ interface SlotBooking {
   index: number;
   plan: SlotPlan;
   updates: CellUpdate[];
+  /** ชื่อที่เขียนลงคอลัมน์ Clients จริง (ตัวสะกดของ dropdown ในชีทถ้ามีตัวที่ตรงกัน) */
+  client: string;
   /** คำเตือนจากขั้นวางแผน (เช่น ชีทไม่มีคอลัมน์ชื่อผู้จอง) — ไม่ทำให้การจองล้มเหลว */
   warning?: string;
+  /** ลิงก์เปิดชีทของคำเตือน "ลูกค้ายังไม่มีใน dropdown" */
+  warningLink?: QuotaSheetLink;
 }
 
 interface SlotBookingInput {
@@ -750,20 +830,25 @@ async function planBooking(ctx: StaffCtx, row: PackageRow, source: SourceRow, in
   }
   const plan = planSlot(pkg, next, index, fresh.tab.rowCount);
   if (!plan) throw new QuotaError(400, "โควต้าแพ็กเกจนี้เต็มแล้ว");
+  // ลูกค้าเจ้าใหม่ที่ยังไม่มีใน dropdown ของชีท: จองต่อได้ แต่เตือนให้ไปเพิ่มในชีท (ไม่แตะ rule ของชีท)
+  const check = await checkClientDropdown(source, fresh.tab, row.tabTitle, parsed.columns, dropdownRows(plan, pkg), input.client, deps);
   const updates = slotUpdates(row.tabTitle, parsed.columns, plan.row, {
-    client: input.client,
+    client: check.client,
     status: input.status,
     ...(input.remark !== undefined ? { remark: input.remark } : {}),
   });
-  let warning: string | undefined;
+  let warning = check.warning;
   if (input.booker) {
     // ชื่อผู้จองผ่านการตรวจเขียนทับและเขียนพร้อมกับเซลล์อื่นของช่อง
     const bu = bookerUpdate(row.tabTitle, parsed.columns, plan.row, input.booker);
     if (bu) updates.push(bu);
-    else warning = BOOKER_COLUMN_MISSING_MSG;
+    else warning = joinWarnings(warning, BOOKER_COLUMN_MISSING_MSG);
   }
   assertOverwritesApproved(plan.insertAt0 !== null ? [] : findOverwrites(row.tabTitle, parsed.columns, fresh.rows, updates, fresh.formulas), deps.confirmOverwrite);
-  return { row, source, fresh, parsed, pkg, index, plan, updates, ...(warning ? { warning } : {}) };
+  return {
+    row, source, fresh, parsed, pkg, index, plan, updates, client: check.client,
+    ...(warning ? { warning } : {}), ...(check.link ? { warningLink: check.link } : {}),
+  };
 }
 
 interface SlotClaimData {
@@ -833,7 +918,7 @@ export async function createReservation(ctx: StaffCtx, input: QuotaReservationIn
     await prisma.blmQuotaReservation.deleteMany({ where: { id: claimId } }).catch(() => {});
     throw e;
   }
-  return finish(ctx, source, row.tabTitle, deps, joinWarnings(booking.warning, writeWarning));
+  return finish(ctx, source, row.tabTitle, deps, joinWarnings(booking.warning, writeWarning), booking.warningLink);
 }
 
 // ───────────────────────── คำขอ backlink จองโควต้า ─────────────────────────
@@ -854,8 +939,10 @@ export interface RequestQuotaBooking {
   /** ชื่อที่เขียนลงคอลัมน์ Clients */
   client: string;
   project: { id: string; name: string };
-  /** คำเตือนจากขั้นวางแผน (ชีทไม่มีคอลัมน์ชื่อผู้จอง) — ผู้เรียกส่งต่อให้ผู้ใช้ ไม่ทำให้การจองล้มเหลว */
+  /** คำเตือนจากขั้นวางแผน (ชีทไม่มีคอลัมน์ชื่อผู้จอง / ลูกค้ายังไม่มีใน dropdown) — ผู้เรียกส่งต่อให้ผู้ใช้ ไม่ทำให้การจองล้มเหลว */
   warning?: string;
+  /** ลิงก์เปิดชีทของคำเตือน "ลูกค้ายังไม่มีใน dropdown" — ผู้เรียกส่งต่อให้ผู้ใช้คู่กับ warning */
+  warningLink?: QuotaSheetLink;
   /** ภายใน — ผู้เรียกไม่ต้องอ่าน */
   booking: SlotBooking;
 }
@@ -889,9 +976,10 @@ export async function planRequestQuota(
   return {
     slotIndex: booking.index, website, vendorName: String(pkg.vendorName ?? ""),
     pricePerLink: typeof pkg.pricePerLink === "number" && Number.isFinite(pkg.pricePerLink) ? pkg.pricePerLink : null,
-    sourceTitle: source.label || source.title, tabTitle: row.tabTitle, client,
+    sourceTitle: source.label || source.title, tabTitle: row.tabTitle, client: booking.client,
     project: { id: input.project.id, name: input.project.name }, booking,
     ...(booking.warning ? { warning: booking.warning } : {}),
+    ...(booking.warningLink ? { warningLink: booking.warningLink } : {}),
   };
 }
 
@@ -1077,20 +1165,50 @@ export async function publishRequestQuota(ctx: StaffCtx, requestId: string, live
       const project = await requestProjectOf(ctx.orgId, requestId, r.projectName);
       // ช่องที่ระบบจองให้เอง = ชื่อลูกค้าต้องตรงกับที่ระบบเขียน · ช่องที่คนจอง/กรอกในชีท = เทียบแบบเดียวกับตอนเสนอให้เลือก
       const kind = requestLinkKind(r.note);
+      // ชื่อโปรเจกต์ตอนจอง (r.projectName) ก็นับ: โปรเจกต์ถูกเปลี่ยนชื่อหลังจอง ช่องยังเป็นค่าที่ระบบเขียนไว้
+      const bookedAs: QuotaRequestProject = { id: "", name: r.projectName };
       const mine = kind === "reserved" || kind === "sheet"
-        ? clientMatchesProject(slot.client, project) || (!!r.projectName && clientMatchesProject(slot.client, { id: "", name: r.projectName }))
-        : clientEqualsProject(slot.client, project);
+        ? clientMatchesProject(slot.client, project) || (!!r.projectName && clientMatchesProject(slot.client, bookedAs))
+        : clientEqualsProject(slot.client, project) || clientEqualsProject(slot.client, bookedAs);
       if (!mine) {
         return `ช่องโควต้าในชีทเป็นของลูกค้า "${slot.client.trim().slice(0, 60)}" ไม่ตรงกับโปรเจกต์ของคำขอ จึงไม่ได้ใส่ลิงก์ — ใส่ลิงก์ที่หน้า Quota เอง`;
       }
     }
-    const publishedStatus = publishedStatusSpelling(parsed.packages.flatMap((p) => p.slots.map((x) => x.status)));
-    const { updates, skipped } = publishSlotUpdates(
-      row.tabTitle, parsed.columns, slot.row,
-      { linkUrl: slot.linkUrl, publishedText: slot.publishedText, status: slot.status },
-      { liveUrl, today: todayBangkok(), publishedStatus }, fresh.formulas,
-    );
-    await writeCells(source, updates, deps);
+    let publishedStatus = publishedStatusSpelling(parsed.packages.flatMap((p) => p.slots.map((x) => x.status)));
+    // dropdown ของเซลล์ Status: ใช้ตัวสะกดของตัวเลือกในชีท ; dropdown แบบเข้มที่ไม่มีตัวเลือก Published = ไม่เขียน Status (ลิงก์กับวันที่ยังเขียน)
+    let statusBlocked = false;
+    const statusCol = parsed.columns.status;
+    if (statusCol !== undefined && deps.port.readCellOptions) {
+      try {
+        const list = await deps.port.readCellOptions(source.spreadsheetId, row.tabTitle, `${columnLetter(statusCol)}${slot.row}`);
+        const option = list ? publishedStatusFromOptions(list.options) : null;
+        if (option) publishedStatus = option;
+        else if (list?.strict) statusBlocked = true;
+      } catch (e) {
+        // อ่าน dropdown ไม่ได้ = เขียนตามเดิม ; ถ้าชีทปฏิเสธ จะเขียนใหม่โดยไม่มี Status ข้างล่าง
+        console.error("[quota] read Status dropdown failed", e instanceof Error ? e.message : e);
+      }
+    }
+    const current = { linkUrl: slot.linkUrl, publishedText: slot.publishedText, status: slot.status };
+    const input = { liveUrl, today: todayBangkok(), publishedStatus };
+    const full = publishSlotUpdates(row.tabTitle, parsed.columns, slot.row, current, input, fresh.formulas);
+    const noStatus = publishSlotUpdates(row.tabTitle, { ...parsed.columns, status: undefined }, slot.row, current, input, fresh.formulas);
+    const writesStatus = full.updates.length > noStatus.updates.length;
+    let { updates, skipped } = full;
+    if (statusBlocked && writesStatus) {
+      ({ updates, skipped } = noStatus);
+      skipped = [...skipped, STATUS_NO_PUBLISHED_OPTION];
+    }
+    try {
+      await writeCells(source, updates, deps);
+    } catch (e) {
+      // ชีทปฏิเสธค่า Status (dropdown แบบเข้ม): เขียนลิงก์กับวันที่อีกครั้งโดยไม่มี Status — ลิงก์งานต้องไม่หาย
+      const rejected = e instanceof QuotaError && e.message === SHEET_VALIDATION_MESSAGE;
+      if (!rejected || !writesStatus || updates !== full.updates) throw e;
+      ({ updates, skipped } = noStatus);
+      skipped = [...skipped, STATUS_NO_PUBLISHED_OPTION];
+      await writeCells(source, updates, deps);
+    }
     let refreshWarning: string | undefined;
     if (updates.length) {
       try {
@@ -1105,6 +1223,8 @@ export async function publishRequestQuota(ctx: StaffCtx, requestId: string, live
     return `อัปเดตชีทโควต้าไม่สำเร็จ: ${msg} — แก้ที่หน้า Quota เอง`;
   }
 }
+
+const STATUS_NO_PUBLISHED_OPTION = 'dropdown ของ Status ในชีทไม่มีตัวเลือก "Published" จึงยังไม่ได้เปลี่ยน Status (เพิ่มตัวเลือก Published ใน dropdown ของชีท แล้วเปลี่ยน Status ของช่องนี้เอง)';
 
 type ReleaseStep =
   | { kind: "note"; reservationId: string; note: string }
@@ -1185,7 +1305,8 @@ export async function planRequestQuotaRelease(ctx: StaffCtx, requestId: string, 
     const fields: QuotaSlotField[] = [];
     if (slot.client.trim()) {
       requestProject = requestProject ?? (await requestProjectOf(ctx.orgId, requestId, r.projectName));
-      if (!clientEqualsProject(slot.client, requestProject)) {
+      // ชื่อโปรเจกต์ตอนจอง (r.projectName) ก็นับว่าเป็นค่าที่ระบบเขียน: โปรเจกต์ถูกเปลี่ยนชื่อ / ลบหลังจอง ยังล้างช่องได้
+      if (!clientEqualsProject(slot.client, requestProject) && !clientEqualsProject(slot.client, { id: "", name: r.projectName })) {
         // ชื่อลูกค้าไม่ใช่ค่าที่ระบบเขียนไว้ตอนจอง (มีคนแก้ / ยกช่องให้ลูกค้าอื่น): ไม่แตะชีท ลบเฉพาะแถวจอง
         steps.push({ kind: "delete", reservationId: r.id });
         warnings.push("ช่องโควต้าในชีทถูกแก้เป็นของลูกค้าอื่นแล้ว จึงไม่ได้ล้างช่อง");

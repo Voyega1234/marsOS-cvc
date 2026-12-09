@@ -18,14 +18,14 @@ import {
   type QuotaView,
   type QuotaWriteResult,
 } from "@/lib/backlink-management/quota-types";
-import { OverwriteCancelled, quotaWrite, useOverwriteConfirm } from "./QuotaOverwriteConfirm";
+import { OverwriteCancelled, quotaWarningToast, quotaWrite, useOverwriteConfirm } from "./QuotaOverwriteConfirm";
 import SearchSelect from "./SearchSelect";
 import { api, selectCls, type Meta } from "./shared";
 
 const BASE = "/api/backlink-management/quota";
 
 function report(r: QuotaWriteResult, onDone: (v: QuotaView) => void) {
-  if (r.warning) toast.warning(r.warning);
+  if (r.warning) quotaWarningToast(r.warning, r.warningLink, 4000);
   onDone(r.view);
 }
 

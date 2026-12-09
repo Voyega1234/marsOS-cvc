@@ -197,6 +197,13 @@ export function parseBudgetTab(grid: Grid): ParsedTab<SheetBudgetRow> {
   return { ok: true, error: "", headerRow: h.headerIndex + 1, rows, truncated };
 }
 
+/** ตำแหน่งหัวตารางของแท็บ Project Budget (หาจากชื่อหัว ไม่ใช่ตำแหน่ง): headerRow นับจาก 1, คอลัมน์นับจาก 0 — ไม่พบ = null */
+export function budgetTabLayout(grid: Grid): { headerRow: number; client?: number; project?: number; amount: number } | null {
+  const h = findHeader(grid, BUDGET_COLS, (c) => c.amount !== undefined && (c.project !== undefined || c.client !== undefined));
+  if (!h || h.cols.amount === undefined) return null;
+  return { headerRow: h.headerIndex + 1, client: h.cols.client, project: h.cols.project, amount: h.cols.amount };
+}
+
 /** แท็บ Expense Log: Date | Client | Project | Website / Media | Type | Cost (THB) | Anchor Text | Status | Note */
 export function parseExpenseTab(grid: Grid): ParsedTab<SheetExpenseRow> {
   const h = findHeader(grid, EXPENSE_COLS, (c) => c.cost !== undefined && c.status !== undefined && (c.project !== undefined || c.client !== undefined));

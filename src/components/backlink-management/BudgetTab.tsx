@@ -41,8 +41,10 @@ export default function BudgetTab({ period, projectId, meta, refreshKey }: { per
     if (!Number.isFinite(n) || n < 0) return toast.error("งบต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป");
     setSaving(true);
     try {
-      await api("/api/backlink-management/budgets", { method: "PUT", json: { projectId: pid, period, approvedAmount: n, note } });
-      toast.success("บันทึกงบแล้ว");
+      const res = await api<{ sheet?: { action: string; row: number; warning: string } | null }>("/api/backlink-management/budgets", { method: "PUT", json: { projectId: pid, period, approvedAmount: n, note } });
+      const sheet = res.sheet;
+      toast.success(sheet && sheet.action !== "none" ? `บันทึกงบแล้ว · ลงชีท Budget Tracker แถว ${sheet.row} แล้ว` : "บันทึกงบแล้ว");
+      if (sheet?.warning) toast.warning(`งบบันทึกใน MarsOS แล้ว แต่ชีท Budget Tracker: ${sheet.warning}`, { duration: 12000 });
       setEditing(null);
       void load();
     } catch (e) {

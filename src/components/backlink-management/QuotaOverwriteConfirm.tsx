@@ -4,8 +4,26 @@ import { useCallback, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { QuotaOverwrite } from "@/lib/backlink-management/quota-types";
+import { toast } from "sonner";
+import type { QuotaOverwrite, QuotaSheetLink } from "@/lib/backlink-management/quota-types";
 import { api } from "./shared";
+
+/**
+ * toast คำเตือนของโควต้า — คำเตือนที่ต้องให้คนไปแก้ในชีทเอง (ลูกค้ายังไม่มีใน dropdown) มาพร้อมลิงก์:
+ * แสดงปุ่มเปิดชีทใน toast และค้างนานพอให้กด. เปิดเฉพาะลิงก์ Google Sheets
+ */
+export function quotaWarningToast(warning: string, link?: QuotaSheetLink | null, duration = 10_000) {
+  const url = typeof link?.url === "string" && link.url.startsWith("https://docs.google.com/spreadsheets/") ? link.url : "";
+  if (!url) {
+    toast.warning(warning, { duration });
+    return;
+  }
+  toast.warning(warning, {
+    duration: 60_000,
+    closeButton: true,
+    action: { label: link?.label || "เปิดชีท", onClick: () => { window.open(url, "_blank", "noopener,noreferrer"); } },
+  });
+}
 
 /** ผู้ใช้กด Cancel ใน popup เขียนทับ — ผู้เรียกไม่ต้องแสดง error */
 export class OverwriteCancelled extends Error {

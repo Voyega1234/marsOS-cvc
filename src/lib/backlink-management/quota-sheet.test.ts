@@ -293,6 +293,84 @@ t("header: site URL column + a link column headed Live URL -> URL = siteUrl, Liv
   assert.equal(g?.columns.linkUrl, 6);
   assert.equal(g?.columns.siteUrl, undefined);
 });
+// ── ชีทจริง 2026-12: คอลัมน์ B หัว "Name" = ชื่อ vendor, คอลัมน์ C = URL ของเว็บ ──
+const tail = ["Price / Link", "Unit", "Start", "EXP.", "Link URL", "Published Date", "ชื่อผู้จอง", "Clients", "Status", "REMARK"];
+t("header: column B headed Name is the vendor column, whatever column C is called", () => {
+  for (const c of ["URL", "Website", "Website URL", "Link", "Domain", "เว็บไซต์", "URL Website (TH)", "Vendor URL"]) {
+    const h = findQuotaHeader([["Type", "Name", c, ...tail]]);
+    assert.ok(h, c);
+    assert.deepEqual(h.columns, {
+      type: 0, website: 1, siteUrl: 2, price: 3, unit: 4, start: 5, expire: 6,
+      linkUrl: 7, publishedDate: 8, booker: 9, client: 10, status: 11, remark: 12,
+    }, c);
+  }
+});
+t("header: Name wins over a Website column that comes first", () => {
+  const h = findQuotaHeader([["Type", "Website", "Name", ...tail]]);
+  assert.ok(h);
+  assert.equal(h.columns.website, 2);
+  assert.equal(h.columns.siteUrl, 1);
+});
+t("header: Name without a URL column -> vendor column, no siteUrl", () => {
+  const h = findQuotaHeader([["Type", "Name", "Price / Link", "Unit", "Start", "EXP.", "Link URL", "Published Date", "Clients", "Status", "REMARK"]]);
+  assert.ok(h);
+  assert.equal(h.columns.website, 1);
+  assert.equal(h.columns.siteUrl, undefined);
+  for (const name of ["ชื่อ", "Vendor Name", "ชื่อเว็บไซต์", "Publisher"]) {
+    const g = findQuotaHeader([["Type", name, "URL", ...tail]]);
+    assert.equal(g?.columns.website, 1, name);
+    assert.equal(g?.columns.siteUrl, 2, name);
+  }
+});
+t("header: Client name / ชื่อผู้จอง are never the vendor column", () => {
+  const h = findQuotaHeader([["Type", "Website", "Price / Link", "Unit", "Start", "EXP.", "Link URL", "Published Date", "ชื่อผู้จอง", "Client name", "Status", "REMARK"]]);
+  assert.ok(h);
+  assert.equal(h.columns.website, 1);
+  assert.equal(h.columns.booker, 8);
+  assert.equal(h.columns.client, 9);
+});
+t("header: a column headed Link next to Link URL does not take the link column", () => {
+  const h = findQuotaHeader([["Type", "Name", "Link", ...tail]]);
+  assert.equal(h?.columns.linkUrl, 7);
+  assert.equal(h?.columns.siteUrl, 2);
+  // an old sheet whose only link column is headed Link keeps it as the link column
+  const g = findQuotaHeader([["Type", "Website", "Price / Link", "Unit", "Start", "EXP.", "Link", "Published Date", "Clients", "Status", "REMARK"]]);
+  assert.equal(g?.columns.linkUrl, 6);
+  assert.equal(g?.columns.siteUrl, undefined);
+});
+t("header: budget log layout (Website / Media, no Name) keeps its mapping", () => {
+  const h = findQuotaHeader([["Date", "Client", "Project", "Website / Media", "Type", "Cost (THB)", "Anchor Text", "Status", "Note"]]);
+  assert.ok(h);
+  assert.equal(h.columns.website, 3);
+  assert.equal(h.columns.client, 1);
+  assert.equal(h.columns.siteUrl, undefined);
+});
+t("parse real layout: vendor name from the merged Name cell, sites from it when the URL column is blank", () => {
+  const p = parseQuotaTab("Status Contracts List 2026", [
+    ["Type", "Name", "URL", ...tail],
+    ["News", WEB, "", "80,000 THB\n2,666/Link", 3, "1 Nov 2026", "1 Nov 2027", "", "", "", "CVC", "On Process", ""],
+    ["", "", "", "", "", "", "", "", "", "", "", "", ""],
+    ["", "", "", "", "", "", "", "", "", "", "", "", ""],
+  ]);
+  assert.ok(p);
+  assert.equal(p.packages.length, 1);
+  assert.equal(p.packages[0].vendorName, "Nectar");
+  assert.equal(p.packages[0].type, "News");
+  assert.equal(p.packages[0].websites.length, 5);
+});
+t("parse real layout: URL column filled -> vendor still from Name, site from URL", () => {
+  const p = parseQuotaTab("Status Contracts List 2026", [
+    ["Type", "Name", "URL", ...tail],
+    ["News", "Nectar", "www.example.com", "5,000/Link", 2, "1 Nov 2026", "1 Nov 2027", "", "", "", "", "", ""],
+    ["", "", "", "", "", "", "", "", "", "", "", "", ""],
+    ["", "", "www.example.org", "3,000/Link", 1, "", "", "", "", "", "", "", ""],
+  ]);
+  assert.ok(p);
+  assert.equal(p.packages.length, 2);
+  assert.deepEqual(p.packages.map((x) => x.vendorName), ["Nectar", "Nectar"]);
+  assert.deepEqual(p.packages.map((x) => x.websites), [["www.example.com"], ["www.example.org"]]);
+});
+
 t("header: booker + siteUrl alone do not make a header", () => {
   assert.equal(findQuotaHeader([["Type", "Website", "URL", "ชื่อผู้จอง", "Clients", "Status"]]), null);
   assert.equal(findQuotaHeader([["Type", "Website", "Link URL", "URL", "ชื่อผู้จอง", "Clients", "Status"]]), null);

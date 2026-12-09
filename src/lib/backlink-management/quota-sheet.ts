@@ -218,10 +218,19 @@ function normHeader(v: unknown): string {
   return cellText(v).toLowerCase().replace(NON_ALNUM, "");
 }
 
+/** หัวคอลัมน์ชื่อ vendor (หลัง normHeader) — ต้องตรงพอดี ("Client name" / "ชื่อผู้จอง" ต้องไม่เข้า) */
+const VENDOR_NAME_HEADERS = new Set([
+  "name", "names", "sitename", "websitename", "medianame", "publisher", "publishername",
+  "ชื่อ", "ชื่อเว็บ", "ชื่อเว็บไซต์", "ชื่อสื่อ", "ชื่อผู้ขาย",
+]);
+
+// ช่องเดียวกันมีได้หลายบรรทัด = ลำดับความสำคัญ: บรรทัดบนเจอคอลัมน์แล้ว บรรทัดล่างของช่องนั้นถูกข้าม
 const HEADER_TESTS: Array<[QuotaField, (h: string) => boolean]> = [
   ["price", (h) => h.includes("price") || h.includes("ราคา")],
   // เข้มงวด: ต้องเป็น "Link URL" หรือ "Link" เฉย ๆ — หัว "URL" เฉย ๆ ไม่เข้าตรงนี้ (ดูข้อ a/b หลังลูปหลัก)
-  ["linkUrl", (h) => (h.includes("link") && h.includes("url")) || h === "link" || h === "links" || h === "ลิงก์"],
+  // สองชั้น: หัวที่มีทั้ง link และ url ชนะหัว "Link" เฉย ๆ (ชีทที่มีทั้งคอลัมน์ "Link" ของเว็บ และ "Link URL" ของงานที่ลงแล้ว)
+  ["linkUrl", (h) => h.includes("link") && h.includes("url")],
+  ["linkUrl", (h) => h === "link" || h === "links" || h === "ลิงก์"],
   [
     "publishedDate",
     (h) => (h.includes("publish") && h.includes("date")) || h === "date" || h === "publisheddate" || h === "วันที่ลง",
@@ -234,15 +243,24 @@ const HEADER_TESTS: Array<[QuotaField, (h: string) => boolean]> = [
   ["expire", (h) => h.startsWith("exp") || h.includes("หมดอายุ")],
   ["start", (h) => h.startsWith("start") || h === "เริ่ม"],
   ["unit", (h) => h.startsWith("unit") || h === "qty" || h === "จำนวน"],
-  ["website", (h) => h.includes("web") || h.includes("site") || h.includes("vendor")],
+  // สองชั้น: คอลัมน์ชื่อ vendor ("Name" / "Vendor") ชนะคอลัมน์ที่หัวมีคำว่า web / site
+  // (ชีทที่คอลัมน์ B = "Name" เป็นชื่อ vendor และคอลัมน์ถัดไปเป็น URL ของเว็บ)
+  ["website", (h) => VENDOR_NAME_HEADERS.has(h) || h.includes("vendor")],
+  ["website", (h) => h.includes("web") || h.includes("site")],
   ["type", (h) => h === "type" || h === "ประเภท"],
 ];
 
 /** หัวคอลัมน์ URL ของเว็บ (หลัง normHeader) — ต้องตรงพอดี ไม่ใช้การมีคำอยู่ในหัว */
 const SITE_URL_HEADERS = new Set([
-  "url", "siteurl", "websiteurl", "weburl", "website", "web", "site", "domain", "domainname",
-  "โดเมน", "เว็บ", "เว็บไซต์", "urlเว็บ", "urlเว็บไซต์", "ลิงก์เว็บ", "ลิงก์เว็บไซต์",
+  "url", "urls", "siteurl", "websiteurl", "weburl", "website", "websites", "web", "site", "sites", "domain", "domains", "domainname",
+  "link", "links", "weblink", "sitelink", "websitelink",
+  "โดเมน", "เว็บ", "เว็บไซต์", "urlเว็บ", "urlเว็บไซต์", "ลิงก์", "ลิงก์เว็บ", "ลิงก์เว็บไซต์", "linkเว็บ", "linkเว็บไซต์",
 ]);
+
+/** หัวที่ไม่ตรงชื่อในชุดข้างบนแต่ชัดว่าเป็น URL ของเว็บ: มีคำว่า url และมีคำว่าเว็บ / โดเมน / vendor ("URL Website", "Vendor URL (หน้าเว็บ)") */
+function looksLikeSiteUrlHeader(h: string): boolean {
+  return h.includes("url") && ["web", "site", "domain", "vendor", "เว็บ", "โดเมน"].some((w) => h.includes(w));
+}
 
 /**
  * หาแถวหัวตารางใน 10 แถวแรก (headerRow เริ่มที่ 1) — ต้องเจออย่างน้อย 6 จาก 11 ช่องเดิม (booker / siteUrl ไม่นับ)
@@ -250,7 +268,9 @@ const SITE_URL_HEADERS = new Set([
  *   a) ยังไม่เจอ linkUrl และมีคอลัมน์ว่างเดียวที่หัวมีคำว่า "url" = คอลัมน์นั้นคือ linkUrl (ชีทเก่าที่หัวคอลัมน์ลิงก์เขียนแค่ "URL")
  *      มีหลายคอลัมน์ = คอลัมน์แรกที่หัวไม่ใช่ชื่อใน SITE_URL_HEADERS คือ linkUrl (ทุกหัวอยู่ในชุดนั้น = คอลัมน์แรก)
  *   b) มี linkUrl แล้ว (เจอตรง ๆ หรือจากข้อ a) = คอลัมน์แรกที่ยังว่างและหัวตรงกับชื่อใน SITE_URL_HEADERS พอดีคือ siteUrl (URL ของเว็บ)
- * siteUrl เป็นช่องของแพ็กเกจ (ค่าในคอลัมน์นี้เริ่มแพ็กเกจใหม่) จึงรับเฉพาะหัวที่ตรงชื่อพอดี — หัวอย่าง "Domain Authority" / "Website traffic" ต้องไม่เข้า
+ *      ไม่มีหัวที่ตรงชื่อ = คอลัมน์แรกที่ยังว่างและหัวผ่าน looksLikeSiteUrlHeader
+ * siteUrl เป็นช่องของแพ็กเกจ (ค่าในคอลัมน์นี้เริ่มแพ็กเกจใหม่) จึงรับเฉพาะหัวที่ตรงชื่อ หรือมีทั้ง url และคำว่าเว็บ —
+ * หัวอย่าง "Domain Authority" / "Website traffic" / "Live URL" ต้องไม่เข้า
  */
 export function findQuotaHeader(rows: unknown[][]): { headerRow: number; columns: QuotaColumns } | null {
   const limit = Math.min(rows.length, 10);
@@ -261,6 +281,7 @@ export function findQuotaHeader(rows: unknown[][]): { headerRow: number; columns
     const columns: QuotaColumns = {};
     const taken = new Set<number>();
     for (const [field, test] of HEADER_TESTS) {
+      if (columns[field] !== undefined) continue;
       for (let c = 0; c < heads.length; c++) {
         if (taken.has(c) || !heads[c]) continue;
         if (test(heads[c])) {
@@ -282,7 +303,8 @@ export function findQuotaHeader(rows: unknown[][]): { headerRow: number; columns
       }
     }
     if (columns.linkUrl !== undefined) {
-      const site = free((h) => SITE_URL_HEADERS.has(h));
+      const exact = free((h) => SITE_URL_HEADERS.has(h));
+      const site = exact.length ? exact : free(looksLikeSiteUrlHeader);
       if (site.length) columns.siteUrl = site[0];
     }
     const matched = Object.keys(columns).filter((k) => k !== "booker" && k !== "siteUrl").length;

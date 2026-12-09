@@ -603,13 +603,13 @@ async function main() {
       const projQ = { id: `itest-projq-${stamp}`, name: "Qcoclient Site", clientName: "Qcoclient" };
       // โปรเจกต์ต้องมีจริงใน DB — การคืนโควต้า / ปิดงานเทียบ Clients กับชื่อลูกค้าของโปรเจกต์แบบตรงตัว
       await prisma.blmProject.create({ data: { ...projQ, organizationId: orgId, createdById: userId } });
-      const newRequest = (tx: typeof prisma, targetUrl: string) =>
-        tx.blmRequest.create({ data: { organizationId: orgId, projectId: projQ.id, targetUrl, budgetPeriod: "2026-11", requestedById: userId }, select: { id: true } });
+      const newRequest = (tx: typeof prisma, targetUrl: string, projectId: string = projQ.id) =>
+        tx.blmRequest.create({ data: { organizationId: orgId, projectId, targetUrl, budgetPeriod: "2026-11", requestedById: userId }, select: { id: true } });
       /** ส่งคำขอที่ให้ระบบจองช่องว่างให้ (เหมือน route) แล้วเขียนชีท + อัปเดตสำเนา */
-      const bookByRequest = async (targetUrl: string) => {
-        const plan = await q.planRequestQuota(ctxQ, { packageId: qid, project: projQ, website: "" }, deps);
+      const bookByRequest = async (targetUrl: string, project: typeof projQ = projQ) => {
+        const plan = await q.planRequestQuota(ctxQ, { packageId: qid, project, website: "" }, deps);
         const made = await prisma.$transaction(async (tx) => {
-          const r = await newRequest(tx as unknown as typeof prisma, targetUrl);
+          const r = await newRequest(tx as unknown as typeof prisma, targetUrl, project.id);
           await q.claimRequestQuota(tx, ctxQ, plan, { id: r.id, targetUrl });
           return r;
         });
@@ -749,6 +749,93 @@ async function main() {
         assert.equal((await resOf(r6.id)).length, 0);
         ok("publish writes nothing into a slot that now belongs to another client or was wiped");
 
+        // ปิดงาน + dropdown ของ Status: ใช้ตัวสะกด Published ของชีท / dropdown แบบเข้มที่ไม่มีตัวเลือก = ไม่เขียน Status (ลิงก์กับวันที่ยังลง)
+        const NO_OPTION_WARNING = 'dropdown ของ Status ในชีทไม่มีตัวเลือก "Published"';
+        const resetFake = () => { port.cellOptions = {}; port.failOptions = null; port.failWrites = null; port.beforeWrite = null; };
+        /** ล้างช่องในชีทแล้วคืนโควต้าของคำขอ (ช่องที่ปิดงานแล้วจะไม่คืนเอง) เพื่อให้เคสถัดไปมีช่องว่างเท่าเดิม */
+        const freeSlot = async (r: { id: string; slot: number }) => {
+          wipe(r.slot);
+          await q.applyRequestQuotaRelease(ctxQ, await q.planRequestQuotaRelease(ctxQ, r.id, () => deps), () => deps);
+          assert.equal((await resOf(r.id)).length, 0);
+        };
+        try {
+          // (a) dropdown มี PUBLISHED = เขียน Status ตามตัวสะกดของชีท ไม่มีคำเตือน
+          const r7a = await bookByRequest("https://q.test/7a");
+          port.cellOptions["*"] = { options: ["On Process", "PUBLISHED"], strict: true };
+          const warn7a = await q.publishRequestQuota(ctxQ, r7a.id, "https://live.test/p7a", () => deps);
+          resetFake();
+          assert.equal(warn7a, undefined, String(warn7a));
+          assert.equal(port.cell(QT, r7a.row, cStatus), "PUBLISHED");
+          assert.equal(port.cell(QT, r7a.row, cLink), "https://live.test/p7a");
+          assert.ok(String(port.cell(QT, r7a.row, cDate) ?? "").length > 0);
+          await freeSlot(r7a);
+          ok("publish: a Published option in the Status dropdown is written in the sheet's own spelling, no warning");
+
+          // (b) dropdown แบบเข้มไม่มี Published = ไม่แตะ Status, ลิงก์ + วันที่ลง, มีคำเตือน
+          const r7b = await bookByRequest("https://q.test/7b");
+          port.cellOptions["*"] = { options: ["On Process", "Done"], strict: true };
+          const warn7b = await q.publishRequestQuota(ctxQ, r7b.id, "https://live.test/p7b", () => deps);
+          resetFake();
+          assert.equal(port.cell(QT, r7b.row, cStatus), "On Process");
+          assert.equal(port.cell(QT, r7b.row, cLink), "https://live.test/p7b");
+          assert.ok(String(port.cell(QT, r7b.row, cDate) ?? "").length > 0);
+          assert.ok(warn7b?.includes(NO_OPTION_WARNING), String(warn7b));
+          await freeSlot(r7b);
+          ok("publish: a strict Status dropdown without Published leaves Status alone, still writes link + date, and warns");
+
+          // (c) ไม่มีข้อมูล dropdown แต่ชีทปฏิเสธค่า Status ตอนเขียน = เขียนซ้ำครั้งเดียวโดยไม่มี Status + คำเตือนเดียวกัน
+          const r7c = await bookByRequest("https://q.test/7c");
+          port.cellOptions = {};
+          let writeCalls = 0;
+          port.beforeWrite = () => {
+            writeCalls++;
+            port.failWrites = writeCalls === 1 ? new Error("Invalid data validation: input must be one of the list") : null;
+          };
+          const warn7c = await q.publishRequestQuota(ctxQ, r7c.id, "https://live.test/p7c", () => deps);
+          const calls7c = writeCalls;
+          resetFake();
+          assert.equal(calls7c, 2);
+          assert.equal(port.cell(QT, r7c.row, cStatus), "On Process");
+          assert.equal(port.cell(QT, r7c.row, cLink), "https://live.test/p7c");
+          assert.ok(String(port.cell(QT, r7c.row, cDate) ?? "").length > 0);
+          assert.ok(warn7c?.includes(NO_OPTION_WARNING), String(warn7c));
+          await freeSlot(r7c);
+          ok("publish: a sheet that rejects the Status value is retried once without Status (link + date kept, warning added)");
+
+          // (d) โปรเจกต์ถูกเปลี่ยนชื่อหลังจอง: Clients ในชีทยังเป็นชื่อเดิมที่ระบบเขียน (projectName ของแถวจอง) = ยังเป็นช่องของคำขอนี้
+          const projD = { id: `itest-projd-${stamp}`, name: "Qrenamed Original", clientName: "" };
+          await prisma.blmProject.create({ data: { ...projD, organizationId: orgId, createdById: userId } });
+          const renameD = (name: string) => prisma.blmProject.update({ where: { id: projD.id }, data: { name } });
+          try {
+            const r7d1 = await bookByRequest("https://q.test/7d1", projD);
+            assert.equal(port.cell(QT, r7d1.row, cClient), projD.name);
+            assert.equal((await resOf(r7d1.id))[0].projectName, projD.name);
+            await renameD("Qrenamed Brand New");
+            const warn7d1 = await q.publishRequestQuota(ctxQ, r7d1.id, "https://live.test/p7d1", () => deps);
+            assert.equal(warn7d1, undefined, String(warn7d1));
+            assert.equal(port.cell(QT, r7d1.row, cLink), "https://live.test/p7d1");
+            assert.equal(port.cell(QT, r7d1.row, cStatus), "Published");
+            await freeSlot(r7d1);
+            await renameD(projD.name);
+            ok("publish: a slot whose Clients is the project's name at booking time still counts as the request's after the project is renamed");
+
+            const r7d2 = await bookByRequest("https://q.test/7d2", projD);
+            await renameD("Qrenamed Brand New");
+            const rel7d2 = await q.planRequestQuotaRelease(ctxQ, r7d2.id, () => deps);
+            assert.equal(await q.applyRequestQuotaRelease(ctxQ, rel7d2, () => deps), undefined);
+            for (const c of [cBooker, cClient, cStatus]) assert.ok(!port.cell(QT, r7d2.row, c));
+            assert.equal((await resOf(r7d2.id)).length, 0);
+            ok("release: the sheet cells are cleared when Clients is the project's name at booking time, even after the project is renamed");
+          } finally {
+            resetFake();
+            await prisma.blmRequest.deleteMany({ where: { organizationId: orgId, projectId: projD.id } });
+            await prisma.blmProject.deleteMany({ where: { id: projD.id } });
+          }
+        } finally {
+          resetFake();
+        }
+        await reload();
+
         // เปลี่ยนผู้จอง: ชื่อที่คนพิมพ์เองในชีทไม่ถูกเขียนทับ ; เซลล์ว่างหรือยังเป็นชื่อผู้จองคนเดิม = เขียนชื่อใหม่
         await reload();
         const reservedBefore = new Set(qpkg().slots.filter((x) => x.reservation).map((x) => x.index));
@@ -777,6 +864,111 @@ async function main() {
         view = (await confirmed(deps, (d) => q.cancelReservation(ctx, bid, d))).view;
         for (const c of [cBooker, cClient, cStatus]) assert.ok(!port.cell(QT, bRow, c));
         ok("changing the booker never replaces a name a person typed; blank or the old booker's name is replaced");
+        await reload();
+      }
+
+      // (b2) dropdown ของคอลัมน์ Clients: ชื่อที่อยู่ในรายการ = เขียนตามตัวสะกดของชีท ; ไม่อยู่ = จองต่อ + คำเตือนพร้อมลิงก์เปิดชีท ;
+      //      dropdown แบบเข้ม (ปฏิเสธค่านอกรายการ) = ไม่จอง ไม่เขียนอะไร ; ระบบไม่แก้ rule ของชีทเอง
+      {
+        await reload();
+        const gid = port.tab(QT).sheetId;
+        const setDropdown = (options: string[], strict = false) => {
+          port.cellOptions = {};
+          for (let i = 0; i < (qpkg().units ?? 6) + 3; i++) port.cellOptions[`${QT}!J${rowOf(i)}`] = { options, strict };
+        };
+        const clearDropdown = () => { port.cellOptions = {}; port.failOptions = null; };
+        const bookDirect = async (client: string) => {
+          const before = new Set(qpkg().slots.filter((x) => x.reservation).map((x) => x.index));
+          const res = await q.createReservation(ctx, { packageId: qid, reservedById: userId, client }, deps);
+          view = res.view;
+          const s = qpkg().slots.find((x) => x.reservation && !before.has(x.index))!;
+          return { res, index: s.index, row: rowOf(s.index), rid: s.reservation!.id };
+        };
+        const cancel = async (rid: string) => { view = (await confirmed(deps, (d) => q.cancelReservation(ctx, rid, d))).view; };
+        const linkTo = (row: number) => `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/edit#gid=${gid}&range=J${row}`;
+        try {
+          // ชื่อเดียวกันแต่สะกดต่าง = ใช้ตัวสะกดของ dropdown ไม่มีคำเตือน ไม่มีลิงก์
+          setDropdown(["Other", "DropCo"]);
+          const d1 = await bookDirect("dropco");
+          assert.equal(d1.res.warning, undefined, String(d1.res.warning));
+          assert.equal(d1.res.warningLink, undefined);
+          assert.equal(port.cell(QT, d1.row, cClient), "DropCo");
+          // แก้ Clients ของช่อง: ใช้ตัวสะกดของ dropdown เหมือนกัน
+          const up = await confirmed(deps, (d) => q.updateSlot(ctx, qid, d1.index, { client: "other" }, d));
+          view = up.view;
+          assert.equal(up.warning, undefined, String(up.warning));
+          assert.equal(port.cell(QT, d1.row, cClient), "Other");
+          // แก้ Clients เป็นชื่อที่ไม่มีใน dropdown = เขียนต่อ + คำเตือนพร้อมลิงก์ไปเซลล์นั้น
+          const up2 = await confirmed(deps, (d) => q.updateSlot(ctx, qid, d1.index, { client: "Brandnew Edit" }, d));
+          view = up2.view;
+          assert.ok(up2.warning?.includes("ยังไม่มีใน dropdown ของคอลัมน์ Clients"), String(up2.warning));
+          assert.deepEqual(up2.warningLink, { url: linkTo(d1.row), label: "เปิดชีท" });
+          assert.equal(port.cell(QT, d1.row, cClient), "Brandnew Edit");
+          await cancel(d1.rid);
+          ok("Clients dropdown: a client in the list is written in the sheet's own spelling, no warning (booking and slot edit)");
+
+          // ลูกค้าใหม่ที่ไม่มีใน dropdown (ไม่เข้ม) = จองสำเร็จ + คำเตือน + ลิงก์ไปเซลล์ Clients ของช่องนั้น
+          setDropdown(["Other", "DropCo"]);
+          const d2 = await bookDirect("Brandnew Co");
+          assert.ok(d2.res.warning?.includes('ลูกค้า "Brandnew Co" ยังไม่มีใน dropdown ของคอลัมน์ Clients'), String(d2.res.warning));
+          assert.deepEqual(d2.res.warningLink, { url: linkTo(d2.row), label: "เปิดชีท" });
+          assert.equal(port.cell(QT, d2.row, cClient), "Brandnew Co");
+          assert.equal(port.cell(QT, d2.row, cBooker), "ผู้ทดสอบ");
+          assert.equal(port.other.some((r) => JSON.stringify(r).includes("setDataValidation")), false, "the validation rule is never rewritten");
+          await cancel(d2.rid);
+          ok("Clients dropdown: a brand-new client is still booked, with a warning and a link to the Clients cell; the rule is not touched");
+
+          // คำขอ (ระบบจองให้): แผนพกคำเตือน + ลิงก์ และชื่อที่จะเขียน ; ชื่อที่มีใน dropdown ใช้ตัวสะกดของชีท
+          const freeRow = rowOf(qpkg().slots.find((x) => !x.used && !x.reservation)!.index);
+          const planNew = await q.planRequestQuota(ctxQ, { packageId: qid, project: { id: "p-new", name: "Brandnew Site", clientName: "Brandnew Co" }, website: "" }, deps);
+          assert.equal(planNew.client, "Brandnew Co");
+          assert.ok(planNew.warning?.includes("ยังไม่มีใน dropdown ของคอลัมน์ Clients"), String(planNew.warning));
+          assert.deepEqual(planNew.warningLink, { url: linkTo(freeRow), label: "เปิดชีท" });
+          const planOld = await q.planRequestQuota(ctxQ, { packageId: qid, project: { id: "p-old", name: "Drop Site", clientName: "dropco" }, website: "" }, deps);
+          assert.equal(planOld.client, "DropCo");
+          assert.equal(planOld.warningLink, undefined);
+          assert.ok(!planOld.warning?.includes("dropdown"), String(planOld.warning));
+          ok("Clients dropdown: a request booking plan carries the warning and link, or the dropdown's spelling");
+
+          // เซลล์ไม่มี dropdown / อ่าน dropdown ไม่ได้ = จองตามเดิม ไม่มีคำเตือน
+          clearDropdown();
+          const d3 = await bookDirect("Brandnew Co");
+          assert.equal(d3.res.warning, undefined, String(d3.res.warning));
+          assert.equal(d3.res.warningLink, undefined);
+          assert.equal(port.cell(QT, d3.row, cClient), "Brandnew Co");
+          await cancel(d3.rid);
+          setDropdown(["Other"], true);
+          port.failOptions = new Error("options read failed");
+          const d4 = await bookDirect("Brandnew Co");
+          assert.equal(d4.res.warning, undefined, String(d4.res.warning));
+          assert.equal(port.cell(QT, d4.row, cClient), "Brandnew Co");
+          port.failOptions = null;
+          clearDropdown();
+          await cancel(d4.rid);
+          ok("Clients dropdown: no dropdown, or a dropdown that cannot be read, never blocks or warns");
+
+          // dropdown แบบเข้มที่ไม่มีชื่อนี้ = 400 พร้อมลิงก์ในข้อความ ; ยังไม่มีอะไรถูกเขียน ไม่มีแถวจองค้าง
+          setDropdown(["Other", "DropCo"], true);
+          const [w0, n0] = [port.writes.length, await prisma.blmQuotaReservation.count({ where: { organizationId: orgId } })];
+          await assert.rejects(
+            () => q.createReservation(ctx, { packageId: qid, reservedById: userId, client: "Brandnew Co" }, deps),
+            (e) => e instanceof q.QuotaError && e.status === 400 && e.message.includes("ไม่อยู่ใน dropdown ของคอลัมน์ Clients") && e.message.includes(linkTo(freeRow)),
+          );
+          await assert.rejects(
+            () => q.planRequestQuota(ctxQ, { packageId: qid, project: { id: "p-new", name: "Brandnew Site", clientName: "Brandnew Co" }, website: "" }, deps),
+            (e) => e instanceof q.QuotaError && e.status === 400,
+          );
+          assert.equal(port.writes.length, w0);
+          assert.equal(await prisma.blmQuotaReservation.count({ where: { organizationId: orgId } }), n0);
+          assert.ok(!port.cell(QT, freeRow, cClient));
+          // ชื่อที่อยู่ในรายการแบบเข้ม = จองได้ตามปกติ
+          const d5 = await bookDirect("DROPCO");
+          assert.equal(port.cell(QT, d5.row, cClient), "DropCo");
+          await cancel(d5.rid);
+          ok("Clients dropdown: a strict list without the client refuses the booking before anything is written");
+        } finally {
+          clearDropdown();
+        }
         await reload();
       }
 

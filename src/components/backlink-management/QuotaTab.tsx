@@ -16,7 +16,7 @@ import type {
 import { quotaPackageYear, quotaYears } from "@/lib/backlink-management/quota-year";
 import { QuotaDashboard } from "./QuotaDashboard";
 import { PackageDialog, ReserveDialog } from "./QuotaForms";
-import { OverwriteCancelled, quotaWrite, useOverwriteConfirm } from "./QuotaOverwriteConfirm";
+import { OverwriteCancelled, quotaWarningToast, quotaWrite, useOverwriteConfirm } from "./QuotaOverwriteConfirm";
 import { api, fmtDate, fmtDateTime, selectCls, type Meta } from "./shared";
 
 const BASE = "/api/backlink-management/quota";
@@ -119,7 +119,7 @@ export default function QuotaTab({ meta, refreshKey, onOpenSheets }: { meta: Met
   useEffect(() => { void load(); }, [load, refreshKey]);
 
   const applyResult = useCallback((r: QuotaWriteResult) => {
-    if (r.warning) toast.warning(r.warning);
+    if (r.warning) quotaWarningToast(r.warning, r.warningLink, 4000);
     setView(r.view);
   }, []);
 

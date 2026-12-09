@@ -48,6 +48,8 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
   const [loadError, setLoadError] = useState("");
   const [uploading, setUploading] = useState("");
   const [syncing, setSyncing] = useState(false);
+  // รอบล่าสุดเขียน description ใน Asana ไม่สำเร็จ — แสดงข้อความให้กดลองใหม่ (ล้างเมื่อรอบถัดไปไม่มี descriptionError)
+  const [descriptionFailed, setDescriptionFailed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [linkText, setLinkText] = useState("");
   const [addingLink, setAddingLink] = useState(false);
@@ -56,16 +58,22 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
   requestIdRef.current = requestId;
   const autoSyncedFor = useRef<string | null>(null);
 
-  const runSync = useCallback(async (silentSuccess: boolean) => {
+  const runSync = useCallback(async (silentSuccess: boolean, manual = false) => {
     const rid = requestId;
     setSyncing(true);
     try {
-      const r = await api<{ attachments: AttachmentRow[]; pushed: number; failed: number; reason?: "no_task" | "no_token"; descriptionError?: string }>(`${baseUrl(rid)}/sync`, { method: "POST" });
+      const r = await api<{ attachments: AttachmentRow[]; pushed: number; failed: number; reason?: "no_task" | "no_token"; descriptionError?: string }>(`${baseUrl(rid)}/sync`, { method: "POST", ...(manual ? { json: { manual: true } } : {}) });
       if (requestIdRef.current !== rid) return;
       setData((p) => (p ? { ...p, attachments: r.attachments } : p));
+      setDescriptionFailed(!!r.descriptionError);
+      const nothingToPush = r.pushed === 0 && r.failed === 0;
       if (r.pushed > 0 && !silentSuccess) toast.success(`ส่งไป Asana แล้ว ${r.pushed} ไฟล์`);
       if (r.failed > 0) toast.error(`ส่งไป Asana ไม่สำเร็จ ${r.failed} ไฟล์`);
-      if (r.descriptionError) toast.error("ส่งไฟล์เข้า Asana แล้ว แต่เพิ่มลงใน description ไม่สำเร็จ: " + r.descriptionError);
+      if (r.descriptionError) {
+        toast.error((manual && nothingToPush ? "อัปเดต description ใน Asana ไม่สำเร็จ: " : "ส่งไฟล์เข้า Asana แล้ว แต่เพิ่มลงใน description ไม่สำเร็จ: ") + r.descriptionError);
+      } else if (manual && nothingToPush && !r.reason) {
+        toast.success("อัปเดต description ใน Asana แล้ว"); // กดปุ่มอัปเดต description แล้วไม่มีไฟล์ค้างส่ง
+      }
       // กดปุ่มเองแล้วไม่ได้ส่งอะไรเลย ต้องบอกเหตุ (ตอนเปิดหน้าเองไม่เด้งเตือน)
       if (!silentSuccess && r.reason === "no_token") toast.error("ยังส่งไป Asana ไม่ได้ — ยังไม่ได้ตั้ง Asana token ของระบบ");
       if (!silentSuccess && r.reason === "no_task") toast.error("คำขอนี้ยังไม่มีงานใน Asana");
@@ -97,6 +105,7 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
     setData(null);
     setLoading(true);
     setLoadError("");
+    setDescriptionFailed(false);
     void reload().then((d) => {
       if (!d || !d.available || autoSyncedFor.current === requestId) return;
       autoSyncedFor.current = requestId;
@@ -262,10 +271,15 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
       )}
 
       {needsResend ? (
-        <Button type="button" size="sm" variant="outline" className="mt-2" disabled={syncing || !!uploading} onClick={() => void runSync(false)}>
+        <Button type="button" size="sm" variant="outline" className="mt-2" disabled={syncing || !!uploading} onClick={() => void runSync(false, true)}>
           {syncing ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}ส่งไป Asana อีกครั้ง
         </Button>
+      ) : !!asanaTaskGid && attachments.length > 0 ? (
+        <Button type="button" size="sm" variant="ghost" className="mt-2 h-7 px-2 text-xs" disabled={syncing || !!uploading} onClick={() => void runSync(false, true)}>
+          {syncing ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}อัปเดต description ใน Asana
+        </Button>
       ) : null}
+      {descriptionFailed ? <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">description ใน Asana ยังไม่อัปเดต กดปุ่มเพื่อลองใหม่</p> : null}
     </div>
   );
 }

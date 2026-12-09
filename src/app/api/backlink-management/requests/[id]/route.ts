@@ -274,7 +274,7 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
         if (r.transient) {
           return NextResponse.json({ error: `ลบงานใน Asana ไม่สำเร็จ (${r.message}) — ลองลบอีกครั้ง` }, { status: 502 });
         }
-        warnings.push(`ลบงานใน Asana ไม่ได้ (${r.message}) — ลบงานใน Asana เอง`);
+        warnings.push(`ลบงานใน Asana ไม่ได้ (${r.message}) — ลบงานใน Asana เอง${cur.asanaTaskUrl ? `: ${cur.asanaTaskUrl}` : ""}`);
       }
     }
 

@@ -344,7 +344,7 @@ export interface PushResult { pushed: number; failed: number; reason?: PushSkipR
  * จองแถวก่อนส่ง (asanaPushStartedAt) กันสองคำสั่งส่งไฟล์เดียวกันซ้ำ การจองหมดอายุเองใน 3 นาที
  */
 export async function pushPendingAttachments(
-  orgId: string, requestId: string, budgetMs: number, firstId?: string,
+  orgId: string, requestId: string, budgetMs: number, firstId?: string, opts?: { forceDescription?: boolean },
 ): Promise<PushResult> {
   const out: PushResult = { pushed: 0, failed: 0 };
   const deadline = Date.now() + budgetMs;
@@ -420,8 +420,11 @@ export async function pushPendingAttachments(
     }
 
     // เขียนลิงก์ (และรูป/ไฟล์ที่เพิ่งส่ง) ลง description ของงาน — ไฟล์ที่จดแล้วอยู่ใน Asana จริง ไม่ย้อนแม้ขั้นนี้ล้ม
-    if (claimedLinks.length > 0 || filesPushedThisRound > 0) {
+    // forceDescription (ผู้ใช้กดปุ่มเอง) = เขียน description ซ้ำแม้รอบนี้ไม่ได้ส่งอะไร — ใช้ลองใหม่เมื่อรอบก่อนส่งไฟล์สำเร็จแต่เขียน description ล้ม
+    const forced = opts?.forceDescription === true;
+    if (claimedLinks.length > 0 || filesPushedThisRound > 0 || forced) {
       if (deadline - Date.now() < MIN_BUDGET_MS) {
+        if (forced) out.descriptionError = "เวลาไม่พอ ลองใหม่อีกครั้ง";
         // เวลาไม่พอ — คืนการจอง ไม่นับเป็นสำเร็จหรือล้มเหลว (รอบถัดไปส่งใหม่)
         if (claimedLinks.length > 0) {
           await prisma.blmAttachment.updateMany({

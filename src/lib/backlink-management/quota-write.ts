@@ -430,6 +430,17 @@ export function publishedStatusSpelling(statuses: readonly string[]): string {
   return QUOTA_STATUS_PUBLISHED;
 }
 
+/** ตัวเลือก "Published" ใน dropdown ของเซลล์ Status (สะกดตามที่ชีทตั้งไว้) — dropdown ไม่มีตัวเลือกนี้ = null */
+export function publishedStatusFromOptions(options: readonly string[]): string | null {
+  for (const o of options) {
+    if (typeof o !== "string") continue;
+    const t = o.trim();
+    const k = t.toLowerCase().replace(/[^a-z]/g, "");
+    if (k === "published" || k === "publish") return t;
+  }
+  return null;
+}
+
 /**
  * เซลล์ที่ต้องเขียนเมื่อคำขอที่ผูกกับช่องนี้ถูกทำเครื่องหมายว่าเสร็จ
  * - Link URL: เขียนเมื่อเซลล์ว่าง; เท่ากับ liveUrl อยู่แล้วไม่แตะ; มีลิงก์อื่นอยู่ = ไม่เขียนอะไรเลย และ skipped = ["Link URL มีลิงก์อื่นอยู่แล้ว"]

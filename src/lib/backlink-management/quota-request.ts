@@ -289,6 +289,21 @@ export function unlinkedReservationNote(note: string | null | undefined): string
 }
 
 /**
+ * The spelling of `client` among a dropdown's options: the identical text first, otherwise the option that equals it
+ * after normalizing (never by containment). null = the client is not in the list.
+ */
+export function clientFromOptions(client: string, options: readonly string[]): string | null {
+  const text = String(client ?? "").trim();
+  if (!text) return null;
+  const same = options.find((o) => String(o ?? "").trim() === text);
+  if (same !== undefined) return String(same).trim();
+  const key = normalizeClientName(text);
+  if (!key) return null;
+  const hit = options.find((o) => normalizeClientName(o) === key);
+  return hit !== undefined ? String(hit).trim() : null;
+}
+
+/**
  * The text to write in the sheet's Clients column when a request books a slot for a project. An existing spelling
  * from the sheet is reused only when it equals the project's name or client name after normalizing (never by
  * containment, so one client's spelling is not written for another). Otherwise the client name, then the name.

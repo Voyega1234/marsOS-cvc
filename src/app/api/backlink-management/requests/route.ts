@@ -238,7 +238,11 @@ export async function POST(req: NextRequest) {
     }
     await ensureAsanaTask(ctx.orgId, row.id);
     await markSheetDirty(ctx.orgId);
-    return NextResponse.json({ request: await enrichOne(ctx.orgId, row.id), ...(quotaWarning ? { quotaWarning } : {}) });
+    return NextResponse.json({
+      request: await enrichOne(ctx.orgId, row.id),
+      ...(quotaWarning ? { quotaWarning } : {}),
+      ...(quotaWarning && plan?.warningLink ? { quotaWarningLink: plan.warningLink } : {}),
+    });
   } catch (e) {
     // QuotaError (จองไม่ได้ / ต้องยืนยันเขียนทับ) ตอบแบบเดียวกับหน้า Quota ; error อื่นไป serverError ตามเดิม
     return e instanceof QuotaError ? quotaFail(e) : serverError(e);

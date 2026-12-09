@@ -241,7 +241,12 @@ export interface QuotaWriteResult {
   view: QuotaView;
   /** คำเตือนที่ไม่ทำให้คำสั่งล้มเหลว เช่น จัดรูปแบบแถวใหม่ไม่ได้ */
   warning?: string;
+  /** ลิงก์ไปเซลล์ในชีทที่คำเตือนพูดถึง (ปุ่มใน toast) — มีเฉพาะคำเตือนที่ต้องให้คนไปแก้ในชีทเอง */
+  warningLink?: QuotaSheetLink;
 }
+
+/** ลิงก์เปิดชีทตรงเซลล์ที่ต้องแก้ — url สร้างฝั่งเซิร์ฟเวอร์จาก spreadsheetId เท่านั้น */
+export interface QuotaSheetLink { url: string; label: string }
 
 /** เซลล์ที่มีข้อมูลอยู่แล้วและกำลังจะถูกเขียนทับ — ส่งกลับใน 409 ให้ผู้ใช้กดยืนยันก่อน */
 export interface QuotaOverwrite {

@@ -134,6 +134,9 @@ export async function writeTables(spreadsheetId: string, tables: SheetTable[]): 
   return info.data.properties?.title ?? "";
 }
 
+/** ข้อความเมื่อ Google ปฏิเสธค่าที่ไม่อยู่ใน dropdown แบบเข้ม — ผู้เรียกเทียบข้อความนี้เพื่อรู้ว่าล้มเพราะ data validation */
+export const SHEET_VALIDATION_MESSAGE = "ค่านี้ไม่อยู่ใน dropdown ของชีท (Data validation) — เลือกค่าจากรายการในชีท หรือเพิ่มตัวเลือกในชีทก่อน";
+
 export function sheetErrorMessage(e: unknown, serviceEmail: string): string {
   const err = e as { code?: unknown; status?: unknown; message?: unknown; response?: { status?: unknown } } | null;
   const msg = typeof err?.message === "string" ? err.message : "";
@@ -144,7 +147,7 @@ export function sheetErrorMessage(e: unknown, serviceEmail: string): string {
   if (code === 403 || msg.includes("does not have permission")) return `ยังไม่ได้แชร์ชีทให้ ${serviceEmail} เป็น Editor`;
   // ชีทตั้ง dropdown แบบ "ปฏิเสธข้อมูลที่ไม่ถูกต้อง" ไว้ → Google ตอบ 400 พร้อมข้อความ data validation (ไม่ใช่ชีทหาย)
   if (/data validation|violates|input must/i.test(msg)) {
-    return "ค่านี้ไม่อยู่ใน dropdown ของชีท (Data validation) — เลือกค่าจากรายการในชีท หรือเพิ่มตัวเลือกในชีทก่อน";
+    return SHEET_VALIDATION_MESSAGE;
   }
   if (code === 404 || code === 400) return "ไม่พบชีทนี้ ตรวจลิงก์อีกครั้ง";
   return (msg || "เขียน Google Sheet ไม่สำเร็จ").slice(0, 200);

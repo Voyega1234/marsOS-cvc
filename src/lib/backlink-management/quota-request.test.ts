@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {
   RESERVED_LINK_TAG, SHEET_LINK_TAG,
-  cleanVendorDomain, clientEqualsProject, clientMatchesProject, hasRequestMarker, isOnProcessStatus, linkedReservationNote, normalizeClientName, quotaNoteLine, quotaOptionsForProject,
+  cleanVendorDomain, clientEqualsProject, clientFromOptions, clientMatchesProject, hasRequestMarker, isOnProcessStatus, linkedReservationNote, normalizeClientName, quotaNoteLine, quotaOptionsForProject,
   requestIdFromNote, requestLinkKind, requestMarker, requestReservationNote, sheetClientForProject, stripRequestMarker, unlinkedReservationNote, withQuotaNote,
 } from "./quota-request";
 import type { QuotaPackageView, QuotaSlotView } from "./quota-types";
@@ -292,6 +292,19 @@ t("sheetClientForProject: reuse an existing spelling only on an exact match", ()
   assert.equal(sheetClientForProject(clicx, ["Clicx Thailand"]), "Clicx"); // containment is not enough
   assert.equal(sheetClientForProject({ id: "p", name: "Solo" }, []), "Solo");
   assert.equal(sheetClientForProject({ id: "p", name: " ", clientName: null }, ["X"]), "");
+});
+
+t("clientFromOptions: the dropdown's own spelling on an exact or normalized match, never by containment", () => {
+  assert.equal(clientFromOptions("Acme", ["Other", "Acme"]), "Acme");
+  assert.equal(clientFromOptions(" acme ", ["Other", " ACME "]), "ACME");
+  assert.equal(clientFromOptions("Clicx-Bank.", ["Clicx Bank"]), "Clicx Bank");
+  assert.equal(clientFromOptions("Acme", ["Acme Thailand", "Big Acme"]), null);
+  assert.equal(clientFromOptions("Acme Thailand", ["Acme"]), null);
+  assert.equal(clientFromOptions("Newco", ["Acme", "Other"]), null);
+  assert.equal(clientFromOptions("Newco", []), null);
+  assert.equal(clientFromOptions("  ", ["", "Acme"]), null);
+  // an identical option wins over another option that only matches after normalizing
+  assert.equal(clientFromOptions("acme", ["ACME", "acme"]), "acme");
 });
 
 t("note line for free room has no slot number yet", () => {
