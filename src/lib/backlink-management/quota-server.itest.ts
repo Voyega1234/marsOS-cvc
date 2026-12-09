@@ -1039,6 +1039,214 @@ async function main() {
       await prisma.blmRequest.deleteMany({ where: { organizationId: orgId } });
     }
 
+    // 8c) one vendor, several websites in ONE write: Type + Vendor once, merged over the whole group;
+    //     Website / Price / Unit belong to each website (a website with n Unit takes n rows)
+    {
+      const VT = "Contracts";
+      const HEAD = ["Type", "Vendor", "Website", "Price", "Unit", "Start Date", "Expire", "Link URL", "Published Date", "ชื่อผู้จอง", "Clients", "Status", "REMARK"];
+      // แท็บมีแถวไม่พอ: กลุ่ม 7 แถวต้องขยายแท็บเองก่อนเขียน
+      const vt = port.addTab(VT, [HEAD], 6);
+      await q.pullSource(orgId, sourceId, deps);
+      type Merge = Record<string, { range: Record<string, number> }>;
+      const mergesSince = (mark: number, col: number) => (port.other.slice(mark) as Merge[])
+        .filter((r) => r.mergeCells && r.mergeCells.range.sheetId === vt.sheetId && r.mergeCells.range.startColumnIndex === col)
+        .map((r) => [r.mergeCells.range.startRowIndex + 1, r.mergeCells.range.endRowIndex]);
+      const base = { sourceId, tabTitle: VT, type: "News", websiteText: "PI Rich" };
+      // แพ็กเกจเดี่ยว (sites 1 รายการ = รูปแบบเดิม): vendor กับ URL อยู่แถวเดียวกัน
+      let mark = port.other.length;
+      await q.createPackage(ctx, { ...base, websiteText: "Solo", sites: [{ siteUrl: "https://solo.example.com", priceText: "1000", units: 3 }] }, deps);
+      assert.equal(port.cell(VT, 2, 1), "Solo");
+      assert.equal(port.cell(VT, 2, 2), "https://solo.example.com");
+      assert.equal(port.cell(VT, 2, 4), 3);
+      assert.deepEqual(mergesSince(mark, 1), [[2, 4]]);
+
+      const sites = [
+        { siteUrl: "https://a.example.com/", priceText: "5,500 THB", units: 1 },
+        { siteUrl: "https://b.example.com/", priceText: "11,000 THB", units: 2 },
+        { siteUrl: "https://c.example.com/", units: 3 },
+        { siteUrl: "https://d.example.com/", priceText: "4,000 THB", units: 1 },
+      ];
+      mark = port.other.length;
+      const made = await q.createPackage(ctx, { ...base, sites }, deps);
+      assert.equal(made.warning, undefined, "group written and read back without a warning");
+      assert.ok(vt.rowCount >= 11, "tab grew to hold the group");
+      // แถว 5-11: Type + Vendor เซลล์เดียวที่แถวแรก
+      assert.equal(port.cell(VT, 5, 0), "News");
+      assert.equal(port.cell(VT, 5, 1), "PI Rich");
+      for (let r = 6; r <= 11; r++) {
+        assert.equal(port.cell(VT, r, 0) ?? "", "", `Type not repeated on row ${r}`);
+        assert.equal(port.cell(VT, r, 1) ?? "", "", `vendor not repeated on row ${r}`);
+      }
+      // Website / Price / Unit ของแต่ละเว็บที่แถวแรกของเว็บนั้น: 5 (1), 6-7 (2), 8-10 (3), 11 (1)
+      assert.deepEqual([5, 6, 7, 8, 9, 10, 11].map((r) => port.cell(VT, r, 2) ?? ""), [sites[0].siteUrl, sites[1].siteUrl, "", sites[2].siteUrl, "", "", sites[3].siteUrl]);
+      assert.deepEqual([5, 6, 7, 8, 9, 10, 11].map((r) => port.cell(VT, r, 3) ?? ""), ["5,500 THB", "11,000 THB", "", "", "", "", "4,000 THB"]);
+      assert.deepEqual([5, 6, 7, 8, 9, 10, 11].map((r) => port.cell(VT, r, 4) ?? ""), [1, 2, "", 3, "", "", 1]);
+      assert.equal(port.cell(VT, 12, 2) ?? "", "", "nothing below the group");
+      // รวมเซลล์: Type / Vendor / Start / Expire ทั้งกลุ่ม, Website / Price / Unit รายเว็บ
+      for (const c of [0, 1, 5, 6]) assert.deepEqual(mergesSince(mark, c), [[5, 11]], `group merge col ${c}`);
+      for (const c of [2, 3, 4]) assert.deepEqual(mergesSince(mark, c), [[6, 7], [8, 10]], `site merge col ${c}`);
+      // แถวเดิมข้างบนไม่ถูกแตะ
+      assert.equal(port.cell(VT, 2, 1), "Solo");
+      assert.equal(port.cell(VT, 2, 4), 3);
+
+      const inTab = () => made.view.packages.filter((p) => p.tabTitle === VT).sort((x, y) => x.rowNumber - y.rowNumber);
+      assert.deepEqual(inTab().map((p) => [p.rowNumber, p.websiteText, p.vendorName, p.siteUrl, p.units, p.type]), [
+        [2, "Solo", "Solo", "https://solo.example.com", 3, "News"],
+        [5, "PI Rich", "PI Rich", sites[0].siteUrl, 1, "News"],
+        [6, "", "PI Rich", sites[1].siteUrl, 2, "News"],
+        [8, "", "PI Rich", sites[2].siteUrl, 3, "News"],
+        [11, "", "PI Rich", sites[3].siteUrl, 1, "News"],
+      ]);
+      assert.deepEqual(inTab().slice(1).map((p) => [p.totalPrice, p.pricePerLink]), [[5500, 5500], [11000, 5500], [null, null], [4000, 4000]]);
+      ok("vendor group: one write, vendor cell once, Unit / Price / Website per website");
+
+      // แก้เว็บตาม: ชื่อ vendor อยู่ใต้เซลล์รวม — ปฏิเสธก่อนแตะชีท
+      const follower = inTab()[2];
+      const snap = JSON.stringify(vt.grid);
+      await assert.rejects(() => q.updatePackage(ctx, follower.id, { websiteText: "Other" }, deps), (e) => e instanceof q.QuotaError && e.status === 400);
+      await assert.rejects(() => q.updatePackage(ctx, follower.id, { siteUrl: "" }, deps), (e) => e instanceof q.QuotaError && e.status === 400);
+      await assert.rejects(() => q.updatePackage(ctx, follower.id, { type: "PR" }, deps), (e) => e instanceof q.QuotaError && e.status === 400);
+      assert.equal(JSON.stringify(vt.grid), snap, "refused edits write nothing");
+      ok("vendor group: a follower cannot overwrite the cells it shares with the group");
+
+      // เพิ่ม Unit ของเว็บตาม 2 -> 4: แถวแทรกในก้อน, เซลล์ร่วมของกลุ่มยืดคลุม 5-13, ช่องของเว็บรวม 6-9
+      mark = port.other.length;
+      const grown = (await confirmed(deps, (d) => q.updatePackage(ctx, follower.id, { units: 4 }, d))).view;
+      for (const c of [0, 1, 5, 6]) assert.deepEqual(mergesSince(mark, c).at(-1), [5, 13], `shared col ${c} re-merged over the grown group`);
+      for (const c of [2, 3, 4]) assert.deepEqual(mergesSince(mark, c), [[6, 9]], `site col ${c} merged over its own rows only`);
+      // ช่วงรวมของคอลัมน์ร่วมต้องไม่มีคำสั่งรวมรายแพ็กเกจที่ทับบางส่วน (Google ปฏิเสธทั้งชุด)
+      for (const c of [0, 1, 5, 6]) assert.ok(mergesSince(mark, c).every(([f, l]) => f === 5 && l === 13), `no partial merge in shared col ${c}`);
+      assert.equal(port.cell(VT, 5, 1), "PI Rich");
+      assert.equal(port.cell(VT, 6, 4), 4);
+      assert.equal(port.cell(VT, 10, 2), sites[2].siteUrl);
+      assert.equal(port.cell(VT, 13, 2), sites[3].siteUrl);
+      assert.deepEqual(
+        grown.packages.filter((p) => p.tabTitle === VT).sort((x, y) => x.rowNumber - y.rowNumber).map((p) => [p.rowNumber, p.vendorName, p.units]),
+        [[2, "Solo", 3], [5, "PI Rich", 1], [6, "PI Rich", 4], [10, "PI Rich", 3], [13, "PI Rich", 1]],
+      );
+      ok("vendor group: growing one website keeps the shared cells merged over the whole group");
+
+      // กลุ่มถัดไปของ vendor อื่นต่อท้าย: ไม่ถูกดูดเข้ากลุ่มบน
+      mark = port.other.length;
+      const second = await q.createPackage(ctx, { ...base, websiteText: "Other", sites: [{ siteUrl: "https://e.example.com", units: 1 }, { siteUrl: "https://f.example.com", units: 1 }] }, deps);
+      assert.equal(port.cell(VT, 14, 1), "Other");
+      assert.equal(port.cell(VT, 15, 1) ?? "", "");
+      assert.deepEqual(mergesSince(mark, 1), [[14, 15]]);
+      assert.deepEqual(mergesSince(mark, 2), [], "one Unit each: no site merge");
+      assert.deepEqual(
+        second.view.packages.filter((p) => p.tabTitle === VT && p.rowNumber >= 13).sort((x, y) => x.rowNumber - y.rowNumber).map((p) => [p.rowNumber, p.vendorName, p.units]),
+        [[13, "PI Rich", 1], [14, "Other", 1], [15, "Other", 1]],
+      );
+
+      // ไม่มีชื่อ vendor = ปฏิเสธก่อนเขียน
+      const snap2 = JSON.stringify(vt.grid);
+      await assert.rejects(() => q.createPackage(ctx, { ...base, websiteText: " ", sites: sites.slice(0, 2) }, deps), (e) => e instanceof q.QuotaError && e.status === 400);
+      assert.equal(JSON.stringify(vt.grid), snap2);
+
+      // แท็บที่ไม่มีคอลัมน์ Vendor กับ Website แยกกัน: ตอบ groupUnsupported โดยไม่เขียนอะไร (หน้าจอถอยไปส่งทีละแถว)
+      const OT = "OneColumn";
+      const ot = port.addTab(OT, [["Type", "Website", "Price / Link", "Unit", "Start", "EXP.", "Link URL", "Published Date", "Clients", "Status", "REMARK"]], 20);
+      await q.pullSource(orgId, sourceId, deps);
+      const snap3 = JSON.stringify(ot.grid);
+      await assert.rejects(
+        () => q.createPackage(ctx, { ...base, tabTitle: OT, sites: sites.slice(0, 2) }, deps),
+        (e) => e instanceof q.QuotaError && e.status === 400 && e.groupUnsupported === true,
+      );
+      assert.equal(JSON.stringify(ot.grid), snap3, "unsupported tab: nothing written");
+      ok("vendor group: other vendor stays separate; missing vendor and one-column tabs are refused before any write");
+    }
+
+    // 8d) sheet-write safety of the vendor group layout
+    {
+      const HEAD = ["Type", "Vendor", "Website", "Price", "Unit", "Start Date", "Expire", "Link URL", "Published Date", "ชื่อผู้จอง", "Clients", "Status", "REMARK"];
+      type Merge = Record<string, { range: Record<string, number> }>;
+      const mergesOf = (sheetId: number, mark: number, col: number) => (port.other.slice(mark) as Merge[])
+        .filter((r) => r.mergeCells && r.mergeCells.range.sheetId === sheetId && r.mergeCells.range.startColumnIndex === col)
+        .map((r) => [r.mergeCells.range.startRowIndex + 1, r.mergeCells.range.endRowIndex]);
+      const rowsOf = (view: Awaited<ReturnType<typeof q.loadQuotaView>>, tab: string) =>
+        view.packages.filter((p) => p.tabTitle === tab).sort((x, y) => x.rowNumber - y.rowNumber).map((p) => [p.rowNumber, p.vendorName, p.units]);
+
+      // แพ็กเกจสุดท้ายถูกลด Unit เหลือ 1 แต่เซลล์รวมในชีทยังยาว 3 แถว (2-4): แพ็กเกจใหม่ต้องเริ่มที่แถว 5 ไม่ใช่แถว 3 ใต้เซลล์รวม
+      const MT = "Leftover";
+      const mt = port.addTab(MT, [HEAD, ["News", "Solo", "https://solo.example.com", "1000", 1]], 30);
+      mt.merges = [0, 1, 2, 3, 4, 5, 6].map((c) => ({ startRowIndex: 1, endRowIndex: 4, startColumnIndex: c, endColumnIndex: c + 1 }));
+      await q.pullSource(orgId, sourceId, deps);
+      const two = [{ siteUrl: "https://a.example.com/", units: 1 }, { siteUrl: "https://b.example.com/", units: 2 }];
+      let mark = port.other.length;
+      const below = await q.createPackage(ctx, { sourceId, tabTitle: MT, type: "News", websiteText: "PI Rich", sites: two }, deps);
+      assert.equal(port.cell(MT, 3, 1) ?? "", "", "row 3 sits under the old merge: nothing written");
+      assert.equal(port.cell(MT, 4, 2) ?? "", "", "row 4 sits under the old merge: nothing written");
+      assert.equal(port.cell(MT, 5, 1), "PI Rich");
+      assert.deepEqual([5, 6, 7].map((r) => port.cell(MT, r, 2) ?? ""), [two[0].siteUrl, two[1].siteUrl, ""]);
+      assert.deepEqual(mergesOf(mt.sheetId, mark, 1), [[5, 7]]);
+      assert.match(below.warning ?? "", /แถว 3 ถึง 4/);
+      assert.deepEqual(rowsOf(below.view, MT), [[2, "Solo", 1], [5, "PI Rich", 1], [6, "PI Rich", 2]]);
+      // แพ็กเกจเดี่ยวใช้กฎเดียวกัน
+      mt.merges = [...mt.merges, { startRowIndex: 7, endRowIndex: 9, startColumnIndex: 0, endColumnIndex: 2 }];
+      const single = await q.createPackage(ctx, { sourceId, tabTitle: MT, type: "PR", websiteText: "Lone", sites: [{ siteUrl: "https://lone.example.com", units: 1 }] }, deps);
+      assert.equal(port.cell(MT, 8, 1) ?? "", "");
+      assert.equal(port.cell(MT, 10, 1), "Lone");
+      assert.match(single.warning ?? "", /แถว 8 ถึง 9/);
+      ok("create below leftover merges: rows under an existing merged cell are skipped, with a note");
+
+      // แพ็กเกจเดี่ยวมี Website แต่ไม่มีชื่อ Vendor ต่อท้ายกลุ่ม: อ่านกลับจะกลายเป็นเว็บของ vendor ก้อนบน — ปฏิเสธก่อนเขียน
+      const snap = JSON.stringify(mt.grid);
+      const writesBefore = port.writes.length;
+      await assert.rejects(
+        () => q.createPackage(ctx, { sourceId, tabTitle: MT, type: "News", websiteText: "", sites: [{ siteUrl: "https://stray.example.com", units: 1 }] }, deps),
+        (e) => e instanceof q.QuotaError && e.status === 400 && /Vendor/.test(e.message),
+      );
+      assert.equal(JSON.stringify(mt.grid), snap);
+      assert.equal(port.writes.length, writesBefore);
+      ok("single package with a Website but no Vendor name is refused before any write");
+
+      // เพิ่ม Unit ของเว็บสุดท้ายในกลุ่ม เข้าแถวว่างที่แท็บมีอยู่แล้ว (ไม่ต้องเพิ่มแถว): ต้องรวมเซลล์ของเว็บ + ยืดเซลล์ร่วมของกลุ่ม
+      const GT = "GrowLast";
+      const gt = port.addTab(GT, [HEAD], 30);
+      await q.pullSource(orgId, sourceId, deps);
+      const g1 = await q.createPackage(ctx, { sourceId, tabTitle: GT, type: "News", websiteText: "PI Rich", sites: [{ siteUrl: "https://a.example.com/", units: 2 }, { siteUrl: "https://b.example.com/", units: 1 }] }, deps);
+      const last = g1.view.packages.filter((p) => p.tabTitle === GT).sort((x, y) => x.rowNumber - y.rowNumber).at(-1)!;
+      assert.equal(last.rowNumber, 4);
+      const rowsBefore = gt.rowCount;
+      mark = port.other.length;
+      const g2 = await confirmed(deps, (d) => q.updatePackage(ctx, last.id, { units: 3 }, d));
+      assert.equal(gt.rowCount, rowsBefore, "no row added: the tab already had blank rows");
+      assert.equal(g2.warning, undefined);
+      for (const c of [2, 3, 4]) assert.deepEqual(mergesOf(gt.sheetId, mark, c), [[4, 6]], `site col ${c} merged over the grown website`);
+      for (const c of [0, 1, 5, 6]) assert.deepEqual(mergesOf(gt.sheetId, mark, c), [[2, 6]], `shared col ${c} stretched over the grown group`);
+      assert.deepEqual(rowsOf(g2.view, GT), [[2, "PI Rich", 2], [4, "PI Rich", 3]]);
+      ok("vendor group: the last website growing into existing blank rows still gets its merges");
+
+      // เซลล์ร่วมของกลุ่มมีสูตรค้างนอกแถวของเว็บที่กำลังโต: ไม่รวมเซลล์ (การรวมจะลบสูตรนั้น) แจ้งเตือนแทน
+      // (ค่าธรรมดาในคอลัมน์ร่วมทำให้ตัวอ่านแยกเป็นแพ็กเกจใหม่ จึงอยู่นอกกลุ่มเอง — เหลือแต่สูตรที่ผลลัพธ์ว่าง)
+      const head = g2.view.packages.filter((p) => p.tabTitle === GT).sort((x, y) => x.rowNumber - y.rowNumber)[0];
+      port.setFormula(GT, 5, 0, '=IF(1=2,"x","")', ""); // แถว 5 คอลัมน์ Type (คอลัมน์ที่รวมทั้งกลุ่ม) = แถวที่ 2 ของเว็บสุดท้าย
+      mark = port.other.length;
+      const g3 = await confirmed(deps, (d) => q.updatePackage(ctx, head.id, { units: 3 }, d));
+      assert.equal(port.formula(GT, 6, 0), '=IF(1=2,"x","")', "the row moved down with the insert and kept its formula");
+      assert.equal((port.other.slice(mark) as Merge[]).filter((r) => r.mergeCells).length, 0, "no merge sent");
+      assert.ok(g3.warning, "merge skipped with a warning");
+      assert.deepEqual(rowsOf(g3.view, GT), [[2, "PI Rich", 3], [5, "PI Rich", 3]]);
+      ok("vendor group: a formula left in a shared column anywhere in the group blocks the merge");
+
+      // เขียนชีทสำเร็จแต่โหลดผลกลับไม่ได้: ข้อความต้องบอกชัดว่าเขียนแล้ว ห้ามบันทึกซ้ำ
+      const FT = "FinishFail";
+      port.addTab(FT, [HEAD], 30);
+      await q.pullSource(orgId, sourceId, deps);
+      port.beforeWrite = () => { port.failReads = { code: 500, message: "backend error" }; };
+      try {
+        await assert.rejects(
+          () => q.createPackage(ctx, { sourceId, tabTitle: FT, type: "News", websiteText: "Solo", sites: [{ siteUrl: "https://solo.example.com", units: 1 }] }, deps),
+          (e) => e instanceof q.QuotaError && e.status !== 409 && /เพิ่มแพ็กเกจลงชีทแล้ว/.test(e.message) && /อย่ากดบันทึกซ้ำ/.test(e.message),
+        );
+      } finally {
+        port.beforeWrite = null;
+        port.failReads = null;
+      }
+      assert.equal(port.cell(FT, 2, 1), "Solo", "the sheet was written");
+      ok("create: a failed reload after the sheet write says the package is already in the sheet");
+    }
+
     // 9) pull failure keeps cache + records lastError
     const before = await prisma.blmQuotaPackage.count({ where: { organizationId: orgId } });
     const real = port.getSpreadsheet.bind(port);

@@ -10,6 +10,7 @@ import {
   type ParsedTab,
   type QuotaColumns,
   type QuotaField,
+  type QuotaPackageField,
 } from "./quota-types";
 
 // ───────────────────────── ข้อความ / ตัวเลข ─────────────────────────
@@ -302,7 +303,9 @@ export function findQuotaHeader(rows: unknown[][]): { headerRow: number; columns
         taken.add(link);
       }
     }
-    if (columns.linkUrl !== undefined) {
+    // ไม่มี linkUrl ก็หา siteUrl ด้วย (ชีทที่มีคอลัมน์ "Domain" แต่ไม่มีคอลัมน์ชื่อ vendor / ลิงก์) — ตอนนี้ทุกหัวที่มีคำว่า url
+    // ถูกข้อ a ใช้ไปแล้ว จึงเหลือเฉพาะชื่อตรงพอดีอย่าง Domain / โดเมน / เว็บไซต์
+    {
       const exact = free((h) => SITE_URL_HEADERS.has(h));
       const site = exact.length ? exact : free(looksLikeSiteUrlHeader);
       if (site.length) columns.siteUrl = site[0];
@@ -365,6 +368,14 @@ export function parseQuotaTab(tabTitle: string, rows: unknown[][]): ParsedTab | 
   }
   if (hasImplicit) starts.unshift(0);
 
+  // กลุ่ม vendor ที่ช่อง Unit ของแถวแรกเป็นยอดรวมของทั้งกลุ่ม (ดู ParsedPackage.groupHeadRow)
+  const followerShaped = (row: unknown[] | undefined): boolean =>
+    columns.website !== undefined
+    && cellText(cellAt(row, columns.website)) === ""
+    && cellText(cellAt(row, columns.siteUrl)) !== ""
+    && cellText(cellAt(row, columns.unit)) === "";
+  let group: { headRow: number; total: number; consumed: number } | null = null;
+
   const packages: ParsedPackage[] = [];
   starts.forEach((s, p) => {
     const next = p + 1 < starts.length ? starts[p + 1] : null;
@@ -382,6 +393,23 @@ export function parseQuotaTab(tabTitle: string, rows: unknown[][]): ParsedTab | 
     const unitCell = isImplicitPkg ? undefined : cellAt(first, columns.unit);
     const unitText = cellText(unitCell);
     let units = parseUnits(unitCell);
+
+    // ยอดรวมของกลุ่ม: Unit ของหัวกลุ่มมากกว่าจำนวนแถวของตัวเอง และแถวถัดไปเป็นเว็บของ vendor เดียวกัน
+    // (ช่อง vendor กับ Unit ว่างเพราะรวมเซลล์ แต่มี Website) — แต่ละแพ็กเกจในกลุ่มนับ Unit จากจำนวนแถวของตัวเอง
+    // ไม่งั้นหัวกลุ่มจะถูกนับเป็นยอดรวมทั้งก้อนซ้ำกับเว็บข้างใต้ และระบบจะแทรกแถวเข้ากลางกลุ่มตอนจอง
+    let groupHeadRow: number | undefined;
+    if (!isImplicitPkg && group && followerShaped(first)) {
+      units = next !== null ? next - s : Math.max(group.total - group.consumed, lastUsed + 1, 1);
+      group.consumed += units;
+      groupHeadRow = group.headRow;
+    } else {
+      group = null;
+      if (!isImplicitPkg && next !== null && units !== null && units > next - s && followerShaped(data[next])) {
+        group = { headRow: headerRow + 1 + s, total: units, consumed: next - s };
+        units = next - s;
+        groupHeadRow = group.headRow;
+      }
+    }
 
     let slots: ParsedSlot[];
     let rowCount: number;
@@ -413,12 +441,14 @@ export function parseQuotaTab(tabTitle: string, rows: unknown[][]): ParsedTab | 
     let type = isImplicitPkg ? "" : cellText(cellAt(first, columns.type));
     // ชีทที่คนรวมเซลล์ vendor คลุมหลายบล็อก URL: บล็อกที่ช่อง Website ว่างแต่มี URL สืบค่าจากแพ็กเกจก่อนหน้า
     // (websiteText ยังเป็นข้อความดิบของช่อง = ว่าง)
+    let inheritedFields: QuotaPackageField[] | undefined;
     if (!isImplicitPkg && web.text === "" && siteUrl !== "" && packages.length > (hasImplicit ? 1 : 0)) {
       const prev = packages[packages.length - 1];
       vendorName = prev.vendorName;
-      if (type === "") type = prev.type;
-      if (start.text === "") start = { iso: prev.startDate, text: prev.startText };
-      if (expire.text === "") expire = { iso: prev.expireDate, text: prev.expireText };
+      inheritedFields = [];
+      if (type === "") { type = prev.type; inheritedFields.push("type"); }
+      if (start.text === "") { start = { iso: prev.startDate, text: prev.startText }; inheritedFields.push("start"); }
+      if (expire.text === "") { expire = { iso: prev.expireDate, text: prev.expireText }; inheritedFields.push("expire"); }
     }
     const ordinal = p + 1;
     packages.push({
@@ -441,6 +471,8 @@ export function parseQuotaTab(tabTitle: string, rows: unknown[][]): ParsedTab | 
       startText: start.text,
       expireDate: expire.iso,
       expireText: expire.text,
+      ...(groupHeadRow !== undefined ? { groupHeadRow } : {}),
+      ...(inheritedFields ? { inheritedFields } : {}),
       slots,
     });
   });

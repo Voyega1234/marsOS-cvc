@@ -2,7 +2,14 @@
 import { google } from "googleapis";
 import { getSheetsServiceAuth } from "@/lib/google-auth";
 
-export interface SheetTabInfo { sheetId: number; title: string; rowCount: number; columnCount: number }
+/** ช่วงเซลล์ที่รวมไว้ในชีท (index เริ่มที่ 0, end ไม่รวม — แบบเดียวกับ GridRange ของ Sheets API) */
+export interface SheetMerge { startRowIndex: number; endRowIndex: number; startColumnIndex: number; endColumnIndex: number }
+
+export interface SheetTabInfo {
+  sheetId: number; title: string; rowCount: number; columnCount: number;
+  /** เซลล์รวมทั้งหมดของแท็บ — ใช้หาแถวเริ่มของแพ็กเกจใหม่ให้พ้นเซลล์รวมเดิม (ค่าที่เขียนใต้เซลล์รวมจะไม่ติด) */
+  merges?: SheetMerge[];
+}
 
 export interface ReadTabsOptions { render?: "UNFORMATTED_VALUE" | "FORMULA" }
 
@@ -71,7 +78,7 @@ export function googleSheetsPort(): SheetsPort {
     async getSpreadsheet(spreadsheetId) {
       const sheets = await client();
       const res = await sheets.spreadsheets.get(
-        { spreadsheetId, fields: "properties.title,sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))" },
+        { spreadsheetId, fields: "properties.title,sheets.properties(sheetId,title,gridProperties(rowCount,columnCount)),sheets.merges" },
         REQ_OPTS,
       );
       return {
@@ -81,6 +88,13 @@ export function googleSheetsPort(): SheetsPort {
           title: s.properties?.title ?? "",
           rowCount: s.properties?.gridProperties?.rowCount ?? 0,
           columnCount: s.properties?.gridProperties?.columnCount ?? 0,
+          merges: (s.merges ?? []).map((m) => ({
+            startRowIndex: m.startRowIndex ?? 0,
+            // ช่วงที่ไม่ระบุปลาย = ถึงสุดตาราง
+            endRowIndex: m.endRowIndex ?? s.properties?.gridProperties?.rowCount ?? 0,
+            startColumnIndex: m.startColumnIndex ?? 0,
+            endColumnIndex: m.endColumnIndex ?? s.properties?.gridProperties?.columnCount ?? 0,
+          })),
         })),
       };
     },

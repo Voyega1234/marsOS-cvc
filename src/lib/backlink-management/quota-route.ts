@@ -9,6 +9,7 @@ export function quotaFail(e: unknown): NextResponse {
       {
         error: e.message,
         ...(e.tableMissing ? { tableMissing: true } : {}),
+        ...(e.groupUnsupported ? { groupUnsupported: true } : {}),
         ...(e.overwrites ? { needsConfirm: true, overwrites: e.overwrites } : {}),
       },
       { status: e.status },

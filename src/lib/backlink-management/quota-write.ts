@@ -4,7 +4,7 @@
  */
 import {
   QUOTA_FIELD_ORDER, QUOTA_HEADERS, QUOTA_PACKAGE_FIELDS, QUOTA_SLOT_FIELDS, QUOTA_STATUS_PUBLISHED,
-  type ParsedPackage, type QuotaColumns, type QuotaField, type QuotaPackageInput,
+  type ParsedPackage, type QuotaColumns, type QuotaField, type QuotaGroupSite, type QuotaPackageField, type QuotaPackageInput,
   type QuotaOverwrite, type QuotaReservationInput, type QuotaSlotField, type QuotaSlotInput,
 } from "./quota-types";
 import { a1Range, columnLetter, formatQuotaDate, parseSheetDate } from "./quota-sheet";
@@ -12,6 +12,8 @@ import { isOnProcessStatus } from "./quota-request";
 
 export const MAX_TEXT = 2000;
 export const MAX_UNITS = 2000;
+/** จำนวนเว็บสูงสุดในกลุ่ม vendor ของการเพิ่มแพ็กเกจครั้งเดียว */
+export const MAX_GROUP_SITES = 100;
 
 export class QuotaError extends Error {
   status: number;
@@ -19,11 +21,17 @@ export class QuotaError extends Error {
   tableMissing: boolean;
   /** มีเฉพาะ 409 ที่รอผู้ใช้ยืนยันการเขียนทับ */
   overwrites?: QuotaOverwrite[];
-  constructor(status: number, message: string, opts: { tableMissing?: boolean; overwrites?: QuotaOverwrite[] } = {}) {
+  /** แท็บนี้เขียนเป็นกลุ่ม vendor ไม่ได้ (ไม่มีคอลัมน์ Vendor กับ Website แยกกัน) — ยังไม่ได้เขียนอะไรลงชีท ฟอร์มบันทึกทีละแถวแทนได้ */
+  groupUnsupported: boolean;
+  constructor(
+    status: number, message: string,
+    opts: { tableMissing?: boolean; overwrites?: QuotaOverwrite[]; groupUnsupported?: boolean } = {},
+  ) {
     super(message);
     this.name = "QuotaError";
     this.status = status;
     this.tableMissing = !!opts.tableMissing;
+    this.groupUnsupported = !!opts.groupUnsupported;
     if (opts.overwrites?.length) this.overwrites = opts.overwrites;
   }
 }
@@ -68,7 +76,24 @@ export function readPackageInput(b: unknown): QuotaPackageInput {
     }
     out.units = src.units;
   }
+  if (src.sites !== undefined) out.sites = readGroupSites(src.sites);
   return out as QuotaPackageInput;
+}
+
+/** รายการเว็บของกลุ่ม vendor: ทุกรายการต้องมี URL และ Unit เป็นจำนวนเต็ม 1 ขึ้นไป (ราคาเว้นได้) */
+function readGroupSites(v: unknown): QuotaGroupSite[] {
+  if (!Array.isArray(v)) throw new QuotaError(400, "ข้อมูล sites ไม่ถูกต้อง");
+  if (v.length > MAX_GROUP_SITES) throw new QuotaError(400, `เพิ่มได้ครั้งละไม่เกิน ${MAX_GROUP_SITES} เว็บ`);
+  const sites = v.map((raw, i): QuotaGroupSite => {
+    const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const siteUrl = cleanText(o.siteUrl);
+    if (!siteUrl) throw new QuotaError(400, `แถวที่ ${i + 1}: ต้องกรอก URL`);
+    if (o.priceText !== undefined && typeof o.priceText !== "string") throw new QuotaError(400, `แถวที่ ${i + 1}: ราคาไม่ถูกต้อง`);
+    const priceText = cleanText(o.priceText);
+    return { siteUrl, units: checkUnits(o.units), ...(priceText ? { priceText } : {}) };
+  });
+  if (sites.length) groupUnits(sites);
+  return sites;
 }
 
 export function readReservationInput(b: unknown): QuotaReservationInput {
@@ -89,6 +114,13 @@ export function checkUnits(n: unknown): number {
     throw new QuotaError(400, `Unit ต้องเป็นจำนวนเต็ม 1–${MAX_UNITS}`);
   }
   return n;
+}
+
+/** Unit รวมของกลุ่ม vendor = จำนวนแถวที่กลุ่มใช้ในชีท */
+export function groupUnits(sites: readonly QuotaGroupSite[]): number {
+  const total = sites.reduce((n, s) => n + checkUnits(s.units), 0);
+  if (total > MAX_UNITS) throw new QuotaError(400, `Unit รวมของกลุ่มต้องไม่เกิน ${MAX_UNITS}`);
+  return total;
 }
 
 // ───────────────────────── สร้างคำสั่งเขียนเซลล์ ─────────────────────────
@@ -164,6 +196,35 @@ export function packageUpdates(tab: string, columns: QuotaColumns, row: number, 
   return out;
 }
 
+/**
+ * เซลล์ของกลุ่ม vendor (vendor เดียวหลายเว็บ) เริ่มที่ firstRow กินแถวเท่า Unit รวมของทุกเว็บ:
+ * แถวแรกของกลุ่ม = Type, ชื่อ vendor, Start, EXP. · แถวแรกของแต่ละเว็บ = Website, ราคา, Unit ของเว็บนั้น
+ * (เว็บที่มี n Unit กิน n แถว) — เขียนทีละเซลล์เพื่อให้ findOverwrites ตรวจการเขียนทับได้ครบทุกเซลล์
+ */
+export function vendorGroupUpdates(
+  tab: string, columns: QuotaColumns, firstRow: number,
+  input: { type?: string; websiteText?: string; startDate?: string; expireDate?: string; sites: readonly QuotaGroupSite[] },
+): CellUpdate[] {
+  const vendor = cleanText(input.websiteText);
+  if (!vendor) throw new QuotaError(400, "ต้องกรอกชื่อ vendor");
+  groupUnits(input.sites);
+  const out: CellUpdate[] = [];
+  if (cleanText(input.type)) out.push(cell(tab, columns, "type", firstRow, cleanText(input.type), "RAW"));
+  out.push(cell(tab, columns, "website", firstRow, vendor, "RAW"));
+  if (cleanText(input.startDate)) out.push(dateCell(tab, columns, "start", firstRow, cleanText(input.startDate), "short", "Start"));
+  if (cleanText(input.expireDate)) out.push(dateCell(tab, columns, "expire", firstRow, cleanText(input.expireDate), "short", "EXP."));
+  let row = firstRow;
+  for (const s of input.sites) {
+    const url = cleanText(s.siteUrl);
+    if (!url) throw new QuotaError(400, "ทุกเว็บในกลุ่มต้องมี URL");
+    out.push(cell(tab, columns, "siteUrl", row, url, "RAW"));
+    if (cleanText(s.priceText)) out.push(cell(tab, columns, "price", row, cleanText(s.priceText), "RAW"));
+    out.push(cell(tab, columns, "unit", row, checkUnits(s.units), "RAW"));
+    row += s.units;
+  }
+  return out;
+}
+
 /** หัวตารางมาตรฐานสำหรับแท็บว่าง (แถว 1, คอลัมน์ A..M) */
 export function standardHeaderUpdate(tab: string): { update: CellUpdate; columns: QuotaColumns } {
   const columns: QuotaColumns = {};
@@ -233,6 +294,31 @@ export function newPackageStartRow(headerRow: number, packages: Pick<ParsedPacka
   return Math.max(...packages.map(blockLastRow)) + 1;
 }
 
+/**
+ * เลื่อนแถวเริ่มของแพ็กเกจใหม่ลงให้พ้นเซลล์รวมเดิมของชีท: ก้อนใหม่ (startRow ยาว rows แถว) ต้องไม่ทับเซลล์รวมใดในคอลัมน์โควต้า
+ * ค่าที่เขียนลงเซลล์ใต้เซลล์รวม (ไม่ใช่มุมบนซ้าย) ไม่ติดและอ่านกลับเป็นว่าง การตรวจเขียนทับจึงมองไม่เห็น — เกิดเมื่อเซลล์รวมของ
+ * แพ็กเกจสุดท้ายยาวกว่าจำนวนแถวที่อ่านได้ (ลด Unit ของแพ็กเกจสุดท้าย หรือคนรวมเซลล์เผื่อไว้)
+ */
+export function startRowBelowMerges(
+  startRow: number, rows: number, columns: QuotaColumns,
+  merges: readonly { startRowIndex: number; endRowIndex: number; startColumnIndex: number; endColumnIndex: number }[] | undefined,
+): number {
+  if (!merges?.length) return startRow;
+  const cols = (Object.values(columns) as (number | undefined)[]).filter((c): c is number => typeof c === "number");
+  if (!cols.length) return startRow;
+  const hit = merges.filter((m) => cols.some((c) => c >= m.startColumnIndex && c < m.endColumnIndex));
+  let row = startRow;
+  // แต่ละรอบเลื่อนพ้นเซลล์รวมอย่างน้อย 1 ช่วง จึงจบภายในจำนวนเซลล์รวม
+  for (let i = 0; i <= hit.length; i++) {
+    const first0 = row - 1;
+    const end0 = first0 + Math.max(rows, 1);
+    const clash = hit.filter((m) => m.startRowIndex < end0 && m.endRowIndex > first0);
+    if (!clash.length) return row;
+    row = Math.max(...clash.map((m) => m.endRowIndex)) + 1;
+  }
+  return row;
+}
+
 export function slotRow(pkg: Pick<ParsedPackage, "rowNumber">, index: number): number {
   return pkg.rowNumber + index;
 }
@@ -290,12 +376,14 @@ export function insertRowsRequest(sheetId: number, startIndex0: number, count: n
 }
 
 /** รวมเซลล์คอลัมน์ข้อมูลแพ็กเกจ (Type..EXP. รวม URL) ตลอดก้อน — คืน [] เมื่อก้อนมีแถวเดียว */
-export function mergePackageRequests(sheetId: number, columns: QuotaColumns, firstRow: number, rows: number): object[] {
+export function mergePackageRequests(
+  sheetId: number, columns: QuotaColumns, firstRow: number, rows: number, skip: readonly QuotaPackageField[] = [],
+): object[] {
   if (rows <= 1) return [];
   const out: object[] = [];
   for (const f of QUOTA_PACKAGE_FIELDS) {
     const c = columns[f];
-    if (c === undefined) continue;
+    if (c === undefined || skip.includes(f)) continue;
     out.push({
       mergeCells: {
         range: { sheetId, startRowIndex: firstRow - 1, endRowIndex: firstRow - 1 + rows, startColumnIndex: c, endColumnIndex: c + 1 },
@@ -306,16 +394,174 @@ export function mergePackageRequests(sheetId: number, columns: QuotaColumns, fir
   return out;
 }
 
+/** ช่องที่เป็นของทั้งกลุ่ม vendor (เขียนครั้งเดียวที่แถวแรกของกลุ่ม) — ที่เหลือ (Website / ราคา / Unit) เป็นของแต่ละเว็บ */
+export const VENDOR_GROUP_FIELDS: readonly QuotaPackageField[] = ["type", "website", "start", "expire"];
+
+function mergeColumnRequest(sheetId: number, col: number, firstRow: number, rows: number): object {
+  return {
+    mergeCells: {
+      range: { sheetId, startRowIndex: firstRow - 1, endRowIndex: firstRow - 1 + rows, startColumnIndex: col, endColumnIndex: col + 1 },
+      mergeType: "MERGE_ALL",
+    },
+  };
+}
+
+/**
+ * รวมเซลล์ของกลุ่ม vendor ที่เพิ่งเขียน: Type / ชื่อ vendor / Start / EXP. ตลอดทั้งกลุ่ม
+ * และ Website / ราคา / Unit ตลอดแถวของแต่ละเว็บ (เว็บที่มี 1 Unit ไม่ต้องรวม)
+ */
+export function vendorGroupMergeRequests(
+  sheetId: number, columns: QuotaColumns, firstRow: number, sites: readonly Pick<QuotaGroupSite, "units">[],
+): object[] {
+  const total = sites.reduce((n, s) => n + s.units, 0);
+  const out: object[] = [];
+  if (total > 1) {
+    for (const f of VENDOR_GROUP_FIELDS) {
+      const c = columns[f];
+      if (c !== undefined) out.push(mergeColumnRequest(sheetId, c, firstRow, total));
+    }
+  }
+  let row = firstRow;
+  for (const s of sites) {
+    if (s.units > 1) {
+      for (const f of QUOTA_PACKAGE_FIELDS) {
+        const c = columns[f];
+        if (c !== undefined && !VENDOR_GROUP_FIELDS.includes(f)) out.push(mergeColumnRequest(sheetId, c, row, s.units));
+      }
+    }
+    row += s.units;
+  }
+  return out;
+}
+
+/** แพ็กเกจที่ใช้เซลล์ชื่อ vendor ร่วมกับก้อนบน (ช่อง Website ของแถวแรกว่าง แต่มี URL ของเว็บ) */
+function inheritsVendor(p: Pick<ParsedPackage, "websiteText" | "siteUrl">): boolean {
+  return p.websiteText.trim() === "" && p.siteUrl.trim() !== "";
+}
+
+/**
+ * ก้อน vendor ที่ pkg อยู่ (หลายแพ็กเกจใต้เซลล์ชื่อ vendor ที่รวมไว้เซลล์เดียว): แถวแรกของแพ็กเกจที่มีชื่อ vendor
+ * ถึงแถวสุดท้ายของแพ็กเกจสุดท้ายที่สืบชื่อ vendor — null = แพ็กเกจนี้มีเซลล์ชื่อ vendor ของตัวเอง
+ */
+export function vendorBlock(
+  pkg: Pick<ParsedPackage, "rowNumber">,
+  packages: Pick<ParsedPackage, "rowNumber" | "rowCount" | "slots" | "websiteText" | "siteUrl">[],
+): { firstRow: number; lastRow: number } | null {
+  const sorted = [...packages].sort((a, b) => a.rowNumber - b.rowNumber);
+  const i = sorted.findIndex((p) => p.rowNumber === pkg.rowNumber);
+  if (i < 0) return null;
+  let s = i;
+  while (s > 0 && inheritsVendor(sorted[s])) s--;
+  let e = i;
+  while (e + 1 < sorted.length && inheritsVendor(sorted[e + 1])) e++;
+  if (s === e) return null;
+  return { firstRow: sorted[s].rowNumber, lastRow: blockLastRow(sorted[e]) };
+}
+
+/** รวมเซลล์ชื่อ vendor ใหม่ให้คลุม firstRow..lastRow (ยกเลิกการรวมเดิมในช่วงนั้นก่อน — การรวมทับบางส่วน Google ไม่รับ) */
+export function vendorMergeRequests(sheetId: number, col: number, firstRow: number, lastRow: number): object[] {
+  if (lastRow <= firstRow) return [];
+  const range = { sheetId, startRowIndex: firstRow - 1, endRowIndex: lastRow, startColumnIndex: col, endColumnIndex: col + 1 };
+  return [{ unmergeCells: { range } }, { mergeCells: { range, mergeType: "MERGE_ALL" } }];
+}
+
+/**
+ * ตรวจการแก้แพ็กเกจที่ใช้เซลล์ร่วมกับแพ็กเกจอื่น ก่อนแตะชีท — คืน edit ที่ตัดช่องที่ไม่ได้เปลี่ยนออก หรือ throw 400
+ * - แพ็กเกจในกลุ่มที่ช่อง Unit เป็นยอดรวมของกลุ่ม (groupHeadRow): แก้ Unit ผ่านระบบไม่ได้
+ * - แพ็กเกจที่สืบชื่อ vendor จากแถวบน: เซลล์ชื่อ vendor (และ Type / Start / EXP. ที่สืบค่ามา) ของแถวนี้อยู่ใต้เซลล์รวม
+ *   เขียนไม่ได้ และล้าง Website ไม่ได้ (แถวจะหลุดจากกลุ่ม)
+ * - แพ็กเกจที่แพ็กเกจถัดไปสืบชื่อ vendor: ล้างชื่อ vendor ไม่ได้ (แพ็กเกจข้างใต้จะเปลี่ยน vendor ตาม)
+ */
+export function guardPackageEdit(
+  pkg: Pick<ParsedPackage, "groupHeadRow" | "inheritedFields" | "units" | "websiteText" | "siteUrl" | "type" | "startDate" | "expireDate">,
+  next: Pick<ParsedPackage, "websiteText" | "siteUrl"> | null,
+  edit: QuotaPackageInput,
+): QuotaPackageInput {
+  const out: QuotaPackageInput = { ...edit };
+  const filled = (v: unknown) => typeof v === "string" && v.trim() !== "";
+  if (pkg.groupHeadRow !== undefined && out.units !== undefined) {
+    if (out.units !== pkg.units) {
+      throw new QuotaError(400, "แพ็กเกจนี้อยู่ในกลุ่ม vendor ที่ช่อง Unit ในชีทเป็นยอดรวมของทั้งกลุ่ม — แก้จำนวน Unit ในชีทโดยตรง");
+    }
+    delete out.units;
+  }
+  if (inheritsVendor(pkg)) {
+    if (filled(out.websiteText)) {
+      throw new QuotaError(400, "แพ็กเกจนี้ใช้ชื่อ vendor ร่วมกับแถวบน (เซลล์รวม) — แก้ชื่อ vendor ที่แพ็กเกจแรกของกลุ่ม");
+    }
+    delete out.websiteText;
+    if (out.siteUrl !== undefined && !filled(out.siteUrl)) {
+      throw new QuotaError(400, "ล้าง Website ของแพ็กเกจนี้ไม่ได้ เพราะแถวนี้ใช้ชื่อ vendor ร่วมกับแถวบน — ลบแถวในชีทโดยตรง");
+    }
+    const shared: Array<[QuotaPackageField, "type" | "startDate" | "expireDate", string]> = [
+      ["type", "type", pkg.type], ["start", "startDate", pkg.startDate ?? ""], ["expire", "expireDate", pkg.expireDate ?? ""],
+    ];
+    for (const [field, key, current] of shared) {
+      if (out[key] === undefined || !pkg.inheritedFields?.includes(field)) continue;
+      if (cleanText(out[key]) !== current.trim()) {
+        throw new QuotaError(400, `${QUOTA_HEADERS[field]} ของแพ็กเกจนี้ใช้ค่าร่วมกับแพ็กเกจแรกของกลุ่ม vendor — แก้ที่แพ็กเกจแรกของกลุ่ม`);
+      }
+      delete out[key];
+    }
+  } else if (next && inheritsVendor(next) && out.websiteText !== undefined && !filled(out.websiteText)) {
+    throw new QuotaError(400, "ล้างชื่อ vendor ไม่ได้ เพราะแพ็กเกจถัดไปใช้ชื่อ vendor จากช่องนี้");
+  }
+  return out;
+}
+
+/**
+ * ช่องของก้อน vendor ที่ใช้เซลล์ร่วมกันทั้งก้อน: ชื่อ vendor เสมอ และ Type / Start / EXP. เมื่อทุกแพ็กเกจที่สืบชื่อ vendor
+ * ในก้อนสืบค่าช่องนั้นจากหัวก้อนด้วย (เซลล์ของตัวเองว่าง) — ใช้ตอนขยายแถวเพื่อรวมเซลล์ร่วมใหม่ให้คลุมแถวที่เพิ่ม
+ */
+export function vendorBlockSharedFields(
+  pkg: Pick<ParsedPackage, "rowNumber">,
+  packages: Pick<ParsedPackage, "rowNumber" | "rowCount" | "slots" | "websiteText" | "siteUrl" | "inheritedFields">[],
+): QuotaPackageField[] {
+  const blk = vendorBlock(pkg, packages);
+  if (!blk) return [];
+  const followers = packages.filter((p) => p.rowNumber > blk.firstRow && p.rowNumber <= blk.lastRow);
+  const out: QuotaPackageField[] = ["website"];
+  for (const f of ["type", "start", "expire"] as const) {
+    if (followers.length && followers.every((p) => p.inheritedFields?.includes(f))) out.push(f);
+  }
+  return out;
+}
+
+/**
+ * ตรวจหลังเขียนกลุ่ม vendor: อ่านแท็บกลับแล้วแต่ละเว็บต้องเป็นแพ็กเกจที่แถวของมัน มี Website และ Unit ตรงกับที่บันทึก
+ * และแถวแรกต้องมีชื่อ vendor — ไม่ตรง = คืนคำเตือน (เช่นเซลล์ปลายทางอยู่ใต้เซลล์รวมเดิมของชีท ค่าที่เขียนจึงไม่ติด)
+ */
+export function verifyVendorGroup(
+  packages: readonly Pick<ParsedPackage, "rowNumber" | "websiteText" | "siteUrl" | "units">[] | null | undefined,
+  firstRow: number, vendor: string, sites: readonly QuotaGroupSite[],
+): string | undefined {
+  const norm = (v: unknown) => cleanText(v).replace(/\s+/g, " ").toLowerCase();
+  const total = sites.reduce((n, x) => n + x.units, 0);
+  const fail = (row: number) =>
+    `เขียนกลุ่ม vendor ลงชีทแล้ว แต่อ่านกลับแถว ${row} ได้ไม่ตรงกับที่บันทึก — เปิดชีทตรวจแถว ${firstRow} ถึง ${firstRow + total - 1}`;
+  let row = firstRow;
+  for (let i = 0; i < sites.length; i++) {
+    const p = packages?.find((x) => x.rowNumber === row);
+    if (!p || norm(p.siteUrl) !== norm(sites[i].siteUrl) || p.units !== sites[i].units) return fail(row);
+    if (i === 0 ? norm(p.websiteText) !== norm(vendor) : p.websiteText.trim() !== "") return fail(row);
+    row += sites[i].units;
+  }
+  return undefined;
+}
+
 export const MERGE_SKIPPED_MSG = "ไม่ได้รวมเซลล์ของแพ็กเกจเพราะมีข้อมูลอยู่ในแถวถัดไป — จัดในชีทเองได้";
 
 /**
  * มีข้อมูลในคอลัมน์ข้อมูลแพ็กเกจ (Type..EXP.) ของแถว firstRow..lastRow ไหม (เลขแถวเริ่มที่ 1 ตามที่เพิ่งอ่านมา)
  * การรวมเซลล์จะทิ้งค่าของทุกเซลล์ยกเว้นเซลล์บนสุด — เจอข้อมูล (ค่า หรือสูตร) = ต้องไม่รวม
  */
-export function packageCellsHaveData(columns: QuotaColumns, firstRow: number, lastRow: number, rows: unknown[][], formulas?: unknown[][]): boolean {
+export function packageCellsHaveData(
+  columns: QuotaColumns, firstRow: number, lastRow: number, rows: unknown[][], formulas?: unknown[][],
+  only: readonly QuotaPackageField[] = QUOTA_PACKAGE_FIELDS,
+): boolean {
   const has = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== "";
   for (let r = firstRow; r <= lastRow; r++) {
-    for (const f of QUOTA_PACKAGE_FIELDS) {
+    for (const f of only) {
       const c = columns[f];
       if (c === undefined) continue;
       if (has(rows[r - 1]?.[c]) || has(formulas?.[r - 1]?.[c])) return true;

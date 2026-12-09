@@ -338,6 +338,29 @@ t("header: a column headed Link next to Link URL does not take the link column",
   assert.equal(g?.columns.linkUrl, 6);
   assert.equal(g?.columns.siteUrl, undefined);
 });
+t("header: no vendor column, column C headed Domain -> siteUrl = C, no website", () => {
+  const h = findQuotaHeader([["Type", "", "Domain", ...tail]]);
+  assert.ok(h);
+  assert.equal(h.columns.website, undefined);
+  assert.equal(h.columns.siteUrl, 2);
+  assert.equal(h.columns.linkUrl, 7);
+  // ไม่มีคอลัมน์ Link URL ก็ยังหา Domain เจอ
+  const g = findQuotaHeader([["Type", "Domain", "Price / Link", "Unit", "Start", "EXP.", "Published Date", "Clients", "Status", "REMARK"]]);
+  assert.ok(g);
+  assert.equal(g.columns.siteUrl, 1);
+  assert.equal(g.columns.linkUrl, undefined);
+});
+t("parse: no vendor column -> each Domain cell starts a package, sites from Domain", () => {
+  const p = parseQuotaTab("Status Contracts List 2026", [
+    ["Type", "", "Domain", ...tail],
+    ["News", "", "https://www.a.example.com", "5,000 THB", 1, "", "", "", "", "", "", "", ""],
+    ["News", "", "https://www.b.example.com", "9,000 THB", 2, "", "", "", "", "", "", "", ""],
+    ["", "", "", "", "", "", "", "", "", "", "", "", ""],
+  ]);
+  assert.ok(p);
+  assert.deepEqual(p.packages.map((x) => x.websites), [["https://www.a.example.com"], ["https://www.b.example.com"]]);
+  assert.deepEqual(p.packages.map((x) => x.units), [1, 2]);
+});
 t("header: budget log layout (Website / Media, no Name) keeps its mapping", () => {
   const h = findQuotaHeader([["Date", "Client", "Project", "Website / Media", "Type", "Cost (THB)", "Anchor Text", "Status", "Note"]]);
   assert.ok(h);
@@ -648,6 +671,85 @@ t("last package with empty unit and no used slot: rowCount 0, no slots (still ow
   assert.equal(last.slots.length, 0);
   // ผู้เรียกที่หาแถวสุดท้ายของก้อนต้องนับอย่างน้อย 1 แถว (ดู blockLastRow ใน quota-write.ts)
   assert.equal(last.rowNumber + Math.max(last.rowCount, last.slots.length, 1) - 1, 4);
+});
+
+// ── vendor group: one vendor cell merged over several websites ──
+const GROUP_HEAD = ["Type", "Vendor", "Website", "Price", "Unit", "Start Date", "Expire", "Link URL", "Published Date", "ชื่อผู้จอง", "Clients", "Status", "REMARK"];
+const HUMAN_GROUP: unknown[][] = [
+  ["News", "Vendor A\nnote line", "site-1", "8,000 THB", 7],
+  ["", "", "site-2", "5,500 THB"],
+  ["", "", "site-2", "5,500 THB"],
+  ["", "", "site-3", "5,500 THB"],
+  ["", "", "site-3", "5,500 THB"],
+  ["", "", "site-4", "5,000 THB"],
+  ["", "", "site-5", "9,000 THB"],
+];
+t("vendor group typed by a person: the head Unit is the group total, each website row counts once", () => {
+  const before = ["News", "Vendor Z", "", "30,000 THB", 1];
+  const after = ["News", "Vendor Y", "", "45,000 THB", 1];
+  for (const [label, rows] of [["followed by another vendor", [before, ...HUMAN_GROUP, after]], ["last in the tab", [before, ...HUMAN_GROUP]]] as const) {
+    const p = parseQuotaTab("T", [GROUP_HEAD, ...rows]);
+    assert.ok(p, label);
+    const g = p.packages.filter((k) => k.vendorName === "Vendor A");
+    assert.deepEqual(g.map((k) => [k.rowNumber, k.siteUrl, k.units, k.rowCount, k.slots.length]), [
+      [3, "site-1", 1, 1, 1], [4, "site-2", 1, 1, 1], [5, "site-2", 1, 1, 1], [6, "site-3", 1, 1, 1],
+      [7, "site-3", 1, 1, 1], [8, "site-4", 1, 1, 1], [9, "site-5", 1, 1, 1],
+    ], label);
+    assert.equal(g.reduce((sum, k) => sum + (k.units ?? 0), 0), 7, `${label}: group total stays 7`);
+    assert.ok(g.every((k) => k.groupHeadRow === 3), label);
+    assert.deepEqual(g.map((k) => k.websiteText === ""), [false, true, true, true, true, true, true], label);
+    assert.ok(g.slice(1).every((k) => k.type === "News" && k.inheritedFields?.includes("type")), label);
+    assert.equal(g[0].inheritedFields, undefined, label);
+    assert.deepEqual(g.map((k) => k.totalPrice), [8000, 5500, 5500, 5500, 5500, 5000, 9000], label);
+    // แพ็กเกจรอบข้างไม่ถูกดึงเข้ากลุ่ม
+    assert.equal(p.packages[0].vendorName, "Vendor Z");
+    assert.equal(p.packages[0].groupHeadRow, undefined);
+    if (rows.length > 8) {
+      assert.equal(p.packages.at(-1)?.vendorName, "Vendor Y");
+      assert.equal(p.packages.at(-1)?.groupHeadRow, undefined);
+    }
+  }
+});
+
+t("vendor group written by the system: every website has its own Unit, no group total", () => {
+  const p = parseQuotaTab("T", [
+    GROUP_HEAD,
+    ["News", "Vendor A", "a.example.com", "5,500 THB", 1, "1 Jan 2026", "1 Jan 2027"],
+    ["", "", "b.example.com", "11,000 THB", 2],
+    ["", "", "", "", "", "", "", "https://b.example.com/post", "", "", "Acme", "Published"],
+    ["", "", "c.example.com", "5,500/Link", 3],
+    [],
+    [],
+    ["PR", "Vendor B", "d.example.com", "1,000 THB", 2],
+    [],
+  ]);
+  assert.ok(p);
+  assert.deepEqual(p.packages.map((k) => [k.rowNumber, k.vendorName, k.websiteText, k.siteUrl, k.units, k.rowCount, k.type, k.startDate, k.expireDate]), [
+    [2, "Vendor A", "Vendor A", "a.example.com", 1, 1, "News", "2026-01-01", "2027-01-01"],
+    [3, "Vendor A", "", "b.example.com", 2, 2, "News", "2026-01-01", "2027-01-01"],
+    [5, "Vendor A", "", "c.example.com", 3, 3, "News", "2026-01-01", "2027-01-01"],
+    [8, "Vendor B", "Vendor B", "d.example.com", 2, 2, "PR", null, null],
+  ]);
+  assert.ok(p.packages.every((k) => k.groupHeadRow === undefined));
+  assert.deepEqual(p.packages.map((k) => k.inheritedFields), [undefined, ["type", "start", "expire"], ["type", "start", "expire"], undefined]);
+  assert.deepEqual(p.packages.map((k) => [k.totalPrice, k.pricePerLink]), [[5500, 5500], [11000, 5500], [16500, 5500], [1000, 500]]);
+  // ช่องที่ใช้แล้วของเว็บที่ 2 อยู่แถว 4 (แถวที่สองของเว็บนั้น)
+  assert.equal(p.packages[1].slots[1].linkUrl, "https://b.example.com/post");
+  assert.equal(packageStats(p.packages[1], "2026-06-01").remaining, 1);
+});
+
+t("vendor group: a head Unit that only covers its own rows is not a group total", () => {
+  // หัวกลุ่ม 2 Unit กิน 2 แถว แล้วตามด้วยเว็บที่ไม่มี Unit — Unit ของหัวไม่ได้มากกว่าแถวของตัวเอง
+  const p = parseQuotaTab("T", [
+    GROUP_HEAD,
+    ["News", "Vendor A", "a.example.com", "1,000 THB", 2],
+    [],
+    ["", "", "b.example.com", "1,000 THB"],
+    [],
+  ]);
+  assert.ok(p);
+  assert.deepEqual(p.packages.map((k) => [k.rowNumber, k.units, k.groupHeadRow]), [[2, 2, undefined], [4, null, undefined]]);
+  assert.equal(p.packages[1].vendorName, "Vendor A");
 });
 
 // ── candidate ──

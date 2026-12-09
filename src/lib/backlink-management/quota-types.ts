@@ -92,6 +92,16 @@ export interface ParsedPackage {
   startText: string;
   expireDate: string | null;
   expireText: string;
+  /**
+   * แพ็กเกจนี้อยู่ในกลุ่ม vendor ที่ช่อง Unit ของแถวแรกเป็นยอดรวมของทั้งกลุ่ม (เซลล์ Type / vendor / Unit รวมคลุมหลายเว็บ)
+   * ค่า = แถวแรกของกลุ่ม (แพ็กเกจหัวกลุ่มมีค่าเท่ากับ rowNumber ของตัวเอง) — units ของแพ็กเกจในกลุ่มนับจากจำนวนแถวของตัวเอง
+   */
+  groupHeadRow?: number;
+  /**
+   * ช่องที่แถวของแพ็กเกจนี้ว่างและสืบค่าจากแพ็กเกจก่อนหน้า (แพ็กเกจที่ใช้ชื่อ vendor ร่วมกับแถวบน) —
+   * เซลล์เหล่านี้มักอยู่ใต้เซลล์รวมของกลุ่ม จึงแก้ผ่านแพ็กเกจนี้ไม่ได้
+   */
+  inheritedFields?: QuotaPackageField[];
   slots: ParsedSlot[];
 }
 
@@ -205,6 +215,20 @@ export interface QuotaPackageInput {
   /** YYYY-MM-DD หรือ "" เพื่อล้าง */
   startDate?: string;
   expireDate?: string;
+  /**
+   * เพิ่มแพ็กเกจ: vendor เดียวหลายเว็บ (2 รายการขึ้นไป) — เขียนเป็นกลุ่มเดียวในชีทด้วยคำสั่งเดียว:
+   * Type / ชื่อ vendor / Start / EXP. อยู่แถวแรกและรวมเซลล์ตลอดกลุ่ม
+   * ส่วน Website / ราคา / Unit แยกของแต่ละเว็บ (เว็บที่มี n Unit กิน n แถว รวมเซลล์ 3 ช่องนี้ตลอด n แถว)
+   */
+  sites?: QuotaGroupSite[];
+}
+
+/** เว็บ 1 รายการในกลุ่ม vendor ของ QuotaPackageInput.sites — แต่ละเว็บเป็น 1 แพ็กเกจที่มี Unit ของตัวเอง */
+export interface QuotaGroupSite {
+  siteUrl: string;
+  /** ข้อความราคาของเว็บนี้ตามที่พิมพ์ เช่น "11,000 THB" หรือ "5,500/Link" */
+  priceText?: string;
+  units: number;
 }
 
 /** PATCH /quota/packages/[id]/slots/[index] — ส่งเฉพาะช่องที่จะแก้; "" = ล้างช่อง */

@@ -273,7 +273,11 @@ export function PackageDialog({ open, onOpenChange, sources, pkg, typeOptions = 
   const splitUrlColumn = !!pkg?.hasSiteUrlColumn;
   const updateRow = (key: number, patch: Partial<UrlRow>) => setRows((cur) => cur.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
-  /** เพิ่มแพ็กเกจใหม่: vendor เดียว หลาย URL — ส่งทีละแถวตามลำดับ (แต่ละแถวต่อท้ายก้อนก่อนหน้าในชีท) */
+  /**
+   * เพิ่มแพ็กเกจใหม่ — vendor เดียวหลาย URL ส่งเป็นคำสั่งเดียว (sites) ให้เซิร์ฟเวอร์เขียนเป็นกลุ่มเดียวในชีท:
+   * ชื่อ vendor ช่องเดียวรวมเซลล์คลุมทุกเว็บ ส่วน Website / ราคา / Unit แยกของแต่ละเว็บ.
+   * แท็บที่ไม่มีคอลัมน์ Vendor กับ Website แยกกัน (เซิร์ฟเวอร์ตอบ groupUnsupported โดยยังไม่เขียนอะไร) ถอยไปส่งทีละแถว
+   */
   async function submitCreate() {
     if (!sourceId || !tabTitle) return toast.error("เลือกชีทและแท็บ");
     if (typeOutsideList) return toast.error("Type นี้ไม่อยู่ใน dropdown ของชีท — เลือกจากรายการ หรือเพิ่มตัวเลือกในชีทก่อน");
@@ -285,7 +289,30 @@ export function PackageDialog({ open, onOpenChange, sources, pkg, typeOptions = 
       if (r.n === null) return toast.error(`กรอก Unit${at}`);
       if (!Number.isInteger(r.n) || r.n < 1) return toast.error(`Unit ต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป${at}`);
     }
+    if (list.length > 1 && !websiteText.trim()) return toast.error("กรอกชื่อ Vendor");
     setBusy(true);
+    if (list.length > 1) {
+      try {
+        const body: QuotaPackageInput = {
+          sourceId, tabTitle, type, websiteText, startDate, expireDate,
+          sites: list.map((r) => ({ siteUrl: r.url, units: r.n as number, ...(r.price.trim() ? { priceText: r.price } : {}) })),
+        };
+        const res = await quotaWrite<QuotaWriteResult>(`${BASE}/packages`, { method: "POST", json: { ...body } }, overwrite.ask);
+        setBusy(false);
+        toast.success(`เพิ่ม ${list.length} เว็บของ vendor นี้แล้ว`);
+        report(res, onDone);
+        onOpenChange(false);
+        return;
+      } catch (e) {
+        const unsupported = !!(e as { data?: { groupUnsupported?: unknown } } | null)?.data?.groupUnsupported;
+        if (!unsupported) {
+          setBusy(false);
+          // กด Cancel ใน popup เขียนทับ = ยังไม่ได้เขียนอะไร ฟอร์มเปิดค้างไว้ให้แก้ต่อ
+          if (!(e instanceof OverwriteCancelled)) toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ");
+          return;
+        }
+      }
+    }
     let saved = 0;
     let last: QuotaWriteResult | null = null;
     let failure: unknown = null;
@@ -426,10 +453,10 @@ export function PackageDialog({ open, onOpenChange, sources, pkg, typeOptions = 
                   placeholder={vendorOptions.length ? "พิมพ์ หรือเลือกจากรายการ" : "ชื่อ vendor เช่น Nectar"}
                 />
                 <datalist id="quota-pkg-vendor-options">{vendorOptions.map((v) => <option key={v} value={v} />)}</datalist>
-                <p className="mt-1 text-xs text-gray-500">ชื่อ vendor ลงช่อง Website ของชีท — URL แต่ละเว็บกรอกด้านล่าง แยกตาม Unit และราคา</p>
+                <p className="mt-1 text-xs text-gray-500">ชื่อ vendor ลงคอลัมน์ Vendor ของชีท — หลายเว็บ: ชื่อ vendor ช่องเดียว รวมเซลล์คลุมทุกเว็บด้านล่าง</p>
               </div>
               <div className="space-y-2">
-                <Label>URL ของ vendor (แต่ละ URL = 1 แพ็กเกจในชีท)</Label>
+                <Label>เว็บของ vendor (URL · Unit · ราคา ของแต่ละเว็บ)</Label>
                 {rows.map((r, i) => (
                   <div key={r.key} className="grid grid-cols-[minmax(0,1fr)_72px_minmax(0,1fr)_32px] items-center gap-2">
                     <Input value={r.url} onChange={(e) => updateRow(r.key, { url: e.target.value })} placeholder="www.example.com" aria-label={`URL แถวที่ ${i + 1}`} disabled={busy} />
@@ -451,6 +478,9 @@ export function PackageDialog({ open, onOpenChange, sources, pkg, typeOptions = 
                   </Button>
                   <span className="text-xs text-gray-500">Unit * (จำนวนเต็มตั้งแต่ 1) · URL เว้นว่างได้เมื่อมีแถวเดียว</span>
                 </div>
+                <p className="text-xs text-gray-500">
+                  Unit = จำนวนโควต้าของเว็บนั้นที่ใช้ทำ backlink ได้ (เว็บที่มี n Unit กิน n แถวในชีท) · ราคา = ราคารวมของเว็บนั้น หรือพิมพ์แบบ 5,500/Link
+                </p>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -472,6 +502,11 @@ export function PackageDialog({ open, onOpenChange, sources, pkg, typeOptions = 
                 ) : (
                   <Textarea rows={4} value={websiteText} onChange={(e) => setWebsiteText(e.target.value)} placeholder={"ชื่อ vendor (บรรทัดแรก)\nwww.example.com\nwww.example2.com"} />
                 )}
+                {splitUrlColumn && pkg && pkg.websiteText === "" && pkg.siteUrl !== "" && pkg.vendorName ? (
+                  <p className="mt-1 text-xs text-gray-500">
+                    เว็บนี้อยู่ในกลุ่ม vendor “{pkg.vendorName}” (ชื่ออยู่ที่แถวแรกของกลุ่มในชีท) — เว้นว่างไว้เพื่อคงอยู่ในกลุ่มเดิม
+                  </p>
+                ) : null}
               </div>
               {splitUrlColumn ? (
                 <div>

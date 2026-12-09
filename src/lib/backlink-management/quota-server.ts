@@ -26,7 +26,8 @@ import {
 } from "./quota-types";
 import {
   BOOKER_COLUMN_MISSING_MSG, MERGE_SKIPPED_MSG, QuotaError, assertOverwritesApproved, bookerUpdate, findOverwrites, appendColumnsRequest, appendRowsRequest, checkUnits, cleanText, copySlotFormatRequests, insertRowsRequest,
-  isBlankGrid, matchPackages, mergePackageRequests, newPackageStartRow, packageCellsHaveData, packageFingerprint, packageUpdates, planBlockGrowth, planSlot, mayGrow,
+  isBlankGrid, matchPackages, mergePackageRequests, newPackageStartRow, startRowBelowMerges, vendorBlock, vendorMergeRequests, packageCellsHaveData, packageFingerprint, packageUpdates, planBlockGrowth, planSlot, mayGrow,
+  groupUnits, guardPackageEdit, vendorBlockSharedFields, vendorGroupMergeRequests, vendorGroupUpdates, verifyVendorGroup,
   publishSlotUpdates, publishedStatusFromOptions, publishedStatusSpelling, releaseOverwritesNeedingApproval,
   reservationClearUpdates, slotUpdates, standardHeaderUpdate, type CellUpdate, type SlotPlan,
 } from "./quota-write";
@@ -344,6 +345,35 @@ function dropdownRows(plan: SlotPlan, pkg: ParsedPackage): { target: number; pro
   return { target: plan.row, probe: missing ? pkg.rowNumber : plan.row };
 }
 
+/**
+ * รวมเซลล์หลังขยายแพ็กเกจ: แพ็กเกจในก้อน vendor (vendor เดียวหลายเว็บ) ไม่รวมคอลัมน์ที่ใช้เซลล์ร่วมทั้งก้อน
+ * (ชื่อ vendor และ Type / Start / EXP. ที่เว็บข้างใต้สืบค่าจากหัวก้อน) เฉพาะแถวของตัวเอง — การรวมทับเซลล์รวมของก้อนแค่บางส่วน
+ * Google ปฏิเสธทั้งชุด — แต่รวมเซลล์ร่วมของทั้งก้อนใหม่ให้คลุมแถวที่เพิ่ม (added) ด้วย
+ */
+function growthMergeRequests(
+  sheetId: number, columns: QuotaColumns, pkg: ParsedPackage, packages: ParsedPackage[], rows: number, added: number,
+): object[] {
+  const blk = columns.website !== undefined ? vendorBlock(pkg, packages) : null;
+  if (!blk) return mergePackageRequests(sheetId, columns, pkg.rowNumber, rows);
+  const shared = vendorBlockSharedFields(pkg, packages);
+  const out = mergePackageRequests(sheetId, columns, pkg.rowNumber, rows, shared);
+  for (const f of shared) {
+    const c = columns[f];
+    if (c !== undefined) out.push(...vendorMergeRequests(sheetId, c, blk.firstRow, blk.lastRow + Math.max(added, 0)));
+  }
+  return out;
+}
+
+/**
+ * เซลล์ร่วมของก้อน vendor (คอลัมน์ที่รวมทั้งก้อน, แถวที่ 2 ถึงแถวสุดท้ายของก้อน ตามตำแหน่งที่อ่านมา) มีข้อมูลหรือสูตรค้างไหม
+ * growthMergeRequests รวมคอลัมน์พวกนี้ใหม่ทั้งก้อน การรวมเก็บเฉพาะค่ามุมบนซ้าย ข้อมูลที่ค้างอยู่จะหาย — มี = ไม่รวมเซลล์
+ */
+function vendorSharedCellsHaveData(columns: QuotaColumns, pkg: ParsedPackage, packages: ParsedPackage[], fresh: FreshTab): boolean {
+  const blk = columns.website !== undefined ? vendorBlock(pkg, packages) : null;
+  if (!blk) return false;
+  return packageCellsHaveData(columns, blk.firstRow + 1, blk.lastRow, fresh.rows, fresh.formulas, vendorBlockSharedFields(pkg, packages));
+}
+
 /** เตรียมโครงสร้างก่อนเขียนช่อง (ต่อท้ายแถว / แทรกแถว + รวมเซลล์ใหม่แบบ best effort) */
 async function prepareSlot(
   source: SourceRow, fresh: FreshTab, columns: QuotaColumns, pkg: ParsedPackage, plan: SlotPlan, deps: QuotaDeps,
@@ -357,8 +387,9 @@ async function prepareSlot(
     const have = Math.max(pkg.rowCount, pkg.slots.length, 1);
     // แถวใหม่ถูกแทรกต่อท้ายก้อน แถวเดิมของก้อนจึงยังอยู่ตำแหน่งเดียวกับที่อ่านมา — มีข้อมูลในแถว 2..n = ไม่รวมเซลล์ (การรวมจะทิ้งข้อมูลนั้น)
     if (packageCellsHaveData(columns, pkg.rowNumber + 1, pkg.rowNumber + have - 1, fresh.rows, fresh.formulas)) return MERGE_SKIPPED_MSG;
+    if (vendorSharedCellsHaveData(columns, pkg, fresh.parsed?.packages ?? [], fresh)) return MERGE_SKIPPED_MSG;
     try {
-      await deps.port.batchUpdate(source.spreadsheetId, mergePackageRequests(tab.sheetId, columns, pkg.rowNumber, have + 1));
+      await deps.port.batchUpdate(source.spreadsheetId, growthMergeRequests(tab.sheetId, columns, pkg, fresh.parsed?.packages ?? [], have + 1, 1));
     } catch {
       return "เพิ่มแถวแล้ว แต่รวมเซลล์ของแพ็กเกจใหม่ไม่ได้ — จัดในชีทเองได้";
     }
@@ -602,11 +633,13 @@ export async function updatePackage(ctx: StaffCtx, packageId: string, input: Quo
   const fresh = await freshTab(source, row.tabTitle, deps);
   // เทียบลายนิ้วมือกับ cache ก่อนแก้ — หลังเขียน finish จะอัปเดต cache เป็นค่าที่แก้แล้ว คำสั่งถัดไปจึงยังตรง
   const { parsed, pkg, next } = await locateOrSync(ctx, source, fresh, row);
-  const edit: QuotaPackageInput = {
+  const raw: QuotaPackageInput = {
     type: input.type, websiteText: input.websiteText, priceText: input.priceText,
     units: input.units, startDate: input.startDate, expireDate: input.expireDate, siteUrl: input.siteUrl,
   };
-  for (const k of Object.keys(edit) as (keyof QuotaPackageInput)[]) if (edit[k] === undefined) delete edit[k];
+  for (const k of Object.keys(raw) as (keyof QuotaPackageInput)[]) if (raw[k] === undefined) delete raw[k];
+  // แพ็กเกจที่ใช้เซลล์ร่วมกับแพ็กเกจอื่น (กลุ่ม vendor): ปฏิเสธการแก้ช่องร่วมก่อนแตะชีท และตัดช่องที่ไม่ได้เปลี่ยนออก
+  const edit = guardPackageEdit(pkg, next, raw);
   if (typeof edit.units === "number") {
     checkUnits(edit.units);
     const usedCount = pkg.slots.filter((s) => s.used).length;
@@ -620,16 +653,23 @@ export async function updatePackage(ctx: StaffCtx, packageId: string, input: Quo
     const reqs: object[] = [];
     if (g.appendRows > 0) reqs.push(appendRowsRequest(fresh.tab.sheetId, g.appendRows));
     if (g.insertAt0 !== null && g.insertCount > 0) reqs.push(insertRowsRequest(fresh.tab.sheetId, g.insertAt0, g.insertCount));
-    if (reqs.length) {
-      await sheetCall(deps, () => deps.port.batchUpdate(source.spreadsheetId, reqs));
+    if (reqs.length) await sheetCall(deps, () => deps.port.batchUpdate(source.spreadsheetId, reqs));
+    const have = Math.max(pkg.rowCount, pkg.slots.length, 1);
+    // ก้อนโตขึ้น = รวมเซลล์ใหม่ทุกครั้ง รวมถึงตอนที่แพ็กเกจสุดท้ายโตเข้าแถวว่างที่ตารางมีอยู่แล้ว (ไม่ต้องเพิ่มแถว)
+    if (g.newRowCount > have) {
       // แถวที่จะถูกรวม ตามตำแหน่งที่อ่านมาก่อนแก้: แทรก = แถวเดิมของก้อน (แถวใหม่ว่างแน่นอน), ต่อท้าย = ทุกแถวที่ก้อนจะขยายไปถึง
-      const have = Math.max(pkg.rowCount, pkg.slots.length, 1);
       const lastOld = pkg.rowNumber + (g.insertAt0 !== null ? have : g.newRowCount) - 1;
-      if (packageCellsHaveData(parsed.columns, pkg.rowNumber + 1, lastOld, fresh.rows, fresh.formulas)) {
+      if (
+        packageCellsHaveData(parsed.columns, pkg.rowNumber + 1, lastOld, fresh.rows, fresh.formulas)
+        || vendorSharedCellsHaveData(parsed.columns, pkg, parsed.packages, fresh)
+      ) {
         warning = MERGE_SKIPPED_MSG;
       } else {
         try {
-          await deps.port.batchUpdate(source.spreadsheetId, mergePackageRequests(fresh.tab.sheetId, parsed.columns, pkg.rowNumber, g.newRowCount));
+          await deps.port.batchUpdate(
+            source.spreadsheetId,
+            growthMergeRequests(fresh.tab.sheetId, parsed.columns, pkg, parsed.packages, g.newRowCount, g.newRowCount - have),
+          );
         } catch {
           warning = "เพิ่มแถวแล้ว แต่รวมเซลล์ของแพ็กเกจไม่ได้ — จัดในชีทเองได้";
         }
@@ -682,7 +722,11 @@ export async function createPackage(ctx: StaffCtx, input: QuotaPackageInput, dep
   const source = await findSource(ctx.orgId, input.sourceId);
   const tabTitle = input.tabTitle ?? "";
   if (!tabTitle || !tabList(source.tabs).includes(tabTitle)) throw new QuotaError(400, "แท็บนี้ไม่ใช่แท็บโควต้าของชีทนี้");
-  const units = checkUnits(input.units);
+  // vendor เดียวหลายเว็บ (2 รายการขึ้นไป) = เขียนเป็นกลุ่มเดียว ; ส่งมารายการเดียว = แพ็กเกจเดี่ยวตามเดิม
+  const sites = input.sites ?? [];
+  const group = sites.length >= 2 ? sites : null;
+  const one = sites.length === 1 ? sites[0] : null;
+  const units = group ? groupUnits(group) : checkUnits(one ? one.units : input.units);
   const fresh = await freshTab(source, tabTitle, deps);
 
   const reqs: object[] = [];
@@ -701,43 +745,113 @@ export async function createPackage(ctx: StaffCtx, input: QuotaPackageInput, dep
   } else {
     throw new QuotaError(400, "แท็บนี้ไม่มีหัวตารางโควต้า");
   }
-  const startRow = newPackageStartRow(headerRow, packages);
+  const appendRow = newPackageStartRow(headerRow, packages);
+  // เซลล์รวมเดิมของชีทยื่นลงมาถึงแถวที่จะเขียน (เช่นลด Unit ของแพ็กเกจสุดท้ายแล้วเซลล์รวมยังยาวเท่าเดิม) = เริ่มใต้เซลล์รวมนั้น
+  const startRow = startRowBelowMerges(appendRow, units, columns, fresh.tab.merges);
   const lastRow = startRow + units - 1;
   if (lastRow > fresh.tab.rowCount) reqs.unshift(appendRowsRequest(fresh.tab.sheetId, lastRow - fresh.tab.rowCount));
   // ชีทเก่าไม่มีคอลัมน์ URL: ใส่ URL ต่อท้ายช่อง Website (รูปแบบหลายบรรทัดเดิม) แทนการส่ง siteUrl
-  const siteUrl = cleanText(input.siteUrl);
+  // ชีทไม่มีคอลัมน์ชื่อ vendor แต่มีคอลัมน์ Domain / URL: URL ลงคอลัมน์นั้น ชื่อ vendor ไม่ได้ลงชีท (แจ้งเป็นคำเตือน)
+  const hasVendorColumn = columns.website !== undefined;
+  if (!hasVendorColumn && columns.siteUrl === undefined) {
+    throw new QuotaError(400, "ชีทนี้ไม่มีคอลัมน์ Website (ชื่อ vendor) หรือคอลัมน์ Domain / URL — เพิ่มหัวคอลัมน์ในชีทก่อน");
+  }
+  // กลุ่ม vendor ต้องมีคอลัมน์ชื่อ vendor กับคอลัมน์ Website แยกกัน — ไม่มี = ปฏิเสธก่อนเขียน ฟอร์มจะบันทึกทีละแถวแทน
+  if (group && (!hasVendorColumn || columns.siteUrl === undefined)) {
+    throw new QuotaError(
+      400, "แท็บนี้ไม่มีคอลัมน์ชื่อ vendor กับคอลัมน์ Website แยกกัน จึงเขียนหลายเว็บเป็นกลุ่มเดียวไม่ได้", { groupUnsupported: true },
+    );
+  }
+  const siteUrl = cleanText(one ? one.siteUrl : input.siteUrl);
+  const priceText = one?.priceText ?? input.priceText;
   const foldUrl = columns.siteUrl === undefined && siteUrl !== "";
-  const websiteText = foldUrl ? [cleanText(input.websiteText), siteUrl].filter(Boolean).join("\n") : input.websiteText;
-  updates.push(...packageUpdates(tabTitle, columns, startRow, {
-    units,
-    ...(input.type ? { type: input.type } : {}),
-    ...(websiteText ? { websiteText } : {}),
-    ...(!foldUrl && siteUrl ? { siteUrl } : {}),
-    ...(input.priceText ? { priceText: input.priceText } : {}),
-    ...(input.startDate !== undefined ? { startDate: input.startDate } : {}),
-    ...(input.expireDate !== undefined ? { expireDate: input.expireDate } : {}),
-  }));
+  const vendorSkipped = !group && !hasVendorColumn && cleanText(input.websiteText) !== "";
+  // แท็บที่แยกคอลัมน์ Vendor กับ Website: แถวที่มี Website แต่ช่อง Vendor ว่าง อ่านกลับเป็นเว็บของ vendor ก้อนบน (กลุ่ม vendor)
+  // แพ็กเกจเดี่ยวที่ไม่ใส่ชื่อ vendor จึงจะกลายเป็นของ vendor อื่น — ปฏิเสธก่อนเขียน
+  if (!group && hasVendorColumn && columns.siteUrl !== undefined && siteUrl !== "" && cleanText(input.websiteText) === "" && packages.length) {
+    throw new QuotaError(400, "กรอกชื่อ Vendor — แถวที่มี Website แต่ไม่มีชื่อ Vendor จะถูกอ่านเป็นเว็บของ vendor ก้อนบนในชีท");
+  }
+  if (group) {
+    // แถวแรกของกลุ่ม: Type / ชื่อ vendor / Start / EXP. · แถวแรกของแต่ละเว็บ: Website / ราคา / Unit ของเว็บนั้น
+    updates.push(...vendorGroupUpdates(tabTitle, columns, startRow, {
+      type: input.type, websiteText: input.websiteText, startDate: input.startDate, expireDate: input.expireDate, sites: group,
+    }));
+  } else {
+    const websiteText = !hasVendorColumn
+      ? undefined
+      : foldUrl ? [cleanText(input.websiteText), siteUrl].filter(Boolean).join("\n") : input.websiteText;
+    updates.push(...packageUpdates(tabTitle, columns, startRow, {
+      units,
+      ...(input.type ? { type: input.type } : {}),
+      ...(websiteText ? { websiteText } : {}),
+      ...(!foldUrl && siteUrl ? { siteUrl } : {}),
+      ...(priceText ? { priceText } : {}),
+      ...(input.startDate !== undefined ? { startDate: input.startDate } : {}),
+      ...(input.expireDate !== undefined ? { expireDate: input.expireDate } : {}),
+    }));
+  }
+  // ตรวจการเขียนทับครบทุกเซลล์ก่อนแตะชีท — กลุ่ม vendor ส่งมาคำสั่งเดียว การยืนยันแล้วส่งซ้ำจึงไม่เขียนซ้ำครึ่งกลุ่ม
   assertOverwritesApproved(findOverwrites(tabTitle, columns, fresh.rows, updates, fresh.formulas), deps.confirmOverwrite);
 
   if (reqs.length) await sheetCall(deps, () => deps.port.batchUpdate(source.spreadsheetId, reqs));
   await writeCells(source, updates, deps);
 
-  // จัดรูปแบบแถวใหม่ (best effort ทั้งชุด)
-  let warning: string | undefined;
-  try {
-    const fmt: object[] = [];
-    if (packages.length) {
-      const prev = packages.reduce((a, b) => (b.rowNumber > a.rowNumber ? b : a));
-      fmt.push(...copySlotFormatRequests(fresh.tab.sheetId, columns, prev.rowNumber, startRow, units));
-    }
-    // แถว 2..n ของก้อนใหม่มีข้อมูลอยู่ (เช่นสูตรที่ผลว่าง) = ไม่รวมเซลล์ การรวมจะทิ้งข้อมูลนั้น
-    if (packageCellsHaveData(columns, startRow + 1, lastRow, fresh.rows, fresh.formulas)) warning = MERGE_SKIPPED_MSG;
-    else fmt.push(...mergePackageRequests(fresh.tab.sheetId, columns, startRow, units));
-    if (fmt.length) await deps.port.batchUpdate(source.spreadsheetId, fmt);
-  } catch {
-    warning = "เพิ่มแพ็กเกจแล้ว แต่จัดรูปแบบแถวไม่ได้ (รวมเซลล์ / dropdown) — จัดในชีทเองได้";
+  // จัดรูปแบบแถวใหม่ (best effort ทั้งชุด) — ค่าที่เขียนแล้วอ่านกลับได้เหมือนเดิมแม้ขั้นนี้ไม่สำเร็จ
+  const notes: string[] = [];
+  if (startRow !== appendRow) {
+    notes.push(`แถว ${appendRow} ถึง ${startRow - 1} อยู่ใต้เซลล์รวมเดิมของชีท จึงเขียนแพ็กเกจใหม่ที่แถว ${startRow}`);
   }
-  return finish(ctx, source, tabTitle, deps, warning);
+  const prev = packages.length ? packages.reduce((a, b) => (b.rowNumber > a.rowNumber ? b : a)) : null;
+  // แถว 2..n ของก้อนใหม่มีข้อมูลอยู่ (เช่นสูตรที่ผลว่าง) = ไม่รวมเซลล์ การรวมจะทิ้งข้อมูลนั้น
+  const blocked = packageCellsHaveData(columns, startRow + 1, lastRow, fresh.rows, fresh.formulas);
+  if (group) {
+    // กลุ่ม vendor: คัดลอกรูปแบบแถวกับรวมเซลล์แยกคำสั่งกัน — รวมเซลล์ไม่ผ่าน (ชนเซลล์รวมเดิมในชีท) dropdown ของแถวยังได้
+    if (prev) {
+      try {
+        const fmt = copySlotFormatRequests(fresh.tab.sheetId, columns, prev.rowNumber, startRow, units);
+        if (fmt.length) await deps.port.batchUpdate(source.spreadsheetId, fmt);
+      } catch {
+        notes.push("เพิ่มแพ็กเกจแล้ว แต่คัดลอกรูปแบบแถว (dropdown) ไม่ได้ — จัดในชีทเองได้");
+      }
+    }
+    if (blocked) notes.push(MERGE_SKIPPED_MSG);
+    else {
+      try {
+        const merges = vendorGroupMergeRequests(fresh.tab.sheetId, columns, startRow, group);
+        if (merges.length) await deps.port.batchUpdate(source.spreadsheetId, merges);
+      } catch {
+        notes.push("เพิ่มแพ็กเกจแล้ว แต่รวมเซลล์ของกลุ่ม vendor ไม่ได้ — จัดในชีทเองได้");
+      }
+    }
+    // อ่านกลับตรวจว่าทุกเว็บลงแถวของมันจริง (ตรวจไม่ได้ = ไม่เตือน ผลลัพธ์จริงยังแสดงจากการอ่านใน finish)
+    try {
+      const back = await deps.port.readTabs(source.spreadsheetId, [tabTitle]);
+      const bad = verifyVendorGroup(parseQuotaTab(tabTitle, back[tabTitle] ?? [])?.packages, startRow, cleanText(input.websiteText), group);
+      if (bad) notes.unshift(bad);
+    } catch { /* finish อ่านอีกครั้งและรายงาน error ของชีทเอง */ }
+  } else {
+    try {
+      const fmt: object[] = [];
+      if (prev) fmt.push(...copySlotFormatRequests(fresh.tab.sheetId, columns, prev.rowNumber, startRow, units));
+      if (blocked) notes.push(MERGE_SKIPPED_MSG);
+      else fmt.push(...mergePackageRequests(fresh.tab.sheetId, columns, startRow, units));
+      if (fmt.length) await deps.port.batchUpdate(source.spreadsheetId, fmt);
+    } catch {
+      notes.length = 0;
+      notes.push("เพิ่มแพ็กเกจแล้ว แต่จัดรูปแบบแถวไม่ได้ (รวมเซลล์ / dropdown) — จัดในชีทเองได้");
+    }
+  }
+  if (vendorSkipped) notes.unshift("แท็บนี้ไม่มีคอลัมน์ชื่อ vendor — บันทึก URL ลงคอลัมน์ Domain แล้ว แต่ชื่อ vendor ไม่ได้ลงชีท");
+  try {
+    return await finish(ctx, source, tabTitle, deps, notes.length ? notes.join(" · ") : undefined);
+  } catch (e) {
+    // ชีทถูกเขียนไปแล้ว: error ธรรมดาจะทำให้ผู้ใช้กดบันทึกซ้ำ แล้วได้แพ็กเกจซ้ำอีกชุดต่อท้าย
+    const why = e instanceof Error && e.message ? ` (${e.message})` : "";
+    throw new QuotaError(
+      e instanceof QuotaError && e.status !== 409 ? e.status : 502,
+      `เพิ่มแพ็กเกจลงชีทแล้ว แต่โหลดผลกลับมาแสดงไม่ได้${why} — โหลดหน้าใหม่ก่อน อย่ากดบันทึกซ้ำ จะได้แพ็กเกจซ้ำในชีท`,
+    );
+  }
 }
 
 /**

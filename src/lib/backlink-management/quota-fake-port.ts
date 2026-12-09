@@ -1,8 +1,9 @@
 /** ชีทจำลองในหน่วยความจำ สำหรับเทสโควต้า (ไม่ใช่โค้ดที่ใช้จริง — ห้าม import prisma / googleapis) */
-import type { CellListOptions, ReadTabsOptions, SheetsPort, SheetTabInfo } from "./quota-sheets-port";
+import type { CellListOptions, ReadTabsOptions, SheetMerge, SheetsPort, SheetTabInfo } from "./quota-sheets-port";
 
 /** formulas = ตารางคู่ขนานกับ grid เก็บข้อความสูตรของเซลล์ที่เป็นสูตร (grid เก็บผลลัพธ์ของสูตร) */
-export interface FakeTab { sheetId: number; title: string; rowCount: number; columnCount: number; grid: unknown[][]; formulas: unknown[][] }
+/** merges = เซลล์รวมที่เทสตั้งเอง (ชีทจำลองไม่จำลองคำสั่ง mergeCells — คำสั่งนั้นไปอยู่ใน other) */
+export interface FakeTab { sheetId: number; title: string; rowCount: number; columnCount: number; grid: unknown[][]; formulas: unknown[][]; merges?: SheetMerge[] }
 
 export class FakeSheetsPort implements SheetsPort {
   title = "ชีททดสอบ";
@@ -58,7 +59,7 @@ export class FakeSheetsPort implements SheetsPort {
   }
 
   async getSpreadsheet(): Promise<{ title: string; tabs: SheetTabInfo[] }> {
-    return { title: this.title, tabs: this.tabs.map((t) => ({ sheetId: t.sheetId, title: t.title, rowCount: t.rowCount, columnCount: t.columnCount })) };
+    return { title: this.title, tabs: this.tabs.map((t) => ({ sheetId: t.sheetId, title: t.title, rowCount: t.rowCount, columnCount: t.columnCount, ...(t.merges ? { merges: t.merges.map((m) => ({ ...m })) } : {}) })) };
   }
 
   async readTabs(_id: string, titles: string[], opts?: ReadTabsOptions): Promise<Record<string, unknown[][]>> {

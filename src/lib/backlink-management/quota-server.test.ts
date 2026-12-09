@@ -5,8 +5,10 @@ import {
   QuotaError, mayGrow, newPackageStartRow, packageUpdates, planBlockGrowth, planSlot, readPackageInput, readReservationInput,
   readSlotInput, reservationClearUpdates, slotUpdates, standardHeaderUpdate, mergePackageRequests, isBlankGrid,
   findOverwrites, assertOverwritesApproved, readConfirmOverwrite,
-  MERGE_SKIPPED_MSG, blockLastRow, matchPackages, packageCellsHaveData, packageFingerprint,
+  MERGE_SKIPPED_MSG, blockLastRow, matchPackages, packageCellsHaveData, packageFingerprint, startRowBelowMerges,
   BOOKER_COLUMN_MISSING_MSG, bookerUpdate, publishSlotUpdates, publishedStatusSpelling, publishedStatusFromOptions, releaseOverwritesNeedingApproval,
+  vendorBlock, vendorMergeRequests,
+  MAX_GROUP_SITES, groupUnits, guardPackageEdit, vendorBlockSharedFields, vendorGroupMergeRequests, vendorGroupUpdates, verifyVendorGroup,
   type CellUpdate,
 } from "./quota-write";
 import { QUOTA_FIELD_ORDER, QUOTA_HEADERS, type QuotaColumns, type QuotaOverwrite } from "./quota-types";
@@ -519,6 +521,188 @@ async function main() {
       "REMARK|note", "Published Date|3 November 2026", "Link URL|u", 'Clients|=IF(1=2,"x","")', "Status|  =A2", "Z|v",
     ]);
     assert.deepEqual(releaseOverwritesNeedingApproval([]), []);
+  });
+
+  await t("readPackageInput: sites parsed, every row needs a URL and a whole Unit", () => {
+    assert.equal(readPackageInput({}).sites, undefined);
+    assert.deepEqual(readPackageInput({ sites: [] }).sites, []);
+    assert.deepEqual(
+      readPackageInput({ sites: [{ siteUrl: " a.example.com ", units: 2, priceText: " 11,000 THB " }, { siteUrl: "b.example.com", units: 1, priceText: "" }] }).sites,
+      [{ siteUrl: "a.example.com", units: 2, priceText: "11,000 THB" }, { siteUrl: "b.example.com", units: 1 }],
+    );
+    const bad = (sites: unknown) => assert.throws(() => readPackageInput({ sites }), (e) => e instanceof QuotaError && e.status === 400);
+    bad("x");
+    bad([{ siteUrl: "", units: 1 }]);
+    bad([{ siteUrl: "a.example.com" }]);
+    bad([{ siteUrl: "a.example.com", units: 0 }]);
+    bad([{ siteUrl: "a.example.com", units: 1.5 }]);
+    bad([{ siteUrl: "a.example.com", units: "2" }]);
+    bad([{ siteUrl: "a.example.com", units: 1, priceText: 5 }]);
+    bad(Array.from({ length: MAX_GROUP_SITES + 1 }, () => ({ siteUrl: "a.example.com", units: 1 })));
+    assert.equal(groupUnits([{ siteUrl: "a", units: 2 }, { siteUrl: "b", units: 5 }]), 7);
+  });
+
+  // กลุ่ม vendor ตามตัวอย่างของเจ้าของชีท: Type + Vendor ช่องเดียวคลุมทั้งกลุ่ม, Website / ราคา / Unit แยกรายเว็บ
+  const SITES = [
+    { siteUrl: "https://a.example.com/", units: 1, priceText: "5,500 THB" },
+    { siteUrl: "https://b.example.com/", units: 2, priceText: "11,000 THB" },
+    { siteUrl: "https://c.example.com/", units: 3 },
+    { siteUrl: "https://d.example.com/", units: 1, priceText: "4,000 THB" },
+  ];
+  await t("vendorGroupUpdates: vendor once on the first row, Website / price / Unit on each site's first row", () => {
+    const u = vendorGroupUpdates(TAB, COLS13, 10, { type: "News", websiteText: " PI Rich ", startDate: "2026-01-01", expireDate: "", sites: SITES });
+    const by = Object.fromEntries(u.map((x) => [x.range, x.values[0][0]]));
+    assert.equal(by["'Pkg A'!A10"], "News");
+    assert.equal(by["'Pkg A'!B10"], "PI Rich");
+    assert.equal(by["'Pkg A'!F10"], "1 Jan 2026");
+    assert.ok(!("'Pkg A'!G10" in by), "empty EXP. is not written");
+    // เว็บ: แถว 10 (1), 11-12 (2), 13-15 (3), 16 (1)
+    assert.deepEqual([10, 11, 13, 16].map((r) => by[`'Pkg A'!C${r}`]), SITES.map((s) => s.siteUrl));
+    assert.deepEqual([10, 11, 13, 16].map((r) => by[`'Pkg A'!E${r}`]), [1, 2, 3, 1]);
+    assert.deepEqual([10, 11, 13, 16].map((r) => by[`'Pkg A'!D${r}`]), ["5,500 THB", "11,000 THB", undefined, "4,000 THB"]);
+    // ชื่อ vendor และ Type เขียนเซลล์เดียว ไม่มีแถวอื่น
+    assert.deepEqual(u.filter((x) => /!B\d+$/.test(x.range)).map((x) => x.range), ["'Pkg A'!B10"]);
+    assert.deepEqual(u.filter((x) => /!A\d+$/.test(x.range)).map((x) => x.range), ["'Pkg A'!A10"]);
+    // ไม่มีเซลล์ไหนอยู่นอกแถว 10-16 และไม่มีช่องของคนจอง
+    for (const x of u) {
+      const m = /!([A-Z]+)(\d+)$/.exec(x.range);
+      assert.ok(m && Number(m[2]) >= 10 && Number(m[2]) <= 16 && "ABCDEFG".includes(m[1]), x.range);
+    }
+    assert.throws(() => vendorGroupUpdates(TAB, COLS13, 10, { websiteText: "  ", sites: SITES }), (e) => e instanceof QuotaError && e.status === 400);
+    assert.throws(() => vendorGroupUpdates(TAB, COLS13, 10, { websiteText: "V", sites: [{ siteUrl: " ", units: 1 }, { siteUrl: "b", units: 1 }] }), (e) => e instanceof QuotaError && e.status === 400);
+  });
+
+  await t("vendorGroupMergeRequests: group columns over the whole group, site columns per site", () => {
+    type M = { mergeCells: { range: { startRowIndex: number; endRowIndex: number; startColumnIndex: number; endColumnIndex: number }; mergeType: string } };
+    const r = vendorGroupMergeRequests(100, COLS13, 10, SITES) as M[];
+    const of = (col: number) => r.filter((x) => x.mergeCells.range.startColumnIndex === col).map((x) => [x.mergeCells.range.startRowIndex + 1, x.mergeCells.range.endRowIndex]);
+    for (const c of [COLS13.type, COLS13.website, COLS13.start, COLS13.expire]) assert.deepEqual(of(c as number), [[10, 16]]);
+    for (const c of [COLS13.siteUrl, COLS13.price, COLS13.unit]) assert.deepEqual(of(c as number), [[11, 12], [13, 15]]);
+    assert.ok(r.every((x) => x.mergeCells.mergeType === "MERGE_ALL" && x.mergeCells.range.endColumnIndex === x.mergeCells.range.startColumnIndex + 1));
+    // ไม่มีช่วงไหนทับกันบางส่วนในคอลัมน์เดียวกัน (Google ปฏิเสธทั้งชุด)
+    for (const a of r) for (const b of r) {
+      if (a === b || a.mergeCells.range.startColumnIndex !== b.mergeCells.range.startColumnIndex) continue;
+      assert.ok(a.mergeCells.range.endRowIndex <= b.mergeCells.range.startRowIndex || b.mergeCells.range.endRowIndex <= a.mergeCells.range.startRowIndex);
+    }
+    // ทุกเว็บ 1 Unit: รวมเฉพาะช่องของกลุ่ม
+    const flat = vendorGroupMergeRequests(100, COLS13, 2, [{ units: 1 }, { units: 1 }, { units: 1 }]) as M[];
+    assert.equal(flat.length, 4);
+    assert.ok(flat.every((x) => x.mergeCells.range.startRowIndex === 1 && x.mergeCells.range.endRowIndex === 4));
+    assert.deepEqual(vendorGroupMergeRequests(100, COLS13, 2, [{ units: 1 }]), []);
+  });
+
+  await t("vendor group written by the helpers parses back as one vendor with a Unit per website", async () => {
+    const p = new FakeSheetsPort();
+    p.addTab(TAB, [["Type", "Vendor", "Website", "Price", "Unit", "Start Date", "Expire", "Link URL", "Published Date", "ชื่อผู้จอง", "Clients", "Status", "REMARK"]], 30);
+    const u = vendorGroupUpdates(TAB, COLS13, 2, { type: "News", websiteText: "PI Rich", sites: SITES });
+    await p.writeCells("id", u);
+    const parsed = await parse(p);
+    assert.deepEqual(parsed.columns, COLS13);
+    assert.deepEqual(parsed.packages.map((k) => [k.rowNumber, k.websiteText, k.vendorName, k.siteUrl, k.units, k.rowCount, k.type]), [
+      [2, "PI Rich", "PI Rich", SITES[0].siteUrl, 1, 1, "News"],
+      [3, "", "PI Rich", SITES[1].siteUrl, 2, 2, "News"],
+      [5, "", "PI Rich", SITES[2].siteUrl, 3, 3, "News"],
+      [8, "", "PI Rich", SITES[3].siteUrl, 1, 1, "News"],
+    ]);
+    assert.ok(parsed.packages.every((k) => k.groupHeadRow === undefined), "Unit is per website, not a group total");
+    assert.deepEqual(parsed.packages.map((k) => k.inheritedFields), [undefined, ["type", "start", "expire"], ["type", "start", "expire"], ["type", "start", "expire"]]);
+    assert.deepEqual(vendorBlock(parsed.packages[2], parsed.packages), { firstRow: 2, lastRow: 8 });
+    assert.deepEqual(vendorBlockSharedFields(parsed.packages[2], parsed.packages), ["website", "type", "start", "expire"]);
+    assert.deepEqual(vendorBlockSharedFields(parsed.packages[0], parsed.packages), ["website", "type", "start", "expire"]);
+    assert.equal(verifyVendorGroup(parsed.packages, 2, "pi rich", SITES), undefined);
+    // อ่านกลับไม่ตรง = คำเตือนพร้อมช่วงแถวให้ไปตรวจ
+    assert.match(verifyVendorGroup(parsed.packages, 2, "Other", SITES) ?? "", /แถว 2 ถึง 8/);
+    assert.match(verifyVendorGroup(parsed.packages, 2, "PI Rich", [...SITES.slice(0, 3), { siteUrl: "https://x.example.com/", units: 1 }]) ?? "", /แถว 8/);
+    assert.match(verifyVendorGroup(parsed.packages, 2, "PI Rich", [{ ...SITES[0], units: 2 }, ...SITES.slice(1)]) ?? "", /แถว 2 /);
+    assert.match(verifyVendorGroup(null, 2, "PI Rich", SITES) ?? "", /แถว 2 /);
+    // เว็บตามมีชื่อ vendor ซ้ำในเซลล์ของตัวเอง = ไม่ใช่กลุ่มเดียว
+    const dup = parsed.packages.map((k, i) => (i === 1 ? { ...k, websiteText: "PI Rich" } : k));
+    assert.match(verifyVendorGroup(dup, 2, "PI Rich", SITES) ?? "", /แถว 3 /);
+  });
+
+  await t("guardPackageEdit: cells shared with the vendor group cannot be edited from a follower", () => {
+    const head = { groupHeadRow: undefined, inheritedFields: undefined, units: 1, websiteText: "PI Rich", siteUrl: "a.example.com", type: "News", startDate: null, expireDate: null };
+    const follower = { ...head, websiteText: "", siteUrl: "b.example.com", units: 2, inheritedFields: ["type", "start", "expire"] as ("type" | "start" | "expire")[] };
+    const is400 = (e: unknown) => e instanceof QuotaError && e.status === 400;
+    // หัวกลุ่ม: แก้ได้ตามปกติ แต่ล้างชื่อ vendor ไม่ได้เมื่อแพ็กเกจถัดไปสืบชื่อ
+    assert.deepEqual(guardPackageEdit(head, follower, { websiteText: "PI RICH", units: 3 }), { websiteText: "PI RICH", units: 3 });
+    assert.throws(() => guardPackageEdit(head, follower, { websiteText: " " }), is400);
+    assert.deepEqual(guardPackageEdit(head, { websiteText: "Other", siteUrl: "x" }, { websiteText: "" }), { websiteText: "" });
+    assert.deepEqual(guardPackageEdit(head, null, { websiteText: "" }), { websiteText: "" });
+    // เว็บตาม: Unit / ราคา / URL ของตัวเองแก้ได้
+    assert.deepEqual(guardPackageEdit(follower, null, { units: 4, priceText: "9,000 THB", siteUrl: "c.example.com" }), { units: 4, priceText: "9,000 THB", siteUrl: "c.example.com" });
+    // ชื่อ vendor / Website ว่าง / Type ที่สืบมา: ปฏิเสธก่อนแตะชีท
+    assert.throws(() => guardPackageEdit(follower, null, { websiteText: "New" }), is400);
+    assert.throws(() => guardPackageEdit(follower, null, { siteUrl: "" }), is400);
+    assert.throws(() => guardPackageEdit(follower, null, { type: "PR" }), is400);
+    // ค่าเดิมส่งมาซ้ำ = ตัดออก ไม่เขียนลงเซลล์ใต้เซลล์รวม
+    assert.deepEqual(guardPackageEdit(follower, null, { websiteText: "", type: "News", units: 2 }), { units: 2 });
+    // กลุ่มที่ช่อง Unit เป็นยอดรวมของกลุ่ม (ชีทที่คนพิมพ์เอง): แก้ Unit ผ่านระบบไม่ได้
+    assert.throws(() => guardPackageEdit({ ...follower, groupHeadRow: 10 }, null, { units: 5 }), is400);
+    assert.deepEqual(guardPackageEdit({ ...follower, groupHeadRow: 10 }, null, { units: 2, priceText: "1" }), { priceText: "1" });
+  });
+
+  await t("mergePackageRequests: skip leaves the vendor column out", () => {
+    const r = mergePackageRequests(100, COLS13, 7, 4, ["website"]) as { mergeCells: { range: { startColumnIndex: number } } }[];
+    assert.equal(r.length, 6);
+    assert.ok(!r.some((x) => x.mergeCells.range.startColumnIndex === COLS13.website));
+  });
+
+  await t("vendorMergeRequests: unmerge then merge one column over the whole vendor block", () => {
+    const r = vendorMergeRequests(100, 1, 2, 9) as Record<string, { range: Record<string, number>; mergeType?: string }>[];
+    assert.equal(r.length, 2);
+    assert.deepEqual(r[0].unmergeCells.range, { sheetId: 100, startRowIndex: 1, endRowIndex: 9, startColumnIndex: 1, endColumnIndex: 2 });
+    assert.deepEqual(r[1].mergeCells.range, r[0].unmergeCells.range);
+    assert.equal(r[1].mergeCells.mergeType, "MERGE_ALL");
+    assert.deepEqual(vendorMergeRequests(100, 1, 5, 5), []);
+  });
+
+  await t("vendorBlock: one vendor cell merged over several URL packages", () => {
+    // Type | Vendor | Website ... : PI Rich คลุม 2 URL (3 + 2 แถว), ถัดไป vendor อื่น
+    const p = new FakeSheetsPort();
+    const h = ["Type", "Vendor", "Website", "Price", "Unit", "Start Date", "Expire", "Link URL", "Published Date", "ชื่อผู้จอง", "Clients", "Status", "REMARK"];
+    p.addTab(TAB, [
+      h,
+      ["News", "PI Rich", "https://a.example.com", "฿1000", 3],
+      [], [],
+      ["", "", "https://b.example.com", "฿500", 2],
+      [],
+      ["News", "Other", "https://c.example.com", "฿700", 1],
+    ]);
+    const parsed = parseQuotaTab(TAB, p.tab(TAB).grid as unknown[][])!;
+    assert.equal(parsed.columns.website, 1);
+    assert.equal(parsed.columns.siteUrl, 2);
+    const [a, b, c] = parsed.packages;
+    assert.equal(b.websiteText, "");
+    assert.equal(b.siteUrl, "https://b.example.com");
+    assert.deepEqual(vendorBlock(a, parsed.packages), { firstRow: 2, lastRow: 6 });
+    assert.deepEqual(vendorBlock(b, parsed.packages), { firstRow: 2, lastRow: 6 });
+    assert.equal(vendorBlock(c, parsed.packages), null);
+  });
+
+  await t("startRowBelowMerges: a new package starts below merged cells that reach its rows", () => {
+    const m = (r0: number, r1: number, c0: number, c1: number) => ({ startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 });
+    assert.equal(startRowBelowMerges(3, 2, COLS, undefined), 3);
+    assert.equal(startRowBelowMerges(3, 2, COLS, []), 3);
+    // merge over sheet rows 2-4 in a quota column: the first free row is 5
+    assert.equal(startRowBelowMerges(3, 2, COLS, [m(1, 4, 0, 1)]), 5);
+    // a merge that ends above the start row, or sits in a column the quota table does not use, is ignored
+    assert.equal(startRowBelowMerges(5, 2, COLS, [m(1, 4, 0, 1)]), 5);
+    assert.equal(startRowBelowMerges(3, 2, COLS, [m(1, 4, 20, 22)]), 3);
+    // only the last row of the new block touches the merge: still moved below it
+    assert.equal(startRowBelowMerges(3, 3, COLS, [m(4, 6, 3, 4)]), 7);
+    // chained: the first move lands on another merge
+    assert.equal(startRowBelowMerges(3, 3, COLS, [m(1, 4, 0, 1), m(5, 7, 1, 2)]), 8);
+    // a wide merge that crosses a quota column counts
+    assert.equal(startRowBelowMerges(3, 1, COLS, [m(2, 3, 9, 15)]), 4);
+  });
+
+  await t("packageCellsHaveData: column restriction looks only at the listed fields", () => {
+    const rows = [[], ["News", "V", "", 1], ["", "", "", "", "2026-01-01"]];
+    assert.equal(packageCellsHaveData(COLS, 3, 3, rows), true);
+    assert.equal(packageCellsHaveData(COLS, 3, 3, rows, undefined, ["website", "type"]), false);
+    assert.equal(packageCellsHaveData(COLS, 3, 3, rows, undefined, ["start"]), true);
+    assert.equal(packageCellsHaveData(COLS, 3, 3, rows, [[], [], ["", "=A1"]], ["website"]), true);
   });
 
   console.log(`\n${n} passed`);
