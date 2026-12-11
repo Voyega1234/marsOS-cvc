@@ -12,8 +12,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { intervalLabel } from "@/lib/website-monitor/format";
 import {
   INTERVAL_OPTIONS, TIMEOUT_OPTIONS,
-  type CreateMonitorsBody, type CreateMonitorsResponse, type MonitorDto, type PersonDto, type UpdateMonitorBody,
+  type BulkActionBody, type CreateMonitorsBody, type CreateMonitorsResponse, type MonitorDto, type PersonDto, type SlackChannelDto,
+  type UpdateMonitorBody,
 } from "@/lib/website-monitor/types";
+import { ChannelPicker } from "./ChannelPicker";
 import { API, Field, api, errMsg, selectCls } from "./shared";
 
 type Mode = "present" | "absent";
@@ -126,12 +128,14 @@ export function AddMonitorsDialog({ open, onOpenChange, defaults, onDone }: {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CreateMonitorsResponse | null>(null);
   const [ownerIds, setOwnerIds] = useState<string[]>([]);
+  const [channel, setChannel] = useState<SlackChannelDto | null>(null);
   const people = usePeople(open);
 
   useEffect(() => {
     if (!open) return;
     setResult(null);
     setOwnerIds([]);
+    setChannel(null);
     if (defaults) { setIntervalSec(defaults.intervalSec); setTimeoutMs(defaults.timeoutMs); }
   }, [open, defaults]);
 
@@ -144,6 +148,7 @@ export function AddMonitorsDialog({ open, onOpenChange, defaults, onDone }: {
       const sl = parseSlow(slow);
       if (sl !== null) body.slowThresholdMs = sl;
       if (ownerIds.length) body.ownerIds = ownerIds;
+      if (channel) body.slackChannel = channel;
       const r = await api<CreateMonitorsResponse>(`${API}/monitors`, { method: "POST", json: body });
       toast.success(`เพิ่มแล้ว ${r.created} รายการ`);
       onDone();
@@ -178,6 +183,9 @@ export function AddMonitorsDialog({ open, onOpenChange, defaults, onDone }: {
           </div>
           <KeywordFields idp="wm-add" keyword={keyword} mode={mode} slow={slow} onKeyword={setKeyword} onMode={setMode} onSlow={setSlow} />
           <OwnerPicker idp="wm-add" people={people} value={ownerIds} onChange={setOwnerIds} />
+          <Field label="Slack channel" htmlFor="wm-add-channel" hint="channel ที่รับแจ้งเตือนของเว็บเหล่านี้ ถ้าไม่เลือกจะใช้ channel เริ่มต้น">
+            <ChannelPicker id="wm-add-channel" value={channel} onChange={setChannel} allowDefault disabled={busy} />
+          </Field>
           {result ? (
             <div className="rounded-2xl bg-brand-mist/60 p-3 text-sm">
               <p className="font-medium text-brand-navy">เพิ่มแล้ว {result.created} รายการ ข้าม {result.skipped.length} รายการ</p>
@@ -217,6 +225,7 @@ export function EditMonitorDialog({ monitor, onOpenChange, onSaved }: {
   const [slow, setSlow] = useState("");
   const [notify, setNotify] = useState(true);
   const [ownerIds, setOwnerIds] = useState<string[]>([]);
+  const [channel, setChannel] = useState<SlackChannelDto | null>(null);
   const [busy, setBusy] = useState(false);
   const people = usePeople(monitor !== null);
 
@@ -231,6 +240,7 @@ export function EditMonitorDialog({ monitor, onOpenChange, onSaved }: {
     setSlow(monitor.slowThresholdMs ? String(monitor.slowThresholdMs) : "");
     setNotify(monitor.notify);
     setOwnerIds(monitor.owners.map((o) => o.id));
+    setChannel(monitor.slackChannel);
   }, [monitor]);
 
   async function submit() {
@@ -249,6 +259,8 @@ export function EditMonitorDialog({ monitor, onOpenChange, onSaved }: {
         notify,
         ownerIds,
       };
+      // Only sent when changed, so saving a monitor never touches the channel table by accident.
+      if ((channel?.id ?? null) !== (monitor.slackChannel?.id ?? null)) body.slackChannel = channel;
       await api(`${API}/monitors/${monitor.id}`, { method: "PATCH", json: body });
       toast.success("บันทึกแล้ว");
       onOpenChange(false);
@@ -276,6 +288,9 @@ export function EditMonitorDialog({ monitor, onOpenChange, onSaved }: {
           </div>
           <KeywordFields idp="wm-ed" keyword={keyword} mode={mode} slow={slow} onKeyword={setKeyword} onMode={setMode} onSlow={setSlow} />
           <OwnerPicker idp="wm-ed" people={people} value={ownerIds} onChange={setOwnerIds} />
+          <Field label="Slack channel" htmlFor="wm-ed-channel" hint="channel ที่รับแจ้งเตือนของเว็บนี้ ถ้าไม่เลือกจะใช้ channel เริ่มต้น">
+            <ChannelPicker id="wm-ed-channel" value={channel} onChange={setChannel} allowDefault disabled={busy} />
+          </Field>
           <label className="flex items-center justify-between gap-3 rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-sm text-brand-navy">
             แจ้งเตือนเมื่อเว็บนี้มีปัญหา
             <Switch checked={notify} onCheckedChange={setNotify} />
@@ -286,6 +301,58 @@ export function EditMonitorDialog({ monitor, onOpenChange, onSaved }: {
           <Button type="button" disabled={busy} onClick={submit}>
             {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
             บันทึก
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/* ───────── set the Slack channel of several monitors ───────── */
+
+export function BulkChannelDialog({ ids, onOpenChange, onDone }: {
+  ids: string[] | null;
+  onOpenChange: (v: boolean) => void;
+  onDone: () => void;
+}) {
+  const [channel, setChannel] = useState<SlackChannelDto | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (ids) setChannel(null);
+  }, [ids]);
+
+  async function submit() {
+    if (!ids) return;
+    setBusy(true);
+    try {
+      const body: BulkActionBody = { ids, action: "channel", slackChannel: channel };
+      const r = await api<{ ok: true; affected: number }>(`${API}/monitors/bulk`, { method: "POST", json: body });
+      toast.success(channel ? `ตั้ง #${channel.name} ให้ ${r.affected} รายการแล้ว` : `ใช้ channel เริ่มต้นกับ ${r.affected} รายการแล้ว`);
+      onOpenChange(false);
+      onDone();
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={ids !== null} onOpenChange={(v) => { if (!busy) onOpenChange(v); }}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>ตั้ง Slack channel</DialogTitle>
+          <DialogDescription>
+            ข้อความแจ้งเตือนของเว็บที่เลือก {ids?.length ?? 0} รายการจะส่งเข้า channel นี้ เลือก &quot;ใช้ channel เริ่มต้น&quot; เพื่อล้างค่าที่เคยตั้งไว้
+          </DialogDescription>
+        </DialogHeader>
+        {ids ? <ChannelPicker id="wm-bulk-channel" value={channel} onChange={setChannel} allowDefault disabled={busy} /> : null}
+        <DialogFooter className="gap-2 sm:gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>ยกเลิก</Button>
+          <Button type="button" disabled={busy} onClick={submit}>
+            {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
+            ตั้งค่า
           </Button>
         </DialogFooter>
       </DialogContent>

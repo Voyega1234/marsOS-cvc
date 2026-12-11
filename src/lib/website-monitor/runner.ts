@@ -5,12 +5,12 @@
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { decrypt } from "@/lib/crypto";
 import { runCheck, type CheckResult } from "./check";
 import { applyResult, type MonitorState, type WmEvent } from "./engine";
 import { daysLeft, expiryStage, lookupDomain, shouldAlert } from "./domain";
 import { loadMentions } from "./owners";
-import { isSlackWebhook, messageFor, postSlack, type SlackMention } from "./slack";
+import { messageFor, type SlackMention } from "./slack";
+import { destinationKey, loadRouting, resolveDestination, sendToDestination, type Destination } from "./slack-channels";
 import type { MonitorStatus } from "./types";
 import { sqlUtc } from "./util";
 
@@ -272,52 +272,68 @@ interface SlackJob {
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Posts the events of one run, grouped per organization into a few combined messages. */
-async function sendSlack(
-  jobs: SlackJob[],
-  settings: Map<string, { slackWebhookEnc: string | null; notifyDown: boolean; notifyUp: boolean; notifySsl: boolean }>,
-  deadlineMs: number,
-): Promise<void> {
+/** The Slack toggles of an organization; one without a wm_settings row (bot token only) has every toggle on. */
+type SlackToggles = { slackWebhookEnc: string | null; notifyDown: boolean; notifyUp: boolean; notifySsl: boolean };
+
+/** Pause between two messages to the same destination (Slack allows about one a second) and between two destinations. */
+const SAME_DESTINATION_PAUSE_MS = 1100;
+const OTHER_DESTINATION_PAUSE_MS = 300;
+
+/**
+ * Posts the events of one run. Each event goes to the destination of its monitor (its own channel, the default channel
+ * or the webhook, see slack-channels.ts); events that share a destination are combined into messages of up to SLACK_CHUNK.
+ */
+async function sendSlack(jobs: SlackJob[], settings: Map<string, SlackToggles>, deadlineMs: number): Promise<void> {
+  if (jobs.length === 0) return;
   const appUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL || null;
-  const byOrg = new Map<string, SlackJob[]>();
+
+  // Where each organization and monitor posts: one lookup per table for the whole run.
+  let routing: Awaited<ReturnType<typeof loadRouting>>;
+  try {
+    const orgIds = Array.from(new Set(jobs.map((j) => j.m.organizationId)));
+    const monitorIds = Array.from(new Set(jobs.map((j) => j.m.id)));
+    routing = await loadRouting(orgIds, monitorIds, new Map(orgIds.map((id) => [id, settings.get(id)?.slackWebhookEnc ?? null])));
+  } catch (e) {
+    console.warn("[website-monitor] Could not load the Slack destinations:", e instanceof Error ? e.message : e);
+    return;
+  }
+
+  const groups = new Map<string, { dest: Destination; list: SlackJob[] }>();
   for (const job of jobs) {
+    if (!job.m.notify) continue;
     const s = settings.get(job.m.organizationId);
-    if (!s || !s.slackWebhookEnc || !job.m.notify) continue;
     const t = job.event.type;
-    const wanted = t === "down" || t === "slow" || t === "blocked" ? s.notifyDown : t === "up" ? s.notifyUp : s.notifySsl;
+    const wanted = t === "down" || t === "slow" || t === "blocked" ? (s?.notifyDown ?? true) : t === "up" ? (s?.notifyUp ?? true) : (s?.notifySsl ?? true);
     if (!wanted) continue;
-    const list = byOrg.get(job.m.organizationId);
-    if (list) list.push(job);
-    else byOrg.set(job.m.organizationId, [job]);
+    const dest = resolveDestination(routing.orgs.get(job.m.organizationId), routing.channels.get(job.m.id));
+    if (dest.via === "none") continue;
+    const key = destinationKey(job.m.organizationId, dest);
+    const group = groups.get(key);
+    if (group) group.list.push(job);
+    else groups.set(key, { dest, list: [job] });
   }
 
   // Who to tag, per monitor: one lookup for the whole run. Any failure only means the alerts go out without a mention.
   let mentionsByMonitor = new Map<string, SlackMention[]>();
   try {
-    const ids = Array.from(new Set(Array.from(byOrg.values()).flatMap((l) => l.map((j) => j.m.id))));
+    const ids = Array.from(new Set(Array.from(groups.values()).flatMap((g) => g.list.map((j) => j.m.id))));
     mentionsByMonitor = await loadMentions(ids);
   } catch (e) {
     console.warn("[website-monitor] Could not load the owners to tag, sending without mentions:", e instanceof Error ? e.message : e);
   }
 
-  for (const [orgId, list] of Array.from(byOrg.entries())) {
-    let url: string | null = null;
-    try {
-      const d = decrypt(settings.get(orgId)?.slackWebhookEnc || "");
-      url = isSlackWebhook(d) ? d : null;
-    } catch {
-      console.warn("[website-monitor] could not decrypt the Slack webhook for an organization");
-    }
-    if (!url) continue;
+  let first = true;
+  for (const { dest, list } of Array.from(groups.values())) {
     for (let i = 0; i < list.length; i += SLACK_CHUNK) {
       if (Date.now() > deadlineMs) {
         console.warn(`[website-monitor] ${list.length - i} Slack event(s) not sent: the run is out of time`);
         break;
       }
-      if (i > 0) await pause(1100);
+      if (!first) await pause(i > 0 ? SAME_DESTINATION_PAUSE_MS : OTHER_DESTINATION_PAUSE_MS);
+      first = false;
       const chunk = list.slice(i, i + SLACK_CHUNK);
       try {
-        const res = await postSlack(url, chunk.map((j) => messageFor(j.event, j.m, appUrl, mentionsByMonitor.get(j.m.id) ?? [])).join("\n\n"));
+        const res = await sendToDestination(dest, chunk.map((j) => messageFor(j.event, j.m, appUrl, mentionsByMonitor.get(j.m.id) ?? [])).join("\n\n"));
         if (!res.ok) {
           console.warn(`[website-monitor] Slack message (${chunk.length} event(s)) failed: ${res.error}`);
           continue;

@@ -2840,6 +2840,279 @@ model WmMonitorOwner {
   @@schema("plans_seo_pipeline")
 }
 
+// Website Monitor, Slack channel per monitor + layer 2 (broken links). SQL: scripts/sql/add-website-monitor-links-channels-tables.sql
+// New tables only, no column added to an older wm_* table, so the module keeps working before the SQL file is run.
+
+/// Slack bot connection of an organization. With a bot token an alert can go to any channel; without one the webhook in wm_settings is used.
+model WmSlack {
+  id                 String   @id @default(cuid())
+  organizationId     String   @unique
+  botTokenEnc        String?
+  teamName           String?
+  defaultChannelId   String?
+  defaultChannelName String?
+  updatedById        String?
+  updatedAt          DateTime @updatedAt
+
+  @@map("wm_slack")
+  @@schema("plans_seo_pipeline")
+}
+
+/// The Slack channel a monitor's alerts go to. No row = the organization's default channel (or the webhook).
+model WmMonitorChannel {
+  id          String @id @default(cuid())
+  monitorId   String @unique
+  channelId   String
+  channelName String
+
+  @@map("wm_monitor_channels")
+  @@schema("plans_seo_pipeline")
+}
+
+/// Layer 2 schedule of one monitor. No row or enabled = false: the site is never crawled.
+model WmLinkConfig {
+  id             String    @id @default(cuid())
+  monitorId      String    @unique
+  organizationId String
+  enabled        Boolean   @default(false)
+  /// "weekly" or "daily"
+  frequency      String    @default("weekly")
+  /// 0 = Sunday ... 6 = Saturday, Asia/Bangkok. Used when frequency is "weekly".
+  weekday        Int       @default(1)
+  /// 0-23, Asia/Bangkok
+  hour           Int       @default(9)
+  /// 0 = every page (no limit). The app always writes this column, so the column default is not what a new site gets.
+  maxPages       Int       @default(500)
+  checkExternal  Boolean   @default(false)
+  nextRunAt      DateTime?
+  updatedById    String?
+  updatedAt      DateTime  @updatedAt
+
+  @@index([enabled, nextRunAt])
+  @@index([organizationId])
+  @@map("wm_link_configs")
+  @@schema("plans_seo_pipeline")
+}
+
+/// One crawl of one site. A crawl runs over several cron calls; claimToken + heartbeatAt keep two calls off the same scan.
+model WmLinkScan {
+  id             String    @id @default(cuid())
+  monitorId      String
+  organizationId String
+  /// "schedule" or "manual"
+  trigger        String
+  /// RUNNING, DONE or FAILED
+  status         String    @default("RUNNING")
+  /// seed, crawl, verify or finish
+  phase          String    @default("seed")
+  maxPages       Int
+  checkExternal  Boolean
+  startedAt      DateTime
+  heartbeatAt    DateTime
+  finishedAt     DateTime?
+  claimToken     String?
+  pagesCrawled   Int       @default(0)
+  urlsChecked    Int       @default(0)
+  brokenTargets  Int       @default(0)
+  brokenRefs     Int       @default(0)
+  newBroken      Int       @default(0)
+  fixedCount     Int       @default(0)
+  /// True when the site has more pages than maxPages, so the crawl did not reach all of it.
+  truncated      Boolean   @default(false)
+  error          String?
+  alertedAt      DateTime?
+
+  @@index([status, heartbeatAt])
+  @@index([monitorId, startedAt])
+  @@map("wm_link_scans")
+  @@schema("plans_seo_pipeline")
+}
+
+/// Working set of a running scan: every URL to fetch and what it answered. Deleted when the scan ends.
+model WmLinkUrl {
+  id         BigInt  @id @default(autoincrement())
+  scanId     String
+  /// md5 of url
+  urlHash    String
+  url        String
+  /// "page" = internal page, fetched and read for links. "target" = only its status is checked.
+  kind       String
+  internal   Boolean
+  depth      Int
+  /// PENDING or DONE
+  state      String  @default("PENDING")
+  attempts   Int     @default(0)
+  httpStatus Int?
+  error      String?
+  finalUrl   String?
+  /// The page the URL was first found on, or "sitemap" / "known" / "seed".
+  foundOn    String?
+
+  @@unique([scanId, urlHash])
+  @@index([scanId, state, id])
+  @@map("wm_link_urls")
+  @@schema("plans_seo_pipeline")
+}
+
+/// Working set of a running scan: which page links to which URL. Deleted when the scan ends.
+model WmLinkRef {
+  id         BigInt  @id @default(autoincrement())
+  scanId     String
+  sourceHash String
+  targetHash String
+  anchor     String?
+  /// content, menu, footer or page
+  area       String
+
+  @@unique([scanId, sourceHash, targetHash])
+  @@index([scanId, targetHash])
+  @@map("wm_link_refs")
+  @@schema("plans_seo_pipeline")
+}
+
+/// The result people read: one row per broken URL and page that links to it. sourceHash "" = no page links to it.
+model WmLinkIssue {
+  id             String    @id @default(cuid())
+  monitorId      String
+  organizationId String
+  /// The last scan that saw this broken link.
+  scanId         String
+  targetUrl      String
+  targetHash     String
+  internal       Boolean
+  httpStatus     Int?
+  error          String?
+  sourceUrl      String
+  sourceHash     String
+  anchor         String?
+  area           String
+  /// Pages linking to the target in the last scan that saw it (can be more than the rows kept).
+  inlinkCount    Int
+  /// When Mars last saw the target answer 200. Null = never seen working.
+  lastOkAt       DateTime?
+  firstSeenAt    DateTime
+  lastSeenAt     DateTime
+  resolvedAt     DateTime?
+
+  @@unique([monitorId, targetHash, sourceHash])
+  @@index([monitorId, resolvedAt])
+  @@index([organizationId, resolvedAt])
+  @@map("wm_link_issues")
+  @@schema("plans_seo_pipeline")
+}
+
+/// Every internal page Mars has seen answer 200, per monitor. Lets a scan say "this URL worked until ..." and re-check pages nothing links to any more.
+model WmLinkKnown {
+  id        BigInt   @id @default(autoincrement())
+  monitorId String
+  urlHash   String
+  url       String
+  lastOkAt  DateTime
+
+  @@unique([monitorId, urlHash])
+  @@map("wm_link_known")
+  @@schema("plans_seo_pipeline")
+}
+
+/// Website Monitor, site audit: one row per internal URL read by a crawl (pages and the files they load).
+/// Rows of a running scan are written as each URL is fetched. When a scan finishes, the rows of older scans of the
+/// same monitor are deleted, so the table holds the latest finished crawl of each monitor (the "Internal URLs" list)
+/// and is what the next crawl is compared with. No foreign keys.
+model WmAuditPage {
+  id           BigInt  @id @default(autoincrement())
+  monitorId    String
+  scanId       String
+  /// md5 of url
+  urlHash      String
+  url          String
+  /// "page" (HTML), "image", "css", "js" or "other"
+  kind         String
+  depth        Int     @default(0)
+  httpStatus   Int?
+  error        String?
+  /// Where the URL ended after redirects, when it redirected
+  redirectUrl  String?
+  contentType  String?
+  /// Time to first byte in milliseconds
+  ttfbMs       Int?
+  title        String?
+  description  String?
+  h1           String?
+  h1Count      Int     @default(0)
+  canonical    String?
+  noindex      Boolean @default(false)
+  nofollow     Boolean @default(false)
+  inSitemap    Boolean @default(false)
+  inlinks      Int     @default(0)
+  /// Other facts read from the page: { ogUrl, hreflang: [{ lang, url }], imagesNoAlt, ... }
+  facts        Json?
+  errorCount   Int     @default(0)
+  warningCount Int     @default(0)
+  noticeCount  Int     @default(0)
+
+  @@unique([scanId, urlHash])
+  @@index([monitorId, scanId])
+  @@map("wm_audit_pages")
+  @@schema("plans_seo_pipeline")
+}
+
+/// Website Monitor, site audit: one row per (monitor, rule, URL) that has or had the issue. Kept between crawls:
+/// resolvedAt is set when a later crawl no longer finds it. No foreign keys.
+model WmAuditIssue {
+  id             String    @id @default(cuid())
+  monitorId      String
+  organizationId String
+  /// The last scan that saw the issue
+  scanId         String
+  /// Rule id from src/lib/website-monitor/links/audit-types.ts
+  rule           String
+  /// "error", "warning" or "notice"
+  level          String
+  url            String
+  /// md5 of url
+  urlHash        String
+  /// Short extra fact: the broken file, the canonical target, the page with the same title, ...
+  detail         String?
+  /// True when the URL was not in the crawl before the one that first found the issue (Ahrefs "New"; false = "Added")
+  newUrl         Boolean   @default(false)
+  firstSeenAt    DateTime
+  lastSeenAt     DateTime
+  resolvedAt     DateTime?
+  /// "fixed" = the URL was crawled again without the issue, "missing" = the URL was not crawled again
+  resolvedHow    String?
+
+  @@unique([monitorId, rule, urlHash])
+  @@index([monitorId, resolvedAt])
+  @@index([organizationId, resolvedAt])
+  @@map("wm_audit_issues")
+  @@schema("plans_seo_pipeline")
+}
+
+/// Website Monitor, site audit: the result of one finished crawl (health score, counts, the figures behind the charts).
+/// One row per scan, kept as history for the health score chart. No foreign keys.
+model WmAuditRun {
+  id             String   @id @default(cuid())
+  scanId         String   @unique
+  monitorId      String
+  organizationId String
+  finishedAt     DateTime
+  /// 0-100: internal URLs without an error issue / all internal URLs
+  healthScore    Int
+  internalUrls   Int
+  urlsWithErrors Int
+  errors         Int
+  warnings       Int
+  notices        Int
+  newIssues      Int      @default(0)
+  fixedIssues    Int      @default(0)
+  /// AuditSummary of audit-types.ts: the per-rule table and the distributions
+  summary        Json
+
+  @@index([monitorId, finishedAt])
+  @@map("wm_audit_runs")
+  @@schema("plans_seo_pipeline")
+}
+
 // ───────── Local SEO (Google Maps geo-grid rank tracker) ─────────
 // Tables: scripts/sql/add-local-seo-tables.sql (run by hand in Supabase). No foreign keys, organizationId on every row.
 

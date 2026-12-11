@@ -2,13 +2,13 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Activity, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { Activity, Hash, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Chip, EmptyState, PageHeader, Panel, SearchPill } from "@/components/ds";
 import { formatDuration, formatUptime, intervalLabel } from "@/lib/website-monitor/format";
 import type { BulkActionBody, MonitorDto, MonitorsResponse, SettingsDto, UpdateMonitorBody } from "@/lib/website-monitor/types";
-import { AddMonitorsDialog, EditMonitorDialog } from "./MonitorFormDialogs";
+import { AddMonitorsDialog, BulkChannelDialog, EditMonitorDialog } from "./MonitorFormDialogs";
 import {
   API, BLOCKED_HINT, ConfirmDialog, HourStrip, LoadError, LoadingBlock, StatusDot, StorageMissingNotice,
   api, errMsg, selectCls, statusText, useApiData,
@@ -50,6 +50,7 @@ export default function MonitorsClient() {
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<MonitorDto | null>(null);
   const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
+  const [channelIds, setChannelIds] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
 
   const monitors = useMemo(() => data?.monitors ?? [], [data]);
@@ -161,6 +162,7 @@ export default function MonitorsClient() {
                   <span className="font-medium">เลือกอยู่ {selectedIds.length} รายการ</span>
                   <Button size="sm" variant="outline" disabled={busy} onClick={() => bulk(selectedIds, "pause")}><Pause className="mr-1.5 h-3.5 w-3.5" />Pause</Button>
                   <Button size="sm" variant="outline" disabled={busy} onClick={() => bulk(selectedIds, "resume")}><Play className="mr-1.5 h-3.5 w-3.5" />Resume</Button>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setChannelIds(selectedIds)}><Hash className="mr-1.5 h-3.5 w-3.5" />ตั้ง Slack channel</Button>
                   <Button size="sm" variant="destructive" disabled={busy} onClick={() => setDeleteIds(selectedIds)}><Trash2 className="mr-1.5 h-3.5 w-3.5" />Delete</Button>
                   <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelected(new Set())}>ยกเลิกการเลือก</Button>
                 </div>
@@ -227,6 +229,11 @@ export default function MonitorsClient() {
 
       <AddMonitorsDialog open={addOpen} onOpenChange={setAddOpen} defaults={defaults} onDone={() => void reload()} />
       <EditMonitorDialog monitor={editing} onOpenChange={(v) => { if (!v) setEditing(null); }} onSaved={() => void reload()} />
+      <BulkChannelDialog
+        ids={channelIds}
+        onOpenChange={(v) => { if (!v) setChannelIds(null); }}
+        onDone={() => { setSelected(new Set()); void reload(); }}
+      />
       <ConfirmDialog
         open={deleteIds !== null}
         onOpenChange={(v) => { if (!v) setDeleteIds(null); }}
@@ -276,7 +283,10 @@ function MonitorRow({ m, ticked, busy, onTick, onPause, onEdit, onDelete }: {
           {m.inMaintenance ? <Chip tone="warn">Maintenance</Chip> : null}
           {m.status === "UP" && m.lastNote ? <Chip tone="warn" title={BLOCKED_HINT}>Blocked</Chip> : null}
         </div>
-        <div className="truncate pl-[18px] text-xs text-gray-500">{m.url}</div>
+        <div className="truncate pl-[18px] text-xs text-gray-500">
+          {m.url}
+          {m.slackChannel ? <span className="ml-2 text-gray-500" title="Slack channel ของเว็บนี้">#{m.slackChannel.name}</span> : null}
+        </div>
         {m.status === "DOWN" && m.lastNote ? <div className="truncate pl-[18px] text-xs text-red-600">{m.lastNote}</div> : null}
         {m.status === "UP" && m.lastNote ? <div className="truncate pl-[18px] text-xs text-gray-500" title={m.lastNote}>{m.lastNote}</div> : null}
       </div>

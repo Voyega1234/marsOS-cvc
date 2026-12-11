@@ -166,6 +166,7 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
             subs: [
               { title: "Monitors",  link: "/website-monitor",           icon: <Activity      className="size-3.5" /> },
               { title: "Incidents", link: "/website-monitor/incidents", icon: <AlertTriangle className="size-3.5" /> },
+              { title: "Site Audit", link: "/website-monitor/links",    icon: <Link2         className="size-3.5" /> },
               { title: "Settings",  link: "/website-monitor/settings",  icon: <Settings      className="size-3.5" /> },
             ],
           },

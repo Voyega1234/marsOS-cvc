@@ -1,4 +1,4 @@
-/** Website Monitor: Slack incoming-webhook messages. Nothing here throws and nothing logs the webhook URL. */
+/** Website Monitor: Slack incoming-webhook messages and the Slack Web API calls of the bot token. Nothing here throws and nothing logs the webhook URL or the token. */
 import type { WmEvent } from "./engine";
 import { formatDuration } from "./format";
 import type { CauseCode } from "./types";
@@ -26,6 +26,158 @@ export async function postSlack(
     const name = (e as { name?: string } | null)?.name;
     return { ok: false, status: null, error: name === "TimeoutError" ? "Slack did not answer within 8 seconds" : "Could not reach Slack" };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Slack Web API (bot token). Every function answers instead of throwing; the token is never logged or put in a message.
+// ---------------------------------------------------------------------------
+
+const SLACK_API = "https://slack.com/api";
+const SLACK_API_TIMEOUT_MS = 8000;
+
+/** A Slack bot user token ("Bot User OAuth Token"). */
+export function isBotToken(s: string): boolean {
+  return typeof s === "string" && /^xoxb-[A-Za-z0-9-]{20,}$/.test(s);
+}
+
+/** A Slack public / private channel id such as "C012ABCDEF". */
+export function isChannelId(s: string): boolean {
+  return typeof s === "string" && /^[CG][A-Z0-9]{6,20}$/.test(s);
+}
+
+interface SlackApiResponse {
+  /** HTTP status; null when Slack could not be reached. */
+  status: number | null;
+  /** Parsed JSON body; null when there was none. */
+  data: Record<string, unknown> | null;
+  /** Seconds from the Retry-After header, 0 when absent. */
+  retryAfter: number;
+  /** "timeout" or "network" when the request itself failed, otherwise null. */
+  failure: "timeout" | "network" | null;
+}
+
+async function slackApi(token: string, url: string, init: { method: "GET" | "POST"; json?: unknown }): Promise<SlackApiResponse> {
+  try {
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+    if (init.json !== undefined) headers["Content-Type"] = "application/json; charset=utf-8";
+    const res = await fetch(url, {
+      method: init.method,
+      headers,
+      body: init.json !== undefined ? JSON.stringify(init.json) : undefined,
+      signal: AbortSignal.timeout(SLACK_API_TIMEOUT_MS),
+      redirect: "error",
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => null)) as unknown;
+    const retryAfter = Number(res.headers.get("retry-after")) || 0;
+    return {
+      status: res.status,
+      data: data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null,
+      retryAfter,
+      failure: null,
+    };
+  } catch (e) {
+    const name = (e as { name?: string } | null)?.name;
+    return { status: null, data: null, retryAfter: 0, failure: name === "TimeoutError" ? "timeout" : "network" };
+  }
+}
+
+/** The Slack error code of a response that did not succeed: Slack's own "error" field, or a code made from the HTTP status. */
+function slackCodeOf(r: SlackApiResponse): string {
+  if (r.failure) return r.failure;
+  const code = r.data && typeof r.data.error === "string" ? r.data.error : null;
+  if (code) return code;
+  if (r.status === 429) return "ratelimited";
+  return r.status && r.status >= 400 ? `http_${r.status}` : "unknown";
+}
+
+/** Plain Thai words for a Slack error code (or "timeout" / "network" from this file). */
+export function slackErrorThai(code: string | null | undefined): string {
+  switch (code) {
+    case "not_in_channel":
+      return "บอทยังไม่ได้อยู่ใน channel นี้ พิมพ์ /invite @ชื่อบอท ใน channel นั้นก่อน";
+    case "channel_not_found":
+      return "ไม่พบ channel นี้ (อาจถูกลบ หรือเป็น private channel ที่บอทยังไม่ได้ถูกเชิญ)";
+    case "is_archived":
+      return "channel นี้ถูก archive แล้ว";
+    case "invalid_auth":
+    case "token_revoked":
+    case "account_inactive":
+    case "not_authed":
+      return "Bot token ใช้ไม่ได้แล้ว ให้วาง token ใหม่ในหน้า Settings";
+    case "missing_scope":
+      return "Bot token ยังไม่มีสิทธิ์ที่ต้องใช้ ให้เพิ่ม scope chat:write, chat:write.public, channels:read และ groups:read แล้วกด Reinstall to Workspace";
+    case "ratelimited":
+      return "Slack จำกัดจำนวนคำขอชั่วคราว ลองใหม่อีกครั้งในอีกสักครู่";
+    case "timeout":
+      return "Slack ไม่ตอบภายใน 8 วินาที";
+    case "network":
+      return "เชื่อมต่อ Slack ไม่ได้";
+    default:
+      return `Slack ตอบ error: ${code || "unknown"}`;
+  }
+}
+
+/** Checks a bot token (auth.test). team = the workspace name when Slack gives one. error is Thai. */
+export async function slackAuthTest(token: string): Promise<{ ok: boolean; team: string | null; error: string | null }> {
+  const r = await slackApi(token, `${SLACK_API}/auth.test`, { method: "POST" });
+  if (r.data?.ok === true) {
+    const team = typeof r.data.team === "string" && r.data.team.trim() ? r.data.team.trim().slice(0, 120) : null;
+    return { ok: true, team, error: null };
+  }
+  return { ok: false, team: null, error: slackErrorThai(slackCodeOf(r)) };
+}
+
+export interface SlackChannelInfo {
+  id: string;
+  name: string;
+  isPrivate: boolean;
+  isMember: boolean;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Public and private channels the bot can see, sorted by name (up to 15 pages of 200). error is Thai. */
+export async function slackListChannels(token: string): Promise<{ ok: boolean; channels: SlackChannelInfo[]; error: string | null }> {
+  const channels: SlackChannelInfo[] = [];
+  let cursor = "";
+  for (let page = 0; page < 15; page++) {
+    const params = new URLSearchParams({ types: "public_channel,private_channel", exclude_archived: "true", limit: "200" });
+    if (cursor) params.set("cursor", cursor);
+    const url = `${SLACK_API}/conversations.list?${params.toString()}`;
+    let r = await slackApi(token, url, { method: "GET" });
+    if (r.status === 429) {
+      await sleep(Math.min(Math.max(r.retryAfter, 0), 3) * 1000);
+      r = await slackApi(token, url, { method: "GET" });
+    }
+    if (r.data?.ok !== true) return { ok: false, channels: [], error: slackErrorThai(slackCodeOf(r)) };
+    const list = Array.isArray(r.data.channels) ? (r.data.channels as unknown[]) : [];
+    for (const c of list) {
+      const o = c as { id?: unknown; name?: unknown; is_private?: unknown; is_member?: unknown; is_archived?: unknown } | null;
+      if (!o || typeof o.id !== "string" || typeof o.name !== "string" || o.is_archived === true) continue;
+      channels.push({ id: o.id, name: o.name, isPrivate: o.is_private === true, isMember: o.is_member === true });
+    }
+    const meta = r.data.response_metadata as { next_cursor?: unknown } | null | undefined;
+    cursor = meta && typeof meta.next_cursor === "string" ? meta.next_cursor : "";
+    if (!cursor) break;
+  }
+  channels.sort((a, b) => a.name.localeCompare(b.name));
+  return { ok: true, channels, error: null };
+}
+
+/** Posts a message to a channel with the bot token (chat.postMessage). code = Slack's error code; error is Thai. */
+export async function slackPostMessage(
+  token: string,
+  channelId: string,
+  text: string,
+): Promise<{ ok: boolean; error: string | null; code: string | null }> {
+  const r = await slackApi(token, `${SLACK_API}/chat.postMessage`, {
+    method: "POST",
+    json: { channel: channelId, text, unfurl_links: false, unfurl_media: false },
+  });
+  if (r.data?.ok === true) return { ok: true, error: null, code: null };
+  const code = slackCodeOf(r);
+  return { ok: false, error: slackErrorThai(code), code };
 }
 
 /** "2026-01-01 14:05:09 (Asia/Bangkok)" */

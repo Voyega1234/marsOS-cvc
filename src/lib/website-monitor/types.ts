@@ -45,6 +45,35 @@ export interface PersonDto {
   monitorCount: number;
 }
 
+/** A Slack channel as stored: id such as "C012ABCDEF" and its name without the leading "#". */
+export interface SlackChannelDto {
+  id: string;
+  name: string;
+}
+
+/** One channel in the picker (GET /api/website-monitor/slack/channels). */
+export interface SlackChannelOption {
+  id: string;
+  name: string;
+  isPrivate: boolean;
+  /** Whether the bot is already in the channel. */
+  isMember: boolean;
+}
+
+/** GET /api/website-monitor/slack. The bot token itself is never returned. */
+export interface SlackStatusDto {
+  /** False while the wm_slack table is not created yet. */
+  storageReady: boolean;
+  /** True when a bot token is stored. */
+  configured: boolean;
+  /** Last 4 characters of the token, for example "…a1B2", or null. */
+  tokenHint: string | null;
+  teamName: string | null;
+  defaultChannel: SlackChannelDto | null;
+  /** True when the one incoming webhook of Settings is stored. */
+  webhookConfigured: boolean;
+}
+
 export interface MonitorDto {
   id: string;
   name: string;
@@ -70,6 +99,8 @@ export interface MonitorDto {
   createdAt: string;
   /** People tagged in Slack alerts of this monitor; empty when none or while the owner tables are not created. */
   owners: OwnerDto[];
+  /** The Slack channel this monitor's alerts go to; null = the default channel (or the webhook). Null while the channel table is not created. */
+  slackChannel: SlackChannelDto | null;
 }
 
 export interface MonitorsSummary {
@@ -87,7 +118,7 @@ export interface MonitorsSummary {
 export interface MonitorsResponse {
   monitors: MonitorDto[];
   summary: MonitorsSummary;
-  /** False until someone saves a Slack webhook URL in Settings. */
+  /** False until someone saves a Slack webhook URL or a Slack bot token in Settings. */
   slackConfigured: boolean;
 }
 
@@ -164,8 +195,10 @@ export interface IncidentsResponse {
 }
 
 export interface SettingsDto {
-  /** True when a webhook URL is stored. */
+  /** True when a webhook URL or a bot token is stored. */
   slackConfigured: boolean;
+  /** True when a webhook URL is stored. */
+  slackWebhookConfigured: boolean;
   /** Last 6 characters only, for example "…a1B2c3", or null. */
   slackWebhookHint: string | null;
   defaultIntervalSec: number;
@@ -198,6 +231,8 @@ export interface CreateMonitorsBody {
   slowThresholdMs?: number | null;
   /** People (wm_people ids) who own every monitor created by this request. */
   ownerIds?: string[];
+  /** Slack channel for every monitor created by this request; absent = the default. */
+  slackChannel?: SlackChannelDto | null;
 }
 
 export interface CreateMonitorsResponse {
@@ -219,9 +254,13 @@ export interface UpdateMonitorBody {
   paused?: boolean;
   /** When present, replaces the owners of the monitor; when absent they stay as they are. */
   ownerIds?: string[];
+  /** undefined = leave as it is, null = back to the default, an object = send this monitor's alerts to that channel. */
+  slackChannel?: SlackChannelDto | null;
 }
 
 export interface BulkActionBody {
   ids: string[];
-  action: "pause" | "resume" | "delete";
+  action: "pause" | "resume" | "delete" | "channel";
+  /** For action "channel": null = back to the default, an object = that channel. */
+  slackChannel?: SlackChannelDto | null;
 }

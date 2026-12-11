@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { AreaChart, Chip, EmptyState, KpiTile, PageHeader, Panel, Segmented } from "@/components/ds";
 import { daysUntil, formatDuration, formatUptime, intervalLabel } from "@/lib/website-monitor/format";
 import type { MonitorDetailResponse, ResponseSeriesResponse, UpdateMonitorBody, UptimeWindow } from "@/lib/website-monitor/types";
+import LinksPanel from "./LinksPanel";
 import { EditMonitorDialog } from "./MonitorFormDialogs";
 import {
   API, BLOCKED_HINT, BackLink, ConfirmDialog, HourStrip, LoadError, LoadingBlock, StatusChip, StorageMissingNotice,
@@ -316,6 +317,11 @@ export default function MonitorDetailClient({ id }: { id: string }) {
           </Panel>
         </div>
       </div>
+
+      <div className="mt-4 flex justify-end">
+        <Link href={`/website-monitor/links/${id}`} className={buttonVariants({ variant: "outline", size: "sm" })}>ดูรายงาน Site Audit</Link>
+      </div>
+      <LinksPanel monitorId={id} />
 
       <EditMonitorDialog monitor={editing ? m : null} onOpenChange={(v) => setEditing(v)} onSaved={() => void detail.reload()} />
       <ConfirmDialog

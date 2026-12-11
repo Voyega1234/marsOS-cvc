@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Chip, EmptyState, PageHeader, Panel } from "@/components/ds";
 import { WM_SAMPLES } from "@/lib/website-monitor/samples";
-import type { MaintenanceDto, MonitorsResponse, PersonDto, SettingsDto } from "@/lib/website-monitor/types";
+import type { MaintenanceDto, MonitorsResponse, PersonDto, SettingsDto, SlackChannelDto, SlackStatusDto } from "@/lib/website-monitor/types";
+import { ChannelPicker, SLACK_INVITE_COMMAND } from "./ChannelPicker";
 import { IntervalSelect, TimeoutSelect } from "./MonitorFormDialogs";
 import {
   API, ConfirmDialog, Field, LoadError, LoadingBlock, StorageMissingNotice,
@@ -40,13 +41,18 @@ const TEST_MAX_FAILS_IN_ROW = 3;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** null = sent; otherwise the reason it was not. */
-async function sendTest(body: Record<string, unknown>): Promise<string | null> {
+/** Where a test message went, in words: "#name" for a channel, "webhook" otherwise. */
+function whereText(r: { via?: string; channelName?: string | null }): string {
+  return r.channelName ? `#${r.channelName}` : "webhook";
+}
+
+/** error = null when sent, otherwise the reason it was not; where = where it went when it was sent. */
+async function sendTest(body: Record<string, unknown>): Promise<{ error: string | null; where: string | null }> {
   try {
-    const r = await api<{ ok: boolean; error?: string }>(`${API}/settings/test`, { method: "POST", json: body });
-    return r.ok ? null : r.error ?? "ส่งไม่สำเร็จ";
+    const r = await api<{ ok: boolean; error?: string; via?: string; channelName?: string | null }>(`${API}/settings/test`, { method: "POST", json: body });
+    return r.ok ? { error: null, where: whereText(r) } : { error: r.error ?? "ส่งไม่สำเร็จ", where: null };
   } catch (e) {
-    return errMsg(e);
+    return { error: errMsg(e), where: null };
   }
 }
 
@@ -115,8 +121,8 @@ export default function SettingsClient() {
   async function testSlack() {
     setBusy(true);
     try {
-      const r = await api<{ ok: boolean; error?: string }>(`${API}/settings/test`, { method: "POST", json: {} });
-      if (r.ok) toast.success("ส่งข้อความทดสอบไป Slack แล้ว");
+      const r = await api<{ ok: boolean; error?: string; via?: string; channelName?: string | null }>(`${API}/settings/test`, { method: "POST", json: {} });
+      if (r.ok) toast.success(r.channelName ? `ส่งข้อความทดสอบเข้า #${r.channelName} แล้ว` : "ส่งข้อความทดสอบไป Slack แล้ว");
       else toast.error(r.error ?? "ส่งข้อความทดสอบไม่สำเร็จ");
     } catch (e) {
       toast.error(errMsg(e));
@@ -165,28 +171,31 @@ export default function SettingsClient() {
     let failed = 0;
     let failsInRow = 0;
     let lastError = "";
+    const places = new Set<string>();
     setProgress({ done: 0, total, failed });
     for (let i = 0; i < total && !stopRun.current; i++) {
-      let error = await sendTest(bodies[i]);
-      if (error && !stopRun.current) {
+      let res = await sendTest(bodies[i]);
+      if (res.error && !stopRun.current) {
         await pause(TEST_RETRY_MS);
-        error = await sendTest(bodies[i]);
+        res = await sendTest(bodies[i]);
       }
-      if (error) {
+      if (res.error) {
         failed++;
         failsInRow++;
-        lastError = error;
+        lastError = res.error;
       } else {
         sent++;
         failsInRow = 0;
+        if (res.where) places.add(res.where);
       }
       setProgress({ done: i + 1, total, failed });
       if (failsInRow >= TEST_MAX_FAILS_IN_ROW) break;
       if (i < total - 1) await pause(TEST_GAP_MS);
     }
+    const placeList = places.size > 0 && places.size <= 6 ? ` (ส่งเข้า ${Array.from(places).join(", ")})` : "";
     const note =
       sent === total
-        ? `ส่งครบ ${total} ข้อความแล้ว`
+        ? `ส่งครบ ${total} ข้อความแล้ว${placeList}`
         : failsInRow >= TEST_MAX_FAILS_IN_ROW
           ? `ส่งได้ ${sent} จาก ${total} ข้อความ หยุดเพราะส่งไม่สำเร็จ ${TEST_MAX_FAILS_IN_ROW} ครั้งติดกัน (${lastError})`
           : failed
@@ -204,10 +213,11 @@ export default function SettingsClient() {
       {header}
 
       <div className="grid gap-4 xl:grid-cols-2">
+        <div className="grid min-w-0 content-start gap-4">
         <Panel title="Slack" subtitle="แจ้งเตือนเมื่อเว็บล่ม กลับมาปกติ หรือ SSL / โดเมนใกล้หมดอายุ">
           <div className="mt-3 grid gap-3">
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <Chip tone={s.slackConfigured ? "ok" : "muted"} dot>{s.slackConfigured ? "Webhook saved" : "No webhook saved"}</Chip>
+              <Chip tone={s.slackWebhookConfigured ? "ok" : "muted"} dot>{s.slackWebhookConfigured ? "Webhook saved" : "No webhook saved"}</Chip>
               {s.slackWebhookHint ? <span className="text-xs text-gray-500">{s.slackWebhookHint}</span> : null}
             </div>
             <Field label="Slack webhook URL" htmlFor="wm-set-hook" hint="วาง URL ใหม่เพื่อแทนที่ของเดิม เว้นว่างไว้ถ้าจะใช้ของเดิม">
@@ -224,7 +234,7 @@ export default function SettingsClient() {
               <Button disabled={busy} onClick={saveAll}>
                 {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}Save
               </Button>
-              <Button variant="outline" disabled={busy || !s.slackConfigured} onClick={() => setConfirmRemove(true)}>Remove</Button>
+              <Button variant="outline" disabled={busy || !s.slackWebhookConfigured} onClick={() => setConfirmRemove(true)}>Remove</Button>
               <Button variant="outline" disabled={busy} onClick={testSlack}>Test notification</Button>
             </div>
             <div className="grid gap-2 rounded-2xl bg-brand-mist/60 px-3 py-2.5">
@@ -255,6 +265,9 @@ export default function SettingsClient() {
             </div>
           </div>
         </Panel>
+
+        <SlackBotSection onChanged={settings.reload} />
+        </div>
 
         <Panel title="Defaults for new monitors" subtitle="ใช้เป็นค่าเริ่มต้นตอนเพิ่ม monitor ใหม่">
           <div className="mt-3 grid gap-3">
@@ -307,6 +320,127 @@ function Toggle({ label, checked, onChange, disabled }: { label: string; checked
       {label}
       <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </label>
+  );
+}
+
+/* ───────── Slack bot: one channel per website ───────── */
+
+function SlackBotSection({ onChanged }: { onChanged: () => Promise<void> }) {
+  const status = useApiData<SlackStatusDto>(`${API}/slack`);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const st = status.data;
+
+  async function put(body: Record<string, unknown>, okText: string): Promise<boolean> {
+    setBusy(true);
+    try {
+      await api(`${API}/slack`, { method: "PUT", json: body });
+      toast.success(okText);
+      await status.reload();
+      await onChanged();
+      return true;
+    } catch (e) {
+      toast.error(errMsg(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveToken() {
+    const t = token.trim();
+    if (!t) { toast.error("กรุณาวาง Bot User OAuth Token"); return; }
+    if (await put({ botToken: t }, "เชื่อม Slack แล้ว")) setToken("");
+  }
+
+  async function removeToken() {
+    if (await put({ botToken: null }, "ลบ Bot token แล้ว")) setConfirmRemove(false);
+  }
+
+  function chooseDefault(ch: SlackChannelDto | null) {
+    void put({ defaultChannel: ch }, ch ? `ตั้ง #${ch.name} เป็น channel เริ่มต้นแล้ว` : "ล้าง channel เริ่มต้นแล้ว");
+  }
+
+  return (
+    <Panel title="Slack channel แยกรายเว็บ" subtitle="ให้แต่ละเว็บส่งแจ้งเตือนเข้า channel ของตัวเอง เลือกจากรายชื่อ channel จริงใน Slack ได้เลย">
+      <div className="mt-3 grid gap-3">
+        {status.loading && !st ? (
+          <LoadingBlock />
+        ) : !st ? (
+          <p className="text-sm text-gray-500">{status.error ?? "โหลดข้อมูลไม่สำเร็จ"}</p>
+        ) : (
+          <>
+            {!st.storageReady ? (
+              <div className="rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-xs text-gray-600">
+                ยังไม่ได้สร้างตารางของ Slack channel ในฐานข้อมูลนี้ เจ้าของระบบต้องรันไฟล์ scripts/sql/add-website-monitor-links-channels-tables.sql ก่อน
+                ระหว่างนี้ทุกเว็บยังส่งเข้า webhook ตัวเดียวตามเดิม
+              </div>
+            ) : null}
+
+            <ol className="grid list-decimal gap-1 pl-5 text-xs text-gray-600">
+              <li>เปิด api.slack.com/apps แล้วเลือกแอปที่ใช้อยู่</li>
+              <li>ไปที่ OAuth &amp; Permissions แล้วเลื่อนลงไปที่ Bot Token Scopes</li>
+              <li>เพิ่ม scope 4 ตัวนี้: chat:write, chat:write.public, channels:read, groups:read</li>
+              <li>กด Reinstall to Workspace แล้วอนุญาต</li>
+              <li>คัดลอก Bot User OAuth Token (ขึ้นต้นด้วย xoxb-) มาวางในช่องด้านล่างแล้วกด Save</li>
+            </ol>
+
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <Chip tone={st.configured ? "ok" : "muted"} dot>{st.configured ? "เชื่อม Slack แล้ว" : "ยังไม่ได้เชื่อม"}</Chip>
+              {st.configured && st.teamName ? <span className="text-xs text-gray-500">เชื่อมกับ workspace: {st.teamName}</span> : null}
+              {st.tokenHint ? <span className="text-xs text-gray-500">{st.tokenHint}</span> : null}
+            </div>
+
+            <Field label="Bot User OAuth Token" htmlFor="wm-set-bot" hint="วาง token ใหม่เพื่อแทนที่ของเดิม ระบบจะเช็คกับ Slack ก่อนบันทึก และไม่แสดง token กลับมาอีก">
+              <Input
+                id="wm-set-bot"
+                type="password"
+                autoComplete="off"
+                value={token}
+                disabled={busy || !st.storageReady}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder="xoxb-…"
+              />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={busy || !st.storageReady} onClick={saveToken}>
+                {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}Save
+              </Button>
+              <Button variant="outline" disabled={busy || !st.configured} onClick={() => setConfirmRemove(true)}>Remove</Button>
+            </div>
+
+            {st.configured ? (
+              <Field label="Channel เริ่มต้น" hint="สำหรับเว็บที่ยังไม่ได้เลือก channel">
+                <ChannelPicker
+                  key={`${st.teamName ?? ""}${st.tokenHint ?? ""}`}
+                  id="wm-set-default-channel"
+                  value={st.defaultChannel}
+                  onChange={chooseDefault}
+                  allowDefault
+                  defaultLabel="ไม่ตั้ง (ส่งเข้า webhook)"
+                  disabled={busy}
+                />
+              </Field>
+            ) : null}
+
+            <p className="text-xs text-gray-500">
+              ถ้าเป็น private channel ต้องพิมพ์ {SLACK_INVITE_COMMAND} ใน channel นั้นก่อน บอทจึงจะมองเห็นและส่งข้อความได้ ส่วน public channel ส่งได้เลย
+              ถ้ายังไม่ได้ใส่ token ทุกเว็บจะส่งเข้า webhook ตัวเดียวตามเดิม และถ้าส่งเข้า channel ไม่สำเร็จ ระบบจะส่งผ่าน webhook แทน (ถ้ามี) พร้อมบอกสาเหตุ
+            </p>
+          </>
+        )}
+      </div>
+      <ConfirmDialog
+        open={confirmRemove}
+        onOpenChange={setConfirmRemove}
+        title="ลบ Slack Bot token"
+        description="จะลบ Bot token และ channel เริ่มต้น แล้วทุกเว็บจะกลับไปส่งเข้า webhook ตัวเดียว channel ที่ตั้งไว้ให้แต่ละเว็บจะยังถูกเก็บไว้ ถ้าเชื่อม Slack ใหม่จะกลับมาใช้ได้"
+        confirmLabel="ลบ"
+        busy={busy}
+        onConfirm={() => void removeToken()}
+      />
+    </Panel>
   );
 }
 

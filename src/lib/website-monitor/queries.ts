@@ -2,8 +2,10 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { decrypt, encrypt } from "@/lib/crypto";
+import { dropAuditRowsOfMonitors } from "./links/audit-store";
 import { dropOwnerRows, loadOwnersByMonitor, resolveOwnerIds, setOwners } from "./owners";
 import { isSlackWebhook } from "./slack";
+import { assertChannelStorage, dropChannelRows, hasBotToken, loadMonitorChannels, parseChannelInput, setMonitorChannels } from "./slack-channels";
 import { downtimeInWindow, hourlyBars, mtbfSec, uptimePct, windowStats, type IncidentSpan } from "./stats";
 import { normalizeMonitorUrl, splitUrls } from "./urls";
 import { WmError, isMissingStorage, sqlUtc, str, strOrNull } from "./util";
@@ -26,6 +28,7 @@ import {
   type ResponsePoint,
   type ResponseSeriesResponse,
   type SettingsDto,
+  type SlackChannelDto,
   type UpdateMonitorBody,
 } from "./types";
 
@@ -42,7 +45,14 @@ type IncidentRow = NonNullable<Awaited<ReturnType<typeof prisma.wmIncident.findF
 
 const span = (i: { startedAt: Date; resolvedAt: Date | null }): IncidentSpan => ({ startedAt: i.startedAt, resolvedAt: i.resolvedAt });
 
-function toMonitorDto(m: MonitorRow, incidents: IncidentSpan[], inMaintenance: boolean, nowMs: number, owners: OwnerDto[] = []): MonitorDto {
+function toMonitorDto(
+  m: MonitorRow,
+  incidents: IncidentSpan[],
+  inMaintenance: boolean,
+  nowMs: number,
+  owners: OwnerDto[] = [],
+  slackChannel: SlackChannelDto | null = null,
+): MonitorDto {
   const createdMs = m.createdAt.getTime();
   const downSec = downtimeInWindow(incidents, nowMs - DAY, nowMs, nowMs);
   return {
@@ -65,6 +75,7 @@ function toMonitorDto(m: MonitorRow, incidents: IncidentSpan[], inMaintenance: b
     uptime24h: uptimePct(downSec, nowMs - DAY, nowMs, createdMs),
     createdAt: m.createdAt.toISOString(),
     owners,
+    slackChannel,
   };
 }
 
@@ -117,7 +128,11 @@ export async function listMonitors(orgId: string): Promise<MonitorsResponse> {
     activeWindows(orgId, now),
     prisma.wmSettings.findUnique({ where: { organizationId: orgId }, select: { slackWebhookEnc: true } }),
   ]);
-  const ownersByMonitor = await loadOwnersByMonitor(monitors.map((m) => m.id));
+  const [ownersByMonitor, channelsByMonitor, botToken] = await Promise.all([
+    loadOwnersByMonitor(monitors.map((m) => m.id)),
+    loadMonitorChannels(monitors.map((m) => m.id)),
+    hasBotToken(orgId),
+  ]);
   const byMonitor = new Map<string, IncidentSpan[]>();
   for (const i of incidents) {
     const list = byMonitor.get(i.monitorId) ?? [];
@@ -132,7 +147,7 @@ export async function listMonitors(orgId: string): Promise<MonitorsResponse> {
   let downSecTotal = 0;
   const dtos = monitors.map((m) => {
     const spans = byMonitor.get(m.id) ?? [];
-    const dto = toMonitorDto(m, spans, allWindow || windowIds.has(m.id), nowMs, ownersByMonitor.get(m.id) ?? []);
+    const dto = toMonitorDto(m, spans, allWindow || windowIds.has(m.id), nowMs, ownersByMonitor.get(m.id) ?? [], channelsByMonitor.get(m.id) ?? null);
     if (m.status === "UP") summary.up++;
     else if (m.status === "DOWN") summary.down++;
     else if (m.status === "PAUSED") summary.paused++;
@@ -153,7 +168,7 @@ export async function listMonitors(orgId: string): Promise<MonitorsResponse> {
       incidents24h,
       mtbfSec: mtbfSec(monitoredSec, downSecTotal, incidents24h),
     },
-    slackConfigured: !!settings?.slackWebhookEnc,
+    slackConfigured: !!settings?.slackWebhookEnc || botToken,
   };
 }
 
@@ -204,6 +219,8 @@ export async function createMonitors(orgId: string, userId: string, body: Partia
   if (!clean.length) return { created: 0, skipped };
   // Checked before anything is created, so a missing owner table cannot leave half-done work behind.
   const ownerIds = await resolveOwnerIds(orgId, body.ownerIds);
+  const slackChannel = parseChannelInput(body.slackChannel);
+  if (slackChannel) await assertChannelStorage();
 
   const [existing, count] = await Promise.all([
     prisma.wmMonitor.findMany({ where: { organizationId: orgId, url: { in: clean } }, select: { url: true } }),
@@ -245,6 +262,10 @@ export async function createMonitors(orgId: string, userId: string, body: Partia
     if (created > 0 && ownerIds.length) {
       const made = await prisma.wmMonitor.findMany({ where: { organizationId: orgId, url: { in: rows.map((r2) => r2.url as string) } }, select: { id: true } });
       await setOwners(made.map((x) => x.id), ownerIds);
+    }
+    if (created > 0 && slackChannel) {
+      const made = await prisma.wmMonitor.findMany({ where: { organizationId: orgId, url: { in: rows.map((r2) => r2.url as string) } }, select: { id: true } });
+      await setMonitorChannels(made.map((x) => x.id), slackChannel);
     }
     if (created < rows.length) {
       for (let k = 0; k < rows.length - created; k++) skipped.push({ url: "", reason: "มีอยู่ในระบบแล้ว" });
@@ -295,7 +316,7 @@ export async function getMonitorDetail(orgId: string, id: string): Promise<Monit
   const m = await requireMonitor(orgId, id);
   const now = new Date();
   const nowMs = now.getTime();
-  const [incidents, maintenance, lastCheck, domain, ownersByMonitor] = await Promise.all([
+  const [incidents, maintenance, lastCheck, domain, ownersByMonitor, channelsByMonitor] = await Promise.all([
     prisma.wmIncident.findMany({
       where: {
         monitorId: id,
@@ -312,13 +333,14 @@ export async function getMonitorDetail(orgId: string, id: string): Promise<Monit
     prisma.wmCheck.findFirst({ where: { monitorId: id }, orderBy: { checkedAt: "desc" }, select: { responseMs: true, httpStatus: true } }),
     loadDomain(id),
     loadOwnersByMonitor([id]),
+    loadMonitorChannels([id]),
   ]);
   const spans = incidents.map(span);
   const createdMs = m.createdAt.getTime();
   const windows = MTBF_DAYS.map((days) => windowStats(spans, days, createdMs, nowMs));
   const inMaint = !!maintenance && maintenance.startsAt.getTime() <= nowMs;
   return {
-    monitor: toMonitorDto(m, spans.filter((s) => (s.resolvedAt ? s.resolvedAt.getTime() : nowMs) > nowMs - DAY), inMaint, nowMs, ownersByMonitor.get(id) ?? []),
+    monitor: toMonitorDto(m, spans.filter((s) => (s.resolvedAt ? s.resolvedAt.getTime() : nowMs) > nowMs - DAY), inMaint, nowMs, ownersByMonitor.get(id) ?? [], channelsByMonitor.get(id) ?? null),
     windows,
     last24h: windowStats(spans, 1, createdMs, nowMs),
     mtbf: windows.map((w) => ({
@@ -369,6 +391,8 @@ async function resumeMonitors(orgId: string, ids: string[]): Promise<number> {
 export async function updateMonitor(orgId: string, id: string, body: Partial<UpdateMonitorBody>): Promise<MonitorDto> {
   const m = await requireMonitor(orgId, id);
   const ownerIds = body.ownerIds !== undefined ? await resolveOwnerIds(orgId, body.ownerIds) : null;
+  const slackChannel = parseChannelInput(body.slackChannel);
+  if (slackChannel) await assertChannelStorage();
   const data: Record<string, unknown> = {};
   if (body.name !== undefined) {
     const name = str(body.name, 200);
@@ -417,14 +441,16 @@ export async function updateMonitor(orgId: string, id: string, body: Partial<Upd
   }
   const updated = Object.keys(data).length ? await prisma.wmMonitor.update({ where: { id }, data }) : m;
   if (ownerIds) await setOwners([id], ownerIds);
-  const [incidents, windows, ownersByMonitor] = await Promise.all([
+  if (slackChannel !== undefined) await setMonitorChannels([id], slackChannel);
+  const [incidents, windows, ownersByMonitor, channelsByMonitor] = await Promise.all([
     prisma.wmIncident.findMany({
       where: { monitorId: id, OR: [{ resolvedAt: null }, { resolvedAt: { gt: new Date(now.getTime() - DAY) } }] },
     }),
     activeWindows(orgId, now),
     loadOwnersByMonitor([id]),
+    loadMonitorChannels([id]),
   ]);
-  return toMonitorDto(updated, incidents.map(span), windows.some((w) => w.monitorId === null || w.monitorId === id), now.getTime(), ownersByMonitor.get(id) ?? []);
+  return toMonitorDto(updated, incidents.map(span), windows.some((w) => w.monitorId === null || w.monitorId === id), now.getTime(), ownersByMonitor.get(id) ?? [], channelsByMonitor.get(id) ?? null);
 }
 
 async function deleteMonitors(orgId: string, ids: string[]): Promise<number> {
@@ -439,12 +465,24 @@ async function deleteMonitors(orgId: string, ids: string[]): Promise<number> {
   ]);
   await dropDomainRows(owned);
   await dropOwnerRows(owned);
+  await dropChannelRows(owned);
+  await dropAuditRowsOfMonitors(owned);
   return owned.length;
 }
 
 export async function deleteMonitor(orgId: string, id: string): Promise<void> {
   await requireMonitor(orgId, id);
   await deleteMonitors(orgId, [id]);
+}
+
+/** Sets (object) or removes (null) the Slack channel of the selected monitors of this organization. */
+async function setChannelOfMonitors(orgId: string, ids: string[], value: unknown): Promise<number> {
+  const channel = parseChannelInput(value);
+  if (channel === undefined) throw new WmError("กรุณาเลือก Slack channel", 400);
+  if (channel) await assertChannelStorage();
+  const owned = (await prisma.wmMonitor.findMany({ where: { organizationId: orgId, id: { in: ids } }, select: { id: true } })).map((x) => x.id);
+  await setMonitorChannels(owned, channel);
+  return owned.length;
 }
 
 export async function bulkAction(orgId: string, body: Partial<BulkActionBody>): Promise<number> {
@@ -454,6 +492,7 @@ export async function bulkAction(orgId: string, body: Partial<BulkActionBody>): 
   if (body.action === "pause") return pauseMonitors(orgId, ids);
   if (body.action === "resume") return resumeMonitors(orgId, ids);
   if (body.action === "delete") return deleteMonitors(orgId, ids);
+  if (body.action === "channel") return setChannelOfMonitors(orgId, ids, body.slackChannel);
   throw new WmError("การดำเนินการไม่ถูกต้อง", 400);
 }
 
@@ -653,7 +692,8 @@ export async function getSettings(orgId: string): Promise<SettingsDto> {
     }
   }
   return {
-    slackConfigured: !!s?.slackWebhookEnc,
+    slackConfigured: !!s?.slackWebhookEnc || (await hasBotToken(orgId)),
+    slackWebhookConfigured: !!s?.slackWebhookEnc,
     slackWebhookHint: hint,
     defaultIntervalSec: s?.defaultIntervalSec ?? 60,
     defaultTimeoutMs: s?.defaultTimeoutMs ?? 10000,
