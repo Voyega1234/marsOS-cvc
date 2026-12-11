@@ -10,6 +10,7 @@ import { Chip, EmptyState, PageHeader, Panel } from "@/components/ds";
 import { WM_SAMPLES } from "@/lib/website-monitor/samples";
 import type { MaintenanceDto, MonitorsResponse, PersonDto, SettingsDto, SlackChannelDto, SlackStatusDto } from "@/lib/website-monitor/types";
 import { ChannelPicker, SLACK_INVITE_COMMAND } from "./ChannelPicker";
+import CostSection from "./CostSection";
 import { IntervalSelect, TimeoutSelect } from "./MonitorFormDialogs";
 import {
   API, ConfirmDialog, Field, LoadError, LoadingBlock, StorageMissingNotice,
@@ -56,7 +57,7 @@ async function sendTest(body: Record<string, unknown>): Promise<{ error: string 
   }
 }
 
-export default function SettingsClient() {
+export default function SettingsClient({ isAdmin = false }: { isAdmin?: boolean }) {
   const settings = useApiData<{ settings: SettingsDto }>(`${API}/settings`);
 
   const [webhook, setWebhook] = useState("");
@@ -290,6 +291,8 @@ export default function SettingsClient() {
       <PeopleSection />
 
       <MaintenanceSection />
+
+      {isAdmin ? <CostSection /> : null}
 
       <ConfirmDialog
         open={confirmRemove}

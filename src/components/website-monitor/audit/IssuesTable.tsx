@@ -45,7 +45,7 @@ export default function IssuesTable({ monitorId, rules }: { monitorId: string; r
   return (
     <Panel
       title="Issues"
-      subtitle="คลิกที่แถวเพื่อดูวิธีแก้และรายการ URL"
+      subtitle="คลิกที่แถวเพื่อดูสิ่งที่แนะนำให้ทำและรายการ URL"
       actions={
         <Segmented<LevelFilter>
           size="sm"
@@ -112,6 +112,7 @@ export default function IssuesTable({ monitorId, rules }: { monitorId: string; r
                           {open ? <ChevronDown className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <ChevronRight className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}
                           <span>{def?.title ?? r.rule}</span>
                         </button>
+                        {def ? <p className="mt-0.5 pl-[22px] text-xs font-normal text-gray-500">แนะนำให้ทำ: {def.fix}</p> : null}
                       </td>
                       <td className="num font-semibold text-brand-navy">{fmtNum(r.crawled)}</td>
                       <td className="num"><Delta value={r.change} invert /></td>

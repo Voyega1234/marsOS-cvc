@@ -1,5 +1,4 @@
 /** Website Monitor, site audit: the Slack text sent after an audit. Pure. */
-import type { SlackMention } from "../slack";
 import type { AuditMessageInput } from "./audit-model";
 import { AUDIT_RULE_BY_ID } from "./audit-types";
 import { areaLabel, brokenStatusText } from "./labels";
@@ -7,7 +6,6 @@ import {
   MAX_MESSAGE_CHARS,
   MAX_SOURCES_PER_TARGET,
   TEMPLATE_PAGE_THRESHOLD,
-  ownerLine,
   sortTargets,
   type MessageSource,
   type MessageTarget,
@@ -84,7 +82,7 @@ function errorsChange(now: number, prev: number | null): string {
  * The Slack text of one site audit: score and counts, the new problems by rule, the broken links with where to fix them,
  * how many were fixed, and the link to the report. At most MAX_MESSAGE_CHARS: whole lines are cut from the lists only.
  */
-export function auditMessage(input: AuditMessageInput, appUrl: string | null, mentions: SlackMention[] = []): string {
+export function auditMessage(input: AuditMessageInput, appUrl: string | null): string {
   const { monitor } = input;
   const head: string[] = [
     `:mag: *SITE AUDIT* ${esc(monitor.name)} (${esc(monitor.url)})`,
@@ -93,13 +91,7 @@ export function auditMessage(input: AuditMessageInput, appUrl: string | null, me
       `Notices ${input.notices} · ตรวจ ${input.internalUrls} URL`,
   ];
 
-  const newErrors = input.newByRule.some((r) => r.level === "error" && r.count > 0);
   const broken = input.broken && input.broken.targets.length > 0 ? input.broken : null;
-  const hasNewBroken = !!broken && (broken.newCount > 0 || broken.targets.some((t) => t.isNew));
-  if (newErrors || hasNewBroken) {
-    const owner = ownerLine(mentions);
-    if (owner) head.push(owner);
-  }
 
   // Tail: never cut.
   const tail: string[] = [];

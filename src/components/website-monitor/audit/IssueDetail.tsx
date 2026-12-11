@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip, Segmented } from "@/components/ds";
+import { auditGuideOf } from "@/lib/website-monitor/links/audit-guide";
 import { AUDIT_RULE_BY_ID, type AuditIssueListResponse } from "@/lib/website-monitor/links/audit-types";
 import { API, LoadError, LoadingBlock, fmtDate, useApiData } from "../shared";
 import { fmtNum, ScrollTable } from "./audit-shared";
@@ -11,13 +12,14 @@ import { fmtNum, ScrollTable } from "./audit-shared";
 type State = "open" | "resolved";
 
 /**
- * The fix text of one rule and the list of URLs that have the issue (50 per page, open / resolved).
+ * The "what to do" guide of one rule and the list of URLs that have the issue (50 per page, open / resolved).
  * Mount it only while the row is open; it fetches on mount. Give it key={rule}.
  */
 export default function IssueDetail({ monitorId, rule }: { monitorId: string; rule: string }) {
   const [state, setState] = useState<State>("open");
   const [page, setPage] = useState(1);
   const def = AUDIT_RULE_BY_ID[rule];
+  const guide = auditGuideOf(rule);
   const url = `${API}/links/${monitorId}/audit/issues?rule=${encodeURIComponent(rule)}&state=${state}&page=${page}`;
   const list = useApiData<AuditIssueListResponse>(url);
   const data = list.data;
@@ -26,9 +28,20 @@ export default function IssueDetail({ monitorId, rule }: { monitorId: string; ru
   return (
     <div className="space-y-3">
       {def ? (
-        <p className="rounded-2xl bg-brand-mist/60 px-3 py-2 text-sm text-brand-navy">
-          <span className="font-semibold">วิธีแก้ </span>{def.fix}
-        </p>
+        <div className="rounded-2xl border border-brand-blue/30 bg-brand-blue/5 px-4 py-3 text-sm text-brand-navy dark:border-brand-blue/40 dark:bg-brand-blue/10">
+          <p className="text-xs font-semibold uppercase tracking-wide text-brand-blue">แนะนำให้ทำ</p>
+          <p className="mt-1 font-medium">{def.fix}</p>
+          {guide ? (
+            <>
+              <p className="mt-2 text-gray-600">
+                <span className="font-semibold text-brand-navy">ทำไมต้องแก้ </span>{guide.why}
+              </p>
+              <ol className="mt-2 list-decimal space-y-1 pl-5 text-gray-700">
+                {guide.steps.map((step, i) => <li key={i}>{step}</li>)}
+              </ol>
+            </>
+          ) : null}
+        </div>
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2">

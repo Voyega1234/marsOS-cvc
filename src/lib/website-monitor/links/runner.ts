@@ -7,10 +7,11 @@
 import { randomUUID } from "node:crypto";
 import type { Prisma, WmLinkScan, WmMonitor } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { loadMentions } from "../owners";
-import type { SlackMention } from "../slack";
+import { startCostMeter } from "../cost";
+import { closeScanCost, recordScanCost } from "../cost-record";
+import type { SlackBlockTiers } from "../slack";
 import { sqlUtc } from "../util";
-import { classify, isTransient } from "./classify";
+import { RETRY_CLIENT_STATUSES, classify, isTransient } from "./classify";
 import { auditBestEffort, auditHousekeeping, auditStorageKnownMissing, dropAuditPagesOfScan, dropAuditRowsOfMonitors, dropOlderAuditPages, loadAuditSlackData, runAuditPhase, upsertAuditPage } from "./audit-store";
 import { pageRecordOf } from "./audit-map";
 import { extractPageFacts } from "./audit-extract";
@@ -22,6 +23,7 @@ import { extractLinks, type ExtractedLink } from "./extract";
 import { fetchUrl, type LinkFetchOptions, type LinkFetchResult } from "./fetch";
 import { allFixedMessage, brokenLinksMessage, type BrokenLinksReport, type MessageTarget } from "./message";
 import { nextRunAt } from "./schedule";
+import { auditBlockTiers, brokenLinksBlockTiers } from "./slack-blocks";
 import { MAX_SCAN_URLS } from "./types";
 import { MAX_SITEMAP_FILES, SITEMAP_FALLBACK_PATHS, isGzipSitemap, parseSitemap, robotsSitemaps } from "./sitemap";
 import { chunk, linksStorageKnownMissing, noteLinksMissing } from "./store";
@@ -52,6 +54,8 @@ const SEED_SITEMAP_BUDGET_MS = 30_000;
 const VERIFY_GAP_MS = 30_000;
 const HOUSEKEEPING_EVERY_MS = 3600_000;
 const TRANSIENT_ERRORS = ["timeout", "dns", "refused", "reset", "tls", "network"];
+/** The second look goes slower than the crawl: a site that answered 5xx because it was asked too fast gets room to answer. */
+const VERIFY_CONCURRENCY = 2;
 
 export interface LinkRunSummary {
   started: number;
@@ -62,20 +66,19 @@ export interface LinkRunSummary {
 
 export interface LinkRunnerDeps {
   fetch: (url: string, options: LinkFetchOptions) => Promise<LinkFetchResult>;
-  sendSlack: (orgId: string, monitorId: string, text: string) => Promise<{ ok: boolean; error: string | null }>;
-  loadMentions: (monitorIds: string[]) => Promise<Map<string, SlackMention[]>>;
+  /** `tiers` are the table layouts of the message, richest first; `text` is the plain fallback and the notification text. */
+  sendSlack: (orgId: string, monitorId: string, text: string, tiers?: SlackBlockTiers) => Promise<{ ok: boolean; error: string | null }>;
   appUrl: () => string | null;
   verifyGapMs: number;
 }
 
 const defaultDeps: LinkRunnerDeps = {
   fetch: fetchUrl,
-  async sendSlack(orgId, monitorId, text) {
+  async sendSlack(orgId, monitorId, text, tiers) {
     // Loaded on use: the channel module is created by another change of the same feature.
     const { sendToMonitor } = await import("@/lib/website-monitor/slack-channels");
-    return sendToMonitor(orgId, monitorId, text);
+    return sendToMonitor(orgId, monitorId, text, tiers ?? []);
   },
-  loadMentions,
   appUrl: () => process.env.VERCEL_PROJECT_PRODUCTION_URL || null,
   verifyGapMs: VERIFY_GAP_MS,
 };
@@ -93,6 +96,16 @@ async function pool<T>(items: T[], size: number, deadline: number, worker: (item
     }
   });
   await Promise.all(lanes);
+}
+
+/** The table layouts of a message; a failure to build them never costs the message, which then goes out as text. */
+function layoutOrNone(build: () => SlackBlockTiers): SlackBlockTiers {
+  try {
+    return build();
+  } catch (e) {
+    log("could not build the Slack table layout, sending text", e);
+    return [];
+  }
 }
 
 function log(message: string, e?: unknown): void {
@@ -132,6 +145,7 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
     await prisma.wmLinkScan.update({ where: { id: scanId }, data: { status: "FAILED", finishedAt: now, error: reason, claimToken: null, heartbeatAt: now } });
     await deleteWorking(scanId);
     await dropAuditPagesOfScan(scanId);
+    await closeScanCost(scanId);
   }
 
   async function failStaleScans(now: Date): Promise<void> {
@@ -427,22 +441,27 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
     scanId,
     state: "DONE",
     attempts: { lte: 1 },
-    OR: [{ AND: [{ httpStatus: { gte: 500, lt: 600 } }, { error: null }] }, { error: { in: TRANSIENT_ERRORS } }],
+    OR: [
+      { AND: [{ httpStatus: { gte: 500, lt: 600 } }, { error: null }] },
+      { AND: [{ httpStatus: { in: RETRY_CLIENT_STATUSES } }, { error: null }] },
+      { error: { in: TRANSIENT_ERRORS } },
+    ],
   });
 
   /** True when every row that needed a second look has had it. */
-  async function verifyPhase(ctx: Ctx): Promise<boolean> {
+  /** "waiting" = the 30 s gap has not passed and nothing was fetched; "more" = the call ran out of time. */
+  async function verifyPhase(ctx: Ctx): Promise<"done" | "waiting" | "more"> {
     const scanId = ctx.claim.scan.id;
-    if ((await prisma.wmLinkUrl.count({ where: retryWhere(scanId) })) === 0) return true;
+    if ((await prisma.wmLinkUrl.count({ where: retryWhere(scanId) })) === 0) return "done";
     // A row is retried at least 30 s after its first try: the crawl ended when the previous owner last worked on the scan.
-    if (Date.now() - ctx.claim.previousHeartbeat.getTime() < deps.verifyGapMs) return false;
+    if (Date.now() - ctx.claim.previousHeartbeat.getTime() < deps.verifyGapMs) return "waiting";
     while (Date.now() < ctx.deadline && !ctx.lost) {
       const rows = await prisma.wmLinkUrl.findMany({ where: retryWhere(scanId), orderBy: { id: "asc" }, take: BATCH, select: { id: true, url: true, kind: true, internal: true, foundOn: true } });
       if (!rows.length) break;
-      await pool(rows, FETCH_CONCURRENCY, ctx.deadline, (row) => processRow(ctx, row));
+      await pool(rows, VERIFY_CONCURRENCY, ctx.deadline, (row) => processRow(ctx, row));
       await updateCounters(scanId);
     }
-    return (await prisma.wmLinkUrl.count({ where: retryWhere(scanId) })) === 0;
+    return (await prisma.wmLinkUrl.count({ where: retryWhere(scanId) })) === 0 ? "done" : "more";
   }
 
   // -------------------------------------------------------------------------
@@ -576,7 +595,11 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
         const s = u.sourceHash ? rowByHash.get(u.sourceHash) : undefined;
         const sourceRead = !!s && s.kind === "page" && s.state === "DONE" && s.httpStatus === 200 && !s.error;
         const linkGone = sourceRead && !(brokenSet.has(u.targetHash) && refKeys.has(`${u.targetHash}|${u.sourceHash}`));
-        if (targetOk || linkGone) toResolve.push(u.id);
+        // A broken URL that no page linked to (it came from the sitemap or the known list) is taken off the known list,
+        // so a later scan only meets it again when the sitemap or a page still names it. A complete scan that did not
+        // meet it at all means nothing points to it any more.
+        const nothingPointsToIt = !u.sourceHash && !t && !scan.truncated;
+        if (targetOk || linkGone || nothingPointsToIt) toResolve.push(u.id);
       }
       for (const part of chunk(toResolve, 500)) {
         await prisma.wmLinkIssue.updateMany({ where: { id: { in: part }, resolvedAt: null }, data: { resolvedAt: now } });
@@ -589,13 +612,16 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
       select: { urlHash: true, url: true },
     });
     // A URL that pages only load (an image, a script) is not a page to remember.
+    // One pass over the scan's references. The earlier form (NOT IN over a subquery) compared every reference with
+    // every other one: on a real site with 580,000 references it ran for an hour and the scan never finished.
     const linkAreas = Array.from(LINK_AREAS) as string[];
     const resourceOnly = new Set(
       (
         await prisma.$queryRaw<{ h: string }[]>`
-          SELECT DISTINCT "targetHash" AS h FROM "plans_seo_pipeline"."wm_link_refs"
-          WHERE "scanId" = ${scan.id} AND "area" <> ALL(${linkAreas}::text[])
-            AND "targetHash" NOT IN (SELECT "targetHash" FROM "plans_seo_pipeline"."wm_link_refs" WHERE "scanId" = ${scan.id} AND "area" = ANY(${linkAreas}::text[]))`
+          SELECT "targetHash" AS h FROM "plans_seo_pipeline"."wm_link_refs"
+          WHERE "scanId" = ${scan.id}
+          GROUP BY "targetHash"
+          HAVING bool_and("area" <> ALL(${linkAreas}::text[]))`
       ).map((r) => r.h),
     );
     const knownRows = okRows.filter((r) => !resourceOnly.has(r.urlHash));
@@ -645,15 +671,9 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
     if (!ctx.monitor.notify) return;
     const appUrl = deps.appUrl();
     const audit = await loadAuditSlackData(auditScan);
+    // A scan message goes to the site's channel and tags nobody (only the uptime alerts tag the owners).
     let text: string | null = null;
-    let mentions: SlackMention[] = [];
-    if (audit || broken.length > 0) {
-      try {
-        mentions = (await deps.loadMentions([monitorId])).get(monitorId) ?? [];
-      } catch (e) {
-        log("could not load the owners to tag, sending without mentions", e);
-      }
-    }
+    let tiers: SlackBlockTiers = [];
     let report: BrokenLinksReport | null = null;
     if (broken.length > 0) {
       const pages = new Set<string>();
@@ -669,25 +689,25 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
       };
     }
     if (audit) {
-      text = auditMessage(
-        {
-          monitor: { id: monitorId, name: ctx.monitor.name, url: ctx.monitor.url },
-          ...audit,
-          broken: report,
-          truncated: scan.truncated,
-        },
-        appUrl,
-        mentions,
-      );
+      const input = {
+        monitor: { id: monitorId, name: ctx.monitor.name, url: ctx.monitor.url },
+        ...audit,
+        broken: report,
+        truncated: scan.truncated,
+      };
+      text = auditMessage(input, appUrl);
+      tiers = layoutOrNone(() => auditBlockTiers(input, appUrl));
     } else if (report) {
-      text = brokenLinksMessage(report, appUrl, mentions);
+      const r = report;
+      text = brokenLinksMessage(r, appUrl);
+      tiers = layoutOrNone(() => brokenLinksBlockTiers(r, appUrl));
     } else if (previous && previous.brokenTargets > 0) {
       const done = await prisma.wmLinkScan.findUnique({ where: { id: scan.id }, select: { pagesCrawled: true } });
       text = allFixedMessage({ id: monitorId, name: ctx.monitor.name, url: ctx.monitor.url }, done?.pagesCrawled ?? 0, appUrl);
     }
     if (!text) return;
     try {
-      const sent = await deps.sendSlack(scan.organizationId, monitorId, text);
+      const sent = await deps.sendSlack(scan.organizationId, monitorId, text, tiers);
       if (sent.ok) await prisma.wmLinkScan.update({ where: { id: scan.id }, data: { alertedAt: new Date() } });
       else log(`Slack message for a finished scan was not sent: ${sent.error ?? "unknown"}`);
     } catch (e) {
@@ -755,9 +775,19 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
         }
       }
       if (phase === "verify") {
-        const done = await verifyPhase(ctx);
-        if (!done) {
-          // Not enough time has passed, or the call ran out of time: keep the old heartbeat when nothing was done.
+        const verified = await verifyPhase(ctx);
+        if (verified !== "done") {
+          // While waiting, the heartbeat stays where the crawl left it: a caller that comes back every few seconds
+          // (the manual scan loop) would otherwise push the 30 s gap forward for ever.
+          if (verified === "waiting") await release(ctx, ctx.claim.previousHeartbeat);
+          else await release(ctx);
+          return "advanced";
+        }
+        // A page that failed at first and was read on the second look adds the links and files it carries. They are
+        // fetched before the analysis: a URL nobody fetched must never be reported as one that did not answer.
+        // This ends: a row is looked at twice at most, and the number of rows of a scan is capped.
+        if ((await prisma.wmLinkUrl.count({ where: { scanId: scan.id, state: "PENDING" } })) > 0) {
+          await prisma.wmLinkScan.update({ where: { id: scan.id }, data: { phase: "crawl" } });
           await release(ctx);
           return "advanced";
         }
@@ -788,8 +818,9 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
     }
   }
 
-  async function advance(deadline: number): Promise<{ advanced: number; finished: number }> {
+  async function advance(deadline: number): Promise<{ advanced: number; finished: number; worked: { scanId: string; monitorId: string }[] }> {
     const claims = await claimScans();
+    const worked = claims.map((c) => ({ scanId: c.scan.id, monitorId: c.scan.monitorId }));
     let advanced = 0;
     let finished = 0;
     await Promise.all(
@@ -806,7 +837,7 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
         }
       }),
     );
-    return { advanced, finished };
+    return { advanced, finished, worked };
   }
 
   // -------------------------------------------------------------------------
@@ -843,16 +874,21 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
     const t0 = Date.now();
     const summary: LinkRunSummary = { started: 0, advanced: 0, finished: 0, ms: 0 };
     if (linksStorageKnownMissing()) return summary;
+    const meter = startCostMeter();
+    let worked: { scanId: string; monitorId: string }[] = [];
     try {
       await failStaleScans(now);
       summary.started = await startDueScans(now);
       const r = await advance(t0 + CALL_BUDGET_MS);
       summary.advanced = r.advanced;
       summary.finished = r.finished;
+      worked = r.worked;
       await housekeeping(now);
     } catch (e) {
       if (!noteLinksMissing(e)) log("cron run failed", e);
     }
+    // The function time of this call, shared by the scans it worked on (AI Cost page). Never throws.
+    await recordScanCost(worked, { ...meter.stop(), invocations: 1 });
     summary.ms = Date.now() - t0;
     return summary;
   }
@@ -867,7 +903,10 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
     try {
       do {
         const t0 = Date.now();
-        await advance(t0 + CALL_BUDGET_MS);
+        const meter = startCostMeter();
+        const r = await advance(t0 + CALL_BUDGET_MS);
+        // A manual scan runs inside the request that started it: its time counts, its invocation is not a cron call.
+        await recordScanCost(r.worked, { ...meter.stop(), invocations: 0 });
         if (!options.loop) return;
         if ((await prisma.wmLinkScan.count({ where: { status: "RUNNING" } })) === 0) return;
         await sleep(3000);

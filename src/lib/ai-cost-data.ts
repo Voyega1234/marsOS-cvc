@@ -9,6 +9,7 @@ import {
   AI_COST_PAGE_SIZE, hasActiveAiCostFilters, type AiCostFilters, type AiCostSort,
 } from "@/lib/ai-cost-filters";
 import { UPLOAD_ARTICLE_JOB_INPUT_PREFIX, uaClientIdFromJobInput } from "@/lib/upload-article/ai-job-source";
+import { WM_JOB_INPUT_PREFIX, wmMonitorIdFromJobInput } from "@/lib/website-monitor/cost";
 
 /**
  * ข้อมูลหน้า Settings → AI Cost (แบบแยกละเอียด)
@@ -101,11 +102,17 @@ function prismaWhere(orgId: string, createdAt: DateBound, f: AiCostFilters, type
   if (f.source) {
     if (f.source === "none") {
       // NOT(... startsWith) ทิ้งแถวที่ input เป็น NULL (SQL three-valued logic) จึงต้องรับ input: null ด้วย
-      and.push({ projectId: null }, { OR: [{ input: null }, { NOT: { input: { startsWith: UPLOAD_ARTICLE_JOB_INPUT_PREFIX } } }] });
+      and.push(
+        { projectId: null },
+        { OR: [{ input: null }, { NOT: { input: { startsWith: UPLOAD_ARTICLE_JOB_INPUT_PREFIX } } }] },
+        { OR: [{ input: null }, { NOT: { input: { startsWith: WM_JOB_INPUT_PREFIX } } }] },
+      );
     } else if (f.source.startsWith("p:")) {
       and.push({ projectId: f.source.slice(2) });
     } else if (f.source.startsWith("ua:")) {
       and.push({ projectId: null }, { input: UPLOAD_ARTICLE_JOB_INPUT_PREFIX + f.source.slice(3) });
+    } else if (f.source.startsWith("wm:")) {
+      and.push({ projectId: null }, { input: WM_JOB_INPUT_PREFIX + f.source.slice(3) });
     }
   }
   return { organizationId: orgId, ...(createdAt ? { createdAt } : {}), ...(and.length ? { AND: and } : {}) };
@@ -124,11 +131,13 @@ function sqlWhere(orgId: string, createdAt: DateBound, f: AiCostFilters, types: 
   if (f.status === "ok") p.push(Prisma.sql`"status" IN (${Prisma.join(OK_STATUSES)})`);
   if (f.source) {
     if (f.source === "none") {
-      p.push(Prisma.sql`"projectId" IS NULL`, Prisma.sql`("input" IS NULL OR "input" NOT LIKE 'upload-article:%')`);
+      p.push(Prisma.sql`"projectId" IS NULL`, Prisma.sql`("input" IS NULL OR ("input" NOT LIKE 'upload-article:%' AND "input" NOT LIKE 'website-monitor:%'))`);
     } else if (f.source.startsWith("p:")) {
       p.push(Prisma.sql`"projectId" = ${f.source.slice(2)}`);
     } else if (f.source.startsWith("ua:")) {
       p.push(Prisma.sql`"projectId" IS NULL`, Prisma.sql`"input" = ${UPLOAD_ARTICLE_JOB_INPUT_PREFIX + f.source.slice(3)}`);
+    } else if (f.source.startsWith("wm:")) {
+      p.push(Prisma.sql`"projectId" IS NULL`, Prisma.sql`"input" = ${WM_JOB_INPUT_PREFIX + f.source.slice(3)}`);
     }
   }
   return Prisma.join(p, " AND ");
@@ -149,11 +158,12 @@ async function loadGroups(where: Prisma.AIJobWhereInput, wsql: Prisma.Sql): Prom
     prisma.aIJob.groupBy({ by: ["jobType", "status"], where, _count: { id: true }, _sum: SUMS }),
     prisma.aIJob.groupBy({ by: ["modelName", "status"], where, _count: { id: true }, _sum: SUMS }),
     prisma.aIJob.groupBy({ by: ["createdById", "status"], where, _count: { id: true }, _sum: SUMS }),
-    // ที่มา = Project (p:) / ลูกค้า Upload Article ที่เก็บใน input (ua:) / ไม่ผูก (none) — ใช้ raw เพราะ key มาจากสองคอลัมน์
+    // ที่มา = Project (p:) / ลูกค้า Upload Article ที่เก็บใน input (ua:) / เว็บของ Website Monitor ที่เก็บใน input (wm:) / ไม่ผูก (none) — ใช้ raw เพราะ key มาจากสองคอลัมน์
     prisma.$queryRaw<Array<{ key: string; status: string; calls: number; est: number; ext: number; tokens: number }>>`
       SELECT
         CASE WHEN "projectId" IS NOT NULL THEN 'p:' || "projectId"
              WHEN "input" LIKE 'upload-article:%' THEN 'ua:' || substring("input" from 16)
+             WHEN "input" LIKE 'website-monitor:%' THEN 'wm:' || substring("input" from 17)
              ELSE 'none' END AS key,
         "status",
         COUNT(*)::int AS calls,
@@ -174,19 +184,22 @@ async function loadGroups(where: Prisma.AIJobWhereInput, wsql: Prisma.Sql): Prom
 
 // ── names ────────────────────────────────────────────────────────────────────
 
-interface Names { project: Map<string, string>; upload: Map<string, string>; user: Map<string, string> }
+interface Names { project: Map<string, string>; upload: Map<string, string>; monitor: Map<string, string>; user: Map<string, string> }
 
 async function resolveNames(orgId: string, sourceKeys: string[], userIds: string[]): Promise<Names> {
   const projectIds = sourceKeys.filter((k) => k.startsWith("p:")).map((k) => k.slice(2));
   const uploadIds = sourceKeys.filter((k) => k.startsWith("ua:") && k.length > 3).map((k) => k.slice(3));
-  const [projects, uploads, users] = await Promise.all([
+  const monitorIds = sourceKeys.filter((k) => k.startsWith("wm:") && k.length > 3).map((k) => k.slice(3));
+  const [projects, uploads, monitors, users] = await Promise.all([
     projectIds.length ? prisma.project.findMany({ where: { id: { in: projectIds }, organizationId: orgId }, select: { id: true, name: true, clientName: true } }) : Promise.resolve([]),
     uploadIds.length ? prisma.uploadClient.findMany({ where: { id: { in: uploadIds }, organizationId: orgId }, select: { id: true, name: true } }) : Promise.resolve([]),
+    monitorIds.length ? prisma.wmMonitor.findMany({ where: { id: { in: monitorIds }, organizationId: orgId }, select: { id: true, name: true } }) : Promise.resolve([]),
     userIds.length ? prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, email: true } }) : Promise.resolve([]),
   ]);
   return {
     project: new Map(projects.map((p) => [p.id, p.clientName ?? p.name])),
     upload: new Map(uploads.map((c) => [c.id, c.name])),
+    monitor: new Map(monitors.map((m) => [m.id, m.name])),
     user: new Map(users.map((u) => [u.id, u.name || u.email])),
   };
 }
@@ -198,6 +211,7 @@ function sourceLabel(key: string, names: Names): { label: string; sub?: string }
     const id = key.slice(3);
     return { label: id ? names.upload.get(id) ?? "ลูกค้าที่ถูกลบ" : "ไม่ระบุลูกค้า (log ก่อนอัปเดต)", sub: "Upload Article" };
   }
+  if (key.startsWith("wm:")) return { label: names.monitor.get(key.slice(3)) ?? "เว็บที่ถูกลบ", sub: "Website Monitor" };
   return { label: key };
 }
 
@@ -381,7 +395,13 @@ async function loadJobRows(orgId: string, where: Prisma.AIJobWhereInput, wsql: P
   }
   return rows.map((r) => ({
     ...r,
-    sourceKey: r.projectId ? `p:${r.projectId}` : r.input?.startsWith(UPLOAD_ARTICLE_JOB_INPUT_PREFIX) ? `ua:${uaClientIdFromJobInput(r.input) ?? ""}` : "none",
+    sourceKey: r.projectId
+      ? `p:${r.projectId}`
+      : r.input?.startsWith(UPLOAD_ARTICLE_JOB_INPUT_PREFIX)
+        ? `ua:${uaClientIdFromJobInput(r.input) ?? ""}`
+        : wmMonitorIdFromJobInput(r.input)
+          ? `wm:${wmMonitorIdFromJobInput(r.input)}`
+          : "none",
   }));
 }
 

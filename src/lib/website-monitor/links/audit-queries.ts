@@ -2,7 +2,7 @@
 import type { WmAuditRun } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { WmError, isMissingStorage } from "../util";
-import { toCsv, type CsvValue } from "./audit-csv";
+import { ISSUES_CSV_HEADER, issueCsvRow, toCsv, type CsvValue } from "./audit-csv";
 import { parseStoredFacts } from "./audit-map";
 import {
   AUDIT_EXPORT_TYPES,
@@ -153,8 +153,8 @@ export async function buildAuditExport(orgId: string, monitorId: string, type: A
     });
     const order = { error: 0, warning: 1, notice: 2 } as Record<string, number>;
     issues.sort((a, b) => (order[a.level] ?? 3) - (order[b.level] ?? 3));
-    const rows: CsvValue[][] = issues.map((i) => [i.level, i.rule, AUDIT_RULE_BY_ID[i.rule]?.title ?? i.rule, i.url, i.detail, i.firstSeenAt.toISOString()]);
-    return { filename, body: toCsv(["level", "rule id", "rule title", "url", "detail", "first seen"], rows) };
+    const rows: CsvValue[][] = issues.map(issueCsvRow);
+    return { filename, body: toCsv(ISSUES_CSV_HEADER, rows) };
   }
 
   if (type === "broken-links") {

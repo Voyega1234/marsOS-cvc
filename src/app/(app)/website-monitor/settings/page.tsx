@@ -8,5 +8,5 @@ export const dynamic = "force-dynamic";
 export default async function WebsiteMonitorSettingsPage() {
   const session = await getSession();
   if (!session || !canUseWebsiteMonitor(session.user.role)) redirect("/");
-  return <SettingsClient />;
+  return <SettingsClient isAdmin={session.user.role === "ADMIN"} />;
 }

@@ -12,7 +12,7 @@ export async function GET(req: Request) {
     const refresh = new URL(req.url).searchParams.get("refresh") === "1";
     const r = await listWorkspaceChannels(ctx.orgId, refresh);
     if (!r.ok) return NextResponse.json({ error: r.error, noToken: r.noToken }, { status: r.noToken ? 400 : 502 });
-    return NextResponse.json({ channels: r.channels });
+    return NextResponse.json({ channels: r.channels, truncated: r.truncated });
   } catch (e) {
     return serverError(e);
   }

@@ -7,16 +7,20 @@ export function isSlackWebhook(url: string): boolean {
   return typeof url === "string" && url.startsWith("https://hooks.slack.com/") && url.length > "https://hooks.slack.com/".length;
 }
 
-export async function postSlack(
-  url: string,
-  text: string,
-): Promise<{ ok: boolean; status: number | null; error: string | null }> {
-  if (!isSlackWebhook(url)) return { ok: false, status: null, error: "Not a Slack webhook URL" };
+/** One Slack Block Kit block. */
+export type SlackBlock = Record<string, unknown>;
+/**
+ * The layouts of one message, richest first. Each is tried in turn and the plain text is the last resort, so a
+ * workspace or an app that does not accept a block type still gets the message.
+ */
+export type SlackBlockTiers = SlackBlock[][];
+
+async function postWebhookBody(url: string, body: unknown): Promise<{ ok: boolean; status: number | null; error: string | null }> {
   try {
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
       redirect: "error",
     });
@@ -26,6 +30,25 @@ export async function postSlack(
     const name = (e as { name?: string } | null)?.name;
     return { ok: false, status: null, error: name === "TimeoutError" ? "Slack did not answer within 8 seconds" : "Could not reach Slack" };
   }
+}
+
+/**
+ * Posts to an incoming webhook. With `tiers`, each layout is tried in turn: Slack answers HTTP 400 for blocks it does
+ * not accept, and then the next simpler layout is sent; the last try is the plain text.
+ */
+export async function postSlack(
+  url: string,
+  text: string,
+  tiers: SlackBlockTiers = [],
+): Promise<{ ok: boolean; status: number | null; error: string | null }> {
+  if (!isSlackWebhook(url)) return { ok: false, status: null, error: "Not a Slack webhook URL" };
+  for (let i = 0; i < tiers.length; i++) {
+    if (!tiers[i].length) continue;
+    const r = await postWebhookBody(url, { text, blocks: tiers[i] });
+    if (r.ok || r.status !== 400) return r;
+    console.warn(`[website-monitor] Slack webhook refused message layout ${i + 1} of ${tiers.length} (HTTP 400); trying a simpler one`);
+  }
+  return postWebhookBody(url, { text });
 }
 
 // ---------------------------------------------------------------------------
@@ -137,44 +160,134 @@ export interface SlackChannelInfo {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Public and private channels the bot can see, sorted by name (up to 15 pages of 200). error is Thai. */
-export async function slackListChannels(token: string): Promise<{ ok: boolean; channels: SlackChannelInfo[]; error: string | null }> {
-  const channels: SlackChannelInfo[] = [];
+const CHANNEL_TYPES = "public_channel,private_channel";
+/** users.conversations: the bot's own channels, 200 per page. */
+const MEMBER_MAX_PAGES = 10;
+/** conversations.list: every channel of the workspace, 999 per page (Slack: "an integer under 1000"). */
+const LIST_PAGE_SIZE = "999";
+const LIST_MAX_PAGES = 20;
+/** Both listings together stop after this long, so the route answers well inside the function limit. */
+const LIST_BUDGET_MS = 20_000;
+
+/**
+ * Reads one paged Slack channel listing into `into`. complete = the last page was reached.
+ * Slack filters archived channels out after cutting a page, so a page can be short or empty and still have a next cursor.
+ */
+async function collectChannelPages(
+  token: string,
+  method: "users.conversations" | "conversations.list",
+  pageSize: string,
+  maxPages: number,
+  deadline: number,
+  botIsMember: boolean,
+  into: Map<string, SlackChannelInfo>,
+): Promise<{ ok: boolean; code: string | null; complete: boolean }> {
   let cursor = "";
-  for (let page = 0; page < 15; page++) {
-    const params = new URLSearchParams({ types: "public_channel,private_channel", exclude_archived: "true", limit: "200" });
+  for (let page = 0; page < maxPages; page++) {
+    if (Date.now() > deadline) return { ok: true, code: null, complete: false };
+    const params = new URLSearchParams({ types: CHANNEL_TYPES, exclude_archived: "true", limit: pageSize });
     if (cursor) params.set("cursor", cursor);
-    const url = `${SLACK_API}/conversations.list?${params.toString()}`;
+    const url = `${SLACK_API}/${method}?${params.toString()}`;
     let r = await slackApi(token, url, { method: "GET" });
     if (r.status === 429) {
       await sleep(Math.min(Math.max(r.retryAfter, 0), 3) * 1000);
       r = await slackApi(token, url, { method: "GET" });
     }
-    if (r.data?.ok !== true) return { ok: false, channels: [], error: slackErrorThai(slackCodeOf(r)) };
+    if (r.data?.ok !== true) return { ok: false, code: slackCodeOf(r), complete: false };
     const list = Array.isArray(r.data.channels) ? (r.data.channels as unknown[]) : [];
     for (const c of list) {
       const o = c as { id?: unknown; name?: unknown; is_private?: unknown; is_member?: unknown; is_archived?: unknown } | null;
       if (!o || typeof o.id !== "string" || typeof o.name !== "string" || o.is_archived === true) continue;
-      channels.push({ id: o.id, name: o.name, isPrivate: o.is_private === true, isMember: o.is_member === true });
+      const before = into.get(o.id);
+      into.set(o.id, {
+        id: o.id,
+        name: o.name,
+        isPrivate: o.is_private === true,
+        isMember: botIsMember || o.is_member === true || before?.isMember === true,
+      });
     }
     const meta = r.data.response_metadata as { next_cursor?: unknown } | null | undefined;
     cursor = meta && typeof meta.next_cursor === "string" ? meta.next_cursor : "";
-    if (!cursor) break;
+    if (!cursor) return { ok: true, code: null, complete: true };
   }
-  channels.sort((a, b) => a.name.localeCompare(b.name));
-  return { ok: true, channels, error: null };
+  return { ok: true, code: null, complete: false };
 }
 
-/** Posts a message to a channel with the bot token (chat.postMessage). code = Slack's error code; error is Thai. */
+/**
+ * Public and private channels the bot can see, sorted by name. error is Thai.
+ * The bot's own channels are read first (users.conversations), so a channel the bot was invited to is always in the
+ * list, even in a workspace with more channels than the full listing (conversations.list) gets through.
+ * truncated = the full listing did not reach its end, so a public channel the bot is not in may be missing.
+ */
+export async function slackListChannels(
+  token: string,
+): Promise<{ ok: boolean; channels: SlackChannelInfo[]; error: string | null; truncated: boolean }> {
+  const found = new Map<string, SlackChannelInfo>();
+  const deadline = Date.now() + LIST_BUDGET_MS;
+  const mine = await collectChannelPages(token, "users.conversations", "200", MEMBER_MAX_PAGES, deadline, true, found);
+  const all = await collectChannelPages(token, "conversations.list", LIST_PAGE_SIZE, LIST_MAX_PAGES, deadline, false, found);
+  if (!mine.ok && !all.ok) return { ok: false, channels: [], error: slackErrorThai(all.code ?? mine.code), truncated: false };
+  const channels: SlackChannelInfo[] = [];
+  found.forEach((c) => channels.push(c));
+  channels.sort((a, b) => a.name.localeCompare(b.name));
+  return { ok: true, channels, error: null, truncated: !(all.ok && all.complete) };
+}
+
+/**
+ * Slack error codes that mean the message cannot be delivered whatever its layout is (the token, the channel or the
+ * connection). Any other error on a message with blocks is taken as "this layout is not accepted".
+ */
+const DELIVERY_FAILURE_CODES = new Set([
+  "timeout",
+  "network",
+  "ratelimited",
+  "channel_not_found",
+  "not_in_channel",
+  "is_archived",
+  "invalid_auth",
+  "not_authed",
+  "token_revoked",
+  "token_expired",
+  "account_inactive",
+  "missing_scope",
+  "no_permission",
+  "restricted_action",
+  "access_denied",
+  "ekm_access_denied",
+  "team_access_not_granted",
+  "fatal_error",
+  "internal_error",
+  "service_unavailable",
+  "request_timeout",
+]);
+
+/** False when sending the same message with a simpler layout cannot help. */
+export function isLayoutRefusal(code: string | null): boolean {
+  if (!code) return false;
+  if (DELIVERY_FAILURE_CODES.has(code)) return false;
+  return !/^http_5\d\d$/.test(code);
+}
+
+/**
+ * Posts a message to a channel with the bot token (chat.postMessage). code = Slack's error code; error is Thai.
+ * With `tiers`, each layout is tried in turn and the plain text last; `text` is also what notifications show.
+ */
 export async function slackPostMessage(
   token: string,
   channelId: string,
   text: string,
+  tiers: SlackBlockTiers = [],
 ): Promise<{ ok: boolean; error: string | null; code: string | null }> {
-  const r = await slackApi(token, `${SLACK_API}/chat.postMessage`, {
-    method: "POST",
-    json: { channel: channelId, text, unfurl_links: false, unfurl_media: false },
-  });
+  const base = { channel: channelId, text, unfurl_links: false, unfurl_media: false };
+  for (let i = 0; i < tiers.length; i++) {
+    if (!tiers[i].length) continue;
+    const r = await slackApi(token, `${SLACK_API}/chat.postMessage`, { method: "POST", json: { ...base, blocks: tiers[i] } });
+    if (r.data?.ok === true) return { ok: true, error: null, code: null };
+    const code = slackCodeOf(r);
+    if (!isLayoutRefusal(code)) return { ok: false, error: slackErrorThai(code), code };
+    console.warn(`[website-monitor] Slack refused message layout ${i + 1} of ${tiers.length} (${code}); trying a simpler one`);
+  }
+  const r = await slackApi(token, `${SLACK_API}/chat.postMessage`, { method: "POST", json: base });
   if (r.data?.ok === true) return { ok: true, error: null, code: null };
   const code = slackCodeOf(r);
   return { ok: false, error: slackErrorThai(code), code };

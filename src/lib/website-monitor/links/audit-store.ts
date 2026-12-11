@@ -129,12 +129,16 @@ function resolveHome(home: string, pageByHash: Map<string, AuditPageRow>): strin
   return hash;
 }
 
+/**
+ * The URLs this scan actually fetched. A row that was never fetched has no status and no error, which the rules would
+ * read as "did not answer" and report as broken on every page that links to it: it is left out instead.
+ */
 async function loadLinkUrls(scanId: string): Promise<(LinkUrlRow & { internal: boolean })[]> {
   const out: (LinkUrlRow & { internal: boolean })[] = [];
   let cursor: bigint | undefined;
   for (;;) {
     const rows = await prisma.wmLinkUrl.findMany({
-      where: { scanId },
+      where: { scanId, state: "DONE" },
       orderBy: { id: "asc" },
       take: READ_PAGE,
       ...(cursor !== undefined ? { cursor: { id: cursor }, skip: 1 } : {}),

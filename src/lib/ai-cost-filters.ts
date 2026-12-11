@@ -14,7 +14,7 @@ export interface AiCostFilters {
   module?: string;
   type?: string;
   model?: string;
-  /** p:<projectId> | ua:<uploadClientId> | none */
+  /** p:<projectId> | ua:<uploadClientId> | wm:<monitorId> | none */
   source?: string;
   user?: string;
   status?: AiCostStatusFilter;
@@ -40,7 +40,7 @@ export function parseAiCostFilters(sp: AiCostSearchParams): AiCostFilters {
   const model = first(sp?.model);
   if (isSafeText(model)) f.model = model;
   const source = first(sp?.source);
-  if (source === "none" || (source.startsWith("p:") && source.length > 2 && SAFE_ID.test(source.slice(2))) || (source.startsWith("ua:") && SAFE_ID.test(source.slice(3)))) {
+  if (source === "none" || (source.startsWith("p:") && source.length > 2 && SAFE_ID.test(source.slice(2))) || (source.startsWith("ua:") && SAFE_ID.test(source.slice(3))) || (source.startsWith("wm:") && source.length > 3 && SAFE_ID.test(source.slice(3)))) {
     f.source = source;
   }
   const user = first(sp?.user);

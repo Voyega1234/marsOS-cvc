@@ -4,7 +4,7 @@ import { classify, isNotFound, isTransient } from "./classify";
 
 test("404, 410 and other 4xx are broken, except 401/403/429", () => {
   for (const s of [404, 410, 400, 405, 451]) assert.equal(classify(s, null), "broken", String(s));
-  for (const s of [401, 403, 429]) assert.equal(classify(s, null), "blocked", String(s));
+  for (const s of [401, 403, 406, 429]) assert.equal(classify(s, null), "blocked", String(s));
 });
 
 test("5xx and network failures are broken", () => {
@@ -20,8 +20,11 @@ test("2xx, 3xx, bot challenges, private addresses and odd statuses are not repor
   assert.equal(classify(999, null), "blocked");
 });
 
-test("only 5xx and network failures are retried", () => {
+test("only 5xx, 408 / 425 and network failures are retried", () => {
   assert.equal(isTransient(503, null), true);
+  assert.equal(isTransient(408, null), true);
+  assert.equal(isTransient(425, null), true);
+  assert.equal(isTransient(400, null), false);
   assert.equal(isTransient(null, "timeout"), true);
   assert.equal(isTransient(404, null), false);
   assert.equal(isTransient(200, null), false);

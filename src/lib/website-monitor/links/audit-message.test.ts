@@ -51,19 +51,18 @@ function input(over: Partial<AuditMessageInput> = {}): AuditMessageInput {
   };
 }
 
-test("full form: header, owner line, new problems, broken links, fixed count and report link", () => {
-  const text = auditMessage(input(), "https://mars.example.com", [{ memberId: "U012ABCDEF", name: "กิ๊ก" }]);
+test("full form: header, new problems, broken links, fixed count and report link", () => {
+  const text = auditMessage(input(), "https://mars.example.com");
   const lines = text.split("\n");
   assert.equal(lines[0], ":mag: *SITE AUDIT* Shop &lt;A&amp;B&gt; (https://example.com)");
   assert.equal(lines[1], "Health score *87* (ขึ้น 2) · Errors 12 (เพิ่ม 3) · Warnings 40 · Notices 8 · ตรวจ 512 URL");
-  assert.equal(lines[2], "<@U012ABCDEF> พี่กิ๊กครับ");
-  assert.equal(lines[3], "");
-  assert.equal(lines[4], "*ปัญหาใหม่รอบนี้*");
-  assert.equal(lines[5], ":red_circle: ไม่มี title หรือ title ว่าง: 3 URL");
-  assert.equal(lines[6], "    <https://example.com/a|/a>");
-  assert.equal(lines[7], "    <https://example.com/b?x=1|/b?x=1>");
-  assert.equal(lines[8], "    <https://example.com/c|/c>");
-  assert.equal(lines[9], ":large_orange_circle: ไม่มี meta description: 5 URL");
+  assert.equal(lines[2], "");
+  assert.equal(lines[3], "*ปัญหาใหม่รอบนี้*");
+  assert.equal(lines[4], ":red_circle: ไม่มี title หรือ title ว่าง: 3 URL");
+  assert.equal(lines[5], "    <https://example.com/a|/a>");
+  assert.equal(lines[6], "    <https://example.com/b?x=1|/b?x=1>");
+  assert.equal(lines[7], "    <https://example.com/c|/c>");
+  assert.equal(lines[8], ":large_orange_circle: ไม่มี meta description: 5 URL");
   assert.ok(text.includes("*ลิงก์เสีย (ต้องแก้ที่หน้าไหน)*"));
   assert.ok(text.includes("1. `404` <https://example.com/gone>  [ใหม่]"));
   assert.ok(text.includes('    ต้องแก้ที่: <https://example.com/blog/post-1|/blog/post-1> ข้อความลิงก์ "Read more" (เนื้อหา)'));
@@ -87,14 +86,10 @@ test("score and error change texts", () => {
   assert.match(line({ errors: 9, previousErrors: null }), /Errors 9 · /);
 });
 
-test("owner line only when there is a new error issue or a new broken link", () => {
-  const mention = [{ memberId: "U012ABCDEF", name: "กิ๊ก" }];
-  const none = input({ newByRule: [rule({ rule: "description_missing", level: "warning" })], broken: brokenReport([target({ isNew: false })]) });
-  assert.ok(!auditMessage(none, null, mention).includes("<@U012ABCDEF>"));
-  const newBroken = input({ newByRule: [], broken: brokenReport([target({ isNew: true })]) });
-  assert.ok(auditMessage(newBroken, null, mention).includes("<@U012ABCDEF>"));
-  assert.ok(auditMessage(input({ broken: null }), null, mention).includes("<@U012ABCDEF>"));
-  assert.ok(!auditMessage(input(), null, []).includes("<@"));
+test("the message never tags anyone", () => {
+  assert.ok(!auditMessage(input(), "https://mars.example.com").includes("<@"));
+  assert.ok(!auditMessage(input({ broken: null }), null).includes("<@"));
+  assert.ok(!auditMessage(input({ newByRule: [], broken: brokenReport([target({ isNew: true })]) }), null).includes("<@"));
 });
 
 test("short form: nothing new and errors still open", () => {

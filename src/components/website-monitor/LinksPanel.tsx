@@ -7,18 +7,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Chip, EmptyState, Panel, UnderlineTabs } from "@/components/ds";
-import { WEEKDAY_TH, areaLabel, brokenStatusText, hourLabel, phaseLabel, scheduleLabel } from "@/lib/website-monitor/links/labels";
+import { WEEKDAY_TH, areaLabel, brokenAdvice, brokenStatusText, hourLabel, scheduleLabel } from "@/lib/website-monitor/links/labels";
 import { LINKS_SQL_FILE } from "@/lib/website-monitor/links/store";
 import {
   DEFAULT_LIMITED_PAGES, MAX_MAX_PAGES, MAX_SCAN_URLS, MIN_MAX_PAGES, NO_PAGE_LIMIT,
   type BrokenTargetDto, type LinkConfigDto, type LinksMonitorResponse, type LinkScanDto,
 } from "@/lib/website-monitor/links/types";
 import { API, LoadError, LoadingBlock, api, errMsg, fmtDateTime, selectCls, useApiData } from "./shared";
+import ScanProgress from "./ScanProgress";
 
 type Tab = "open" | "fixed";
 
 /** The cost note the owner asked for: this layer uses no AI and no paid API. */
-export const LINKS_COST_NOTE = "ไม่ใช้ AI ไม่มีค่า API สแกนตามรอบที่ตั้งเท่านั้น";
+export const LINKS_COST_NOTE = "ไม่ใช้ AI ไม่มีค่า API มีเฉพาะค่าเวลาทำงานของเซิร์ฟเวอร์ (ดูได้ที่ Settings และหน้า AI Cost)";
 
 /** Plain-text copy of a list, ready to paste into a chat or a ticket. */
 export function issuesAsText(siteName: string, issues: BrokenTargetDto[]): string {
@@ -36,13 +37,7 @@ function StatusLine({ scan, config }: { scan: LinkScanDto | null; config: LinkCo
     return <p className="text-sm text-gray-500">ยังไม่เคยสแกนเว็บนี้{config.enabled && config.nextRunAt ? ` · รอบถัดไป ${fmtDateTime(config.nextRunAt)}` : ""}</p>;
   }
   if (scan.status === "RUNNING") {
-    return (
-      <p className="flex flex-wrap items-center gap-2 text-sm text-brand-navy">
-        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-        <span>กำลังสแกน: {phaseLabel(scan.phase)}</span>
-        <span className="text-gray-500">ตรวจแล้ว {scan.pagesCrawled} หน้า, {scan.urlsChecked} URL (เริ่ม {fmtDateTime(scan.startedAt)})</span>
-      </p>
-    );
+    return <ScanProgress scan={scan} variant="full" />;
   }
   if (scan.status === "FAILED") {
     return (
@@ -288,6 +283,7 @@ export default function LinksPanel({ monitorId }: { monitorId: string }) {
                         <td className="py-2 text-gray-400">{isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</td>
                         <td className="max-w-[360px] break-all py-2 pr-3 text-brand-navy">
                           {t.targetUrl} {t.isNew ? <Chip tone="info" className="ml-1">ใหม่</Chip> : null}
+                          <span className="mt-0.5 block text-xs text-gray-500">แนะนำให้ทำ: {brokenAdvice(t.httpStatus, t.error)}</span>
                         </td>
                         <td className="py-2 pr-3"><Chip tone="bad">{brokenStatusText(t.httpStatus, t.error)}</Chip></td>
                         <td className="py-2 pr-3 text-right tabular-nums">{t.inlinkCount}</td>

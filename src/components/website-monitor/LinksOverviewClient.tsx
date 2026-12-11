@@ -6,10 +6,11 @@ import { useRouter } from "next/navigation";
 import { ScanSearch } from "lucide-react";
 import { Chip, EmptyState, PageHeader, Panel, SearchPill } from "@/components/ds";
 import { HEALTH_BAND_LABEL, healthBand, type AuditOverviewFields } from "@/lib/website-monitor/links/audit-types";
-import { phaseLabel, scheduleLabel } from "@/lib/website-monitor/links/labels";
+import { scheduleLabel } from "@/lib/website-monitor/links/labels";
 import type { LinksOverviewResponse, LinksOverviewRow } from "@/lib/website-monitor/links/types";
 import { AuditStorageNotice, BAND_TONE, Delta, ScrollTable, fmtNum } from "./audit/audit-shared";
 import { API, LoadError, LoadingBlock, fmtDateTime, selectCls, useApiData } from "./shared";
+import ScanProgress from "./ScanProgress";
 
 type Row = LinksOverviewRow & Partial<AuditOverviewFields>;
 type SortKey = "health-asc" | "health-desc" | "errors" | "name";
@@ -45,7 +46,7 @@ function sortRows(list: Row[], key: SortKey): Row[] {
 function ScanStatus({ r }: { r: Row }) {
   const s = r.latestScan;
   if (!s) return <Chip tone="muted">ยังไม่เคยสแกน</Chip>;
-  if (s.status === "RUNNING") return <Chip tone="info" dot>กำลังสแกน · {phaseLabel(s.phase)}</Chip>;
+  if (s.status === "RUNNING") return <ScanProgress scan={s} variant="compact" />;
   if (s.status === "FAILED") return <Chip tone="bad" title={s.error ?? undefined}>ล้มเหลว</Chip>;
   return <Chip tone="ok">เสร็จแล้ว</Chip>;
 }

@@ -26,6 +26,7 @@ export function ChannelPicker({ id, value, onChange, allowDefault = false, defau
   disabled?: boolean;
 }) {
   const [channels, setChannels] = useState<SlackChannelOption[] | null>(null);
+  const [truncated, setTruncated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ message: string; noToken: boolean } | null>(null);
   const [filter, setFilter] = useState("");
@@ -35,9 +36,10 @@ export function ChannelPicker({ id, value, onChange, allowDefault = false, defau
     const mine = ++seq.current;
     setLoading(true);
     try {
-      const r = await api<{ channels: SlackChannelOption[] }>(`${API}/slack/channels${refresh ? "?refresh=1" : ""}`);
+      const r = await api<{ channels: SlackChannelOption[]; truncated?: boolean }>(`${API}/slack/channels${refresh ? "?refresh=1" : ""}`);
       if (mine !== seq.current) return;
       setChannels(r.channels);
+      setTruncated(r.truncated === true);
       setError(null);
     } catch (e) {
       if (mine !== seq.current) return;
@@ -139,14 +141,21 @@ export function ChannelPicker({ id, value, onChange, allowDefault = false, defau
           <p className="px-3 py-2 text-xs text-gray-500">
             {channels.length === 0
               ? "ไม่พบ channel ที่บอทมองเห็น ถ้าเป็น private channel ให้ทำตามขั้นตอนด้านล่างก่อน"
-              : "ไม่พบ channel ที่ตรงกับคำค้น"}
+              : "ไม่พบ channel ที่ตรงกับคำค้น ถ้าเพิ่งเชิญบอทเข้า channel ให้กดปุ่มโหลดรายชื่อใหม่ข้างช่องค้นหา"}
           </p>
         ) : null}
       </div>
 
+      {truncated ? (
+        <p className="rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-xs text-gray-600">
+          Workspace นี้มี channel มากเกินกว่าที่ Slack ส่งรายชื่อมาได้ครบในครั้งเดียว รายชื่อด้านบนจึงอาจไม่ครบ
+          channel ที่เชิญบอทเข้าไปแล้วจะขึ้นครบเสมอ ถ้าหาไม่เจอให้ทำตามขั้นตอนด้านล่าง
+        </p>
+      ) : null}
+
       <div className="rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-xs text-gray-600">
         <p className="font-medium text-brand-navy">ไม่เห็น channel ที่ต้องการ?</p>
-        <p className="mt-1">Public channel ขึ้นให้เลือกได้เลย ส่วน private channel ต้องเชิญบอทเข้าไปก่อน:</p>
+        <p className="mt-1">Public channel ส่วนใหญ่ขึ้นให้เลือกได้เลย ถ้าหาไม่เจอ หรือเป็น private channel ให้เชิญบอทเข้าไปก่อน:</p>
         <ol className="mt-1 list-decimal space-y-0.5 pl-4">
           <li>เปิด channel นั้นใน Slack</li>
           <li>

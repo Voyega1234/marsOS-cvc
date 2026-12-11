@@ -8,6 +8,8 @@ import { prisma } from "@/lib/prisma";
 import { runCheck, type CheckResult } from "./check";
 import { applyResult, type MonitorState, type WmEvent } from "./engine";
 import { daysLeft, expiryStage, lookupDomain, shouldAlert } from "./domain";
+import { startCostMeter } from "./cost";
+import { recordUptimeCost } from "./cost-record";
 import { loadMentions } from "./owners";
 import { messageFor, type SlackMention } from "./slack";
 import { destinationKey, loadRouting, resolveDestination, sendToDestination, type Destination } from "./slack-channels";
@@ -102,18 +104,25 @@ export async function runDueChecks(now: Date = new Date()): Promise<RunSummary> 
     SET "nextCheckAt" = ${sqlUtc(slot)}::text::timestamp + ("intervalSec" * interval '1 second'), "claimToken" = ${runId}
     WHERE "paused" = false AND "nextCheckAt" <= ${sqlUtc(now)}::text::timestamp`;
 
-  if (claimed > 0) {
-    summary.claimed = claimed;
-    await processClaimed(runId, now, slot, t0, summary);
-  }
-  await domainStep(now, t0);
+  // Every monitor actually checked in this call; its share of the call's function cost is recorded at the end.
+  const checkedIds: string[] = [];
+  const meter = startCostMeter();
+  try {
+    if (claimed > 0) {
+      summary.claimed = claimed;
+      await processClaimed(runId, now, slot, t0, summary, checkedIds);
+    }
+    await domainStep(now, t0);
 
-  if (new Date(slotMs).getUTCMinutes() === 7) await housekeeping(now);
+    if (new Date(slotMs).getUTCMinutes() === 7) await housekeeping(now);
+  } finally {
+    await recordUptimeCost(checkedIds, { ...meter.stop(), invocations: 1 }, now);
+  }
   summary.ms = Date.now() - t0;
   return summary;
 }
 
-async function processClaimed(runId: string, now: Date, slot: Date, t0: number, summary: RunSummary): Promise<void> {
+async function processClaimed(runId: string, now: Date, slot: Date, t0: number, summary: RunSummary, checkedIds: string[]): Promise<void> {
   // Longest-unchecked first, so a run that cannot reach every monitor does not starve the same ones each time.
   const monitors = (await prisma.wmMonitor.findMany({
     where: { claimToken: runId },
@@ -159,6 +168,7 @@ async function processClaimed(runId: string, now: Date, slot: Date, t0: number, 
     },
   );
   summary.checked = results.size;
+  results.forEach((_r, id) => checkedIds.push(id));
 
   // Monitors that were not started go back to "due", so the next run (one minute later) picks them up first.
   const deferredIds = due.filter((m) => !results.has(m.id)).map((m) => m.id);

@@ -52,14 +52,14 @@ export function fmtDateTime(iso: string | null | undefined): string {
   if (!iso) return "–";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "–";
-  return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" });
 }
 
 export function fmtDate(iso: string | null | undefined): string {
   if (!iso) return "–";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "–";
-  return d.toLocaleDateString(undefined, { dateStyle: "medium" });
+  return d.toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "Asia/Bangkok" });
 }
 
 /** Seconds since an ISO date, never negative. */

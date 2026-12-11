@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allFixedMessage, brokenLinksMessage, ownerLine, type BrokenLinksReport, type MessageTarget } from "./message";
+import { allFixedMessage, brokenLinksMessage, type BrokenLinksReport, type MessageTarget } from "./message";
 
 const monitor = { id: "m1", name: "Shop <A&B>", url: "https://example.com" };
 
@@ -94,13 +94,9 @@ test("a network failure shows its Thai reason; a sourceless URL says no page lin
   assert.ok(text.includes("ไม่มีหน้าไหนลิงก์มา"));
 });
 
-test("owner line: tag, พี่ + name + ครับ, same rules as the uptime alerts", () => {
-  assert.equal(ownerLine([{ memberId: "U012ABCDEF", name: "กิ๊ก" }]), "<@U012ABCDEF> พี่กิ๊กครับ");
-  assert.equal(ownerLine([{ memberId: "U012ABCDEF", name: "Giggs" }]), "<@U012ABCDEF> พี่ Giggs ครับ");
-  assert.equal(ownerLine([{ memberId: "U012ABCDEF", name: "พี่นิด" }, { memberId: "u012abcdef", name: "dup" }]), "<@U012ABCDEF> พี่นิดครับ");
-  assert.equal(ownerLine([{ memberId: "bad id", name: "x" }]), null);
-  const text = brokenLinksMessage(report([target()]), null, [{ memberId: "U012ABCDEF", name: "กิ๊ก" }]);
-  assert.ok(text.split("\n").includes("<@U012ABCDEF> พี่กิ๊กครับ"));
+test("the message never tags anyone", () => {
+  const text = brokenLinksMessage(report([target({ isNew: true })]), "https://mars.example.com");
+  assert.ok(!text.includes("<@"));
 });
 
 test("allFixedMessage", () => {

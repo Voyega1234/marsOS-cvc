@@ -25,6 +25,7 @@ import {
   slackListChannels,
   slackPostMessage,
   type SlackChannelInfo,
+  type SlackBlockTiers,
 } from "./slack";
 import type { SlackChannelDto, SlackStatusDto } from "./types";
 import { WmError, isMissingStorage } from "./util";
@@ -363,25 +364,26 @@ export async function saveSlack(orgId: string, userId: string, body: Record<stri
 // ---------------------------------------------------------------------------
 
 const CHANNEL_CACHE_MS = 60_000;
-const channelCache = new Map<string, { at: number; channels: SlackChannelInfo[] }>();
+const channelCache = new Map<string, { at: number; channels: SlackChannelInfo[]; truncated: boolean }>();
 
 export function clearChannelCache(orgId: string): void {
   channelCache.delete(orgId);
 }
 
 export type ChannelListResult =
-  | { ok: true; channels: SlackChannelInfo[] }
+  /** truncated = Slack's full channel listing was cut short; channels the bot is in are still all there. */
+  | { ok: true; channels: SlackChannelInfo[]; truncated: boolean }
   | { ok: false; noToken: boolean; error: string };
 
 export async function listWorkspaceChannels(orgId: string, refresh: boolean): Promise<ChannelListResult> {
   const token = await getBotToken(orgId);
   if (!token) return { ok: false, noToken: true, error: "ยังไม่ได้บันทึก Slack Bot token ไปที่หน้า Settings เพื่อเชื่อม Slack ก่อน" };
   const hit = channelCache.get(orgId);
-  if (!refresh && hit && Date.now() - hit.at < CHANNEL_CACHE_MS) return { ok: true, channels: hit.channels };
+  if (!refresh && hit && Date.now() - hit.at < CHANNEL_CACHE_MS) return { ok: true, channels: hit.channels, truncated: hit.truncated };
   const r = await slackListChannels(token);
   if (!r.ok) return { ok: false, noToken: false, error: r.error ?? "อ่านรายชื่อ channel จาก Slack ไม่ได้" };
-  channelCache.set(orgId, { at: Date.now(), channels: r.channels });
-  return { ok: true, channels: r.channels };
+  channelCache.set(orgId, { at: Date.now(), channels: r.channels, truncated: r.truncated });
+  return { ok: true, channels: r.channels, truncated: r.truncated };
 }
 
 // ---------------------------------------------------------------------------
@@ -389,16 +391,16 @@ export async function listWorkspaceChannels(orgId: string, refresh: boolean): Pr
 // ---------------------------------------------------------------------------
 
 /** Posts one message to a resolved destination, falling back to the webhook when a bot post fails. Never throws. */
-export async function sendToDestination(dest: Destination, text: string): Promise<SlackSendResult> {
+export async function sendToDestination(dest: Destination, text: string, tiers: SlackBlockTiers = []): Promise<SlackSendResult> {
   try {
     if (dest.via === "none") {
       return { ok: false, error: "ยังไม่ได้ตั้งค่า Slack (ไม่มีทั้ง webhook URL และ Bot token)", via: "none", channelName: null };
     }
     if (dest.via === "webhook") {
-      const r = await postSlack(dest.webhookUrl, text);
+      const r = await postSlack(dest.webhookUrl, text, tiers);
       return { ok: r.ok, error: r.ok ? null : r.error || "ส่งไม่สำเร็จ", via: "webhook", channelName: null };
     }
-    const r = await slackPostMessage(dest.token, dest.channel.id, text);
+    const r = await slackPostMessage(dest.token, dest.channel.id, text, tiers);
     if (r.ok) return { ok: true, error: null, via: dest.via, channelName: dest.channel.name };
     const reason = r.error || slackErrorThai(r.code);
     if (dest.webhookUrl) {
@@ -419,11 +421,11 @@ export async function sendToDestination(dest: Destination, text: string): Promis
 }
 
 /** Sends one message for a monitor (or, with monitorId null, to the organization's default destination) through the routing rule. Never throws. */
-export async function sendToMonitor(orgId: string, monitorId: string | null, text: string): Promise<SlackSendResult> {
+export async function sendToMonitor(orgId: string, monitorId: string | null, text: string, tiers: SlackBlockTiers = []): Promise<SlackSendResult> {
   try {
     const orgs = await loadOrgSlack([orgId]);
     const channel = monitorId ? (await loadMonitorChannels([monitorId])).get(monitorId) ?? null : null;
-    return await sendToDestination(resolveDestination(orgs.get(orgId), channel), text);
+    return await sendToDestination(resolveDestination(orgs.get(orgId), channel), text, tiers);
   } catch (e) {
     console.warn("[website-monitor] Slack send failed:", e instanceof Error ? e.message : "error");
     return { ok: false, error: "ส่งไม่สำเร็จ", via: "none", channelName: null };

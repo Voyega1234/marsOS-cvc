@@ -63,3 +63,34 @@ export function phaseLabel(phase: LinkScanPhase | string): string {
       return phase;
   }
 }
+
+/** One line for the team: what to do about a broken URL, chosen by how it failed (Thai). */
+export function brokenAdvice(httpStatus: number | null, error: string | null): string {
+  if (error) {
+    switch (error) {
+      case "timeout":
+        return "เปิด URL นี้ในเบราว์เซอร์ ถ้าเปิดได้ปกติแปลว่าเว็บช้าชั่วคราว รอดูผลรอบถัดไป ถ้าเปิดไม่ได้ให้แก้ลิงก์หรือเอาออก";
+      case "dns":
+        return "โดเมนนี้ไม่มีอยู่แล้วหรือพิมพ์ผิด แก้ลิงก์ให้ชี้ไปโดเมนที่ถูกต้อง หรือเอาลิงก์ออก";
+      case "tls":
+        return "ใบรับรอง SSL ของปลายทางมีปัญหา ถ้าเป็นเว็บเราให้ต่ออายุ SSL ถ้าเป็นเว็บอื่นให้เปลี่ยนลิงก์";
+      case "too_many_redirects":
+      case "bad_redirect":
+        return "แก้กฎ redirect ของ URL นี้ให้ไปปลายทางในทอดเดียว หรือแก้ลิงก์ให้ชี้ไป URL ปลายทางจริง";
+      default:
+        return "เปิด URL นี้ในเบราว์เซอร์เพื่อยืนยัน ถ้าเปิดไม่ได้ให้แก้ลิงก์หรือเอาลิงก์ออก";
+    }
+  }
+  if (httpStatus === 404 || httpStatus === 410) {
+    return "หน้านี้ไม่มีแล้ว แก้ลิงก์ในหน้าที่ระบุให้ชี้ไป URL ที่ใช้งานได้ หรือทำ redirect 301 จาก URL นี้ไปหน้าที่ใกล้เคียง";
+  }
+  if (httpStatus === 401 || httpStatus === 403) {
+    return "ปลายทางไม่ให้เข้า (ต้องล็อกอินหรือกันบอท) เปิดในเบราว์เซอร์ดู ถ้าคนทั่วไปเปิดได้ไม่ต้องแก้ ถ้าเปิดไม่ได้ให้เปลี่ยนลิงก์";
+  }
+  if (httpStatus === 429) return "ปลายทางจำกัดจำนวนคำขอ เปิดในเบราว์เซอร์เพื่อยืนยัน ถ้าเปิดได้ไม่ต้องแก้";
+  if (httpStatus !== null && httpStatus >= 500) {
+    return "เซิร์ฟเวอร์ปลายทางผิดพลาด ถ้าเป็นเว็บเราให้ตรวจ error ของหน้าหรือปลั๊กอิน ถ้าเป็นเว็บอื่นรอแล้วดูผลรอบถัดไป";
+  }
+  if (httpStatus !== null && httpStatus >= 400) return "เปิด URL นี้ดูสาเหตุ แล้วแก้ลิงก์ในหน้าที่ระบุให้ชี้ไป URL ที่ใช้งานได้";
+  return "เปิด URL นี้ในเบราว์เซอร์เพื่อยืนยัน ถ้าเปิดไม่ได้ให้แก้ลิงก์หรือเอาลิงก์ออก";
+}
