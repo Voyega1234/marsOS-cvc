@@ -122,6 +122,12 @@ export default async function SetupWizard({
       tone: "border-emerald-200 bg-emerald-50 text-emerald-700",
       text: "✅ เจอโค้ด Tracking ในตัว GTM ของเว็บแล้ว และผูกกับโปรเจกต์นี้ถูกต้อง — tag จะยิงเมื่อหน้าเว็บโหลด เหลือแค่เปิดเว็บผ่านลิงก์ที่มี ?utm_source=… สักครั้ง เพื่อให้ระบบบันทึก click แรก",
     },
+    // Snippet is there, but pasted through an app that turned " into “ ” — the
+    // browser then requests a broken URL and embed.js never loads.
+    badquotes: {
+      tone: "border-rose-200 bg-rose-50 text-rose-700",
+      text: "❌ เจอโค้ด Tracking แล้ว แต่เครื่องหมายคำพูดรอบลิงก์เป็นแบบโค้ง (“ ”) แทนแบบตรง (\") — เบราว์เซอร์จึงโหลด embed.js ไม่ได้ และไม่มี click เข้าระบบ วิธีแก้: ลบโค้ดเดิมออก กดปุ่ม Copy ด้านบนแล้ววางใหม่โดยตรง (อย่าวางผ่าน Word / Google Docs / แชต) ถ้าติดตั้งผ่าน GTM ให้กด Submit → Publish แล้วกด Test ใหม่",
+    },
     gtmnotag: {
       tone: "border-amber-200 bg-amber-50 text-amber-700",
       text: "⚠️ เว็บนี้ใช้ GTM แต่ยังไม่เจอโค้ด Tracking ใน container ที่เผยแพร่ — ถ้าเพิ่ม tag ใน GTM แล้ว อย่าลืมกด Submit → Publish (สาเหตุอันดับ 1) หรือยังไม่ได้เพิ่ม Custom HTML tag เลย",

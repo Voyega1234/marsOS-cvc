@@ -35,6 +35,7 @@ import { PLATFORMS } from "@/lib/line-tracking/platforms";
 import { getDefaultAgency } from "@/lib/line-tracking/services/agencyService";
 import { getAuthSession, type LineTrackingSession } from "@/lib/session";
 import { isLineTrackingAdmin } from "@/lib/line-tracking/access";
+import { hasSmartQuotedEmbed } from "@/lib/line-tracking/embedQuotes";
 import {
   LEAD_CONTACT_FIELDS,
   canRevert,
@@ -292,6 +293,8 @@ export async function testConnectionAction(formData: FormData) {
  * Look inside the site's published GTM container(s) for our embed snippet.
  * Returns:
  *  - "okgtm"    — snippet found in a container, bound to THIS project slug
+ *  - "badquotes"— snippet found, but its src sits inside typographic quotes (“ ”),
+ *                 so the browser never loads embed.js (see embedQuotes.ts)
  *  - "wrongslug"— snippet found in a container but bound to another project
  *  - "gtmnotag" — site loads GTM but no container carries the snippet
  *                 (typically: tag added in GTM but not Published yet)
@@ -308,7 +311,7 @@ export async function testConnectionAction(formData: FormData) {
 async function scanGtmContainers(
   html: string,
   slug: string
-): Promise<"okgtm" | "wrongslug" | "gtmnotag" | "missing"> {
+): Promise<"okgtm" | "badquotes" | "wrongslug" | "gtmnotag" | "missing"> {
   const ids = Array.from(new Set(html.match(/GTM-[A-Z0-9]{4,}/g) ?? [])).slice(0, 3);
   if (ids.length === 0) return "missing";
 
@@ -339,13 +342,15 @@ async function scanGtmContainers(
   for (const js of containers) {
     if (!js.includes("embed.js")) continue;
     sawEmbed = true;
+    // Checked before the slug: a smart-quoted src never loads, whichever slug it names.
+    if (hasSmartQuotedEmbed(js)) return "badquotes";
     if (slugBound.test(js)) return "okgtm";
   }
   return sawEmbed ? "wrongslug" : "gtmnotag";
 }
 
 export type EmbedTestVerdict =
-  | "ok" | "oktraffic" | "okgtm" | "gtmnotag" | "wrongslug" | "missing" | "unreachable" | "nourl";
+  | "ok" | "oktraffic" | "okgtm" | "badquotes" | "gtmnotag" | "wrongslug" | "missing" | "unreachable" | "nourl";
 
 /**
  * Returns the verdict instead of redirecting: a redirect reloads the page and scrolls to
@@ -365,7 +370,7 @@ export async function testEmbedAction(formData: FormData): Promise<{ verdict: Em
   const site = project.websiteUrl?.trim();
   if (!site) return { verdict: "nourl" };
 
-  let verdict: "ok" | "oktraffic" | "okgtm" | "gtmnotag" | "wrongslug" | "missing" | "unreachable";
+  let verdict: "ok" | "oktraffic" | "okgtm" | "badquotes" | "gtmnotag" | "wrongslug" | "missing" | "unreachable";
   let html = "";
   try {
     const url = /^https?:\/\//i.test(site) ? site : `https://${site}`;
@@ -387,7 +392,9 @@ export async function testEmbedAction(formData: FormData): Promise<{ verdict: Em
         html.includes(`data-project='${project.slug}'`) ||
         // Two-line install variant: window.LINEHubProject="slug" + bare embed.js tag
         new RegExp(`LINEHubProject\\s*=\\s*["']${project.slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`).test(html);
-      verdict = hasScript && hasSlug ? "ok" : hasScript ? "wrongslug" : "missing";
+      verdict = hasScript && hasSmartQuotedEmbed(html)
+        ? "badquotes"
+        : hasScript && hasSlug ? "ok" : hasScript ? "wrongslug" : "missing";
     }
   } catch {
     // DNS failure, TLS error, timeout — all "we could not read the page".
