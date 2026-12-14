@@ -2,7 +2,7 @@
 import { isMissingStorage } from "../util";
 
 export const LINKS_SQL_FILE = "scripts/sql/add-website-monitor-links-channels-tables.sql";
-export const LINKS_STORAGE_MESSAGE = `ยังไม่ได้สร้างตารางของลิงก์เสีย (Layer 2) ในฐานข้อมูลนี้ (รัน ${LINKS_SQL_FILE} ก่อน)`;
+export const LINKS_STORAGE_MESSAGE = `ยังไม่ได้สร้างตารางของ Broken Links ในฐานข้อมูลนี้ (รัน ${LINKS_SQL_FILE} ก่อน)`;
 
 /** Set when a wm_link_* table is missing, so the cron does not ask again on every run (same idea as domainSkipUntil in runner.ts). */
 let missingUntil = 0;

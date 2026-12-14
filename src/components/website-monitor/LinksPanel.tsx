@@ -24,7 +24,7 @@ export const LINKS_COST_NOTE = "ไม่ใช้ AI ไม่มีค่า A
 
 /** Plain-text copy of a list, ready to paste into a chat or a ticket. */
 export function issuesAsText(siteName: string, issues: BrokenTargetDto[]): string {
-  const lines = [`ลิงก์เสียของ ${siteName} (${issues.length} ลิงก์)`];
+  const lines = [`Broken Links ของ ${siteName} (${issues.length} ลิงก์)`];
   issues.forEach((t, i) => {
     lines.push("", `${i + 1}. [${brokenStatusText(t.httpStatus, t.error)}] ${t.targetUrl}  (${t.inlinkCount} หน้าลิงก์ไป)`);
     if (!t.sources.length) lines.push("   ไม่มีหน้าไหนลิงก์มา");
@@ -51,7 +51,7 @@ function StatusLine({ scan, config, earlier = false }: { scan: LinkScanDto | nul
   return (
     <div className="grid gap-1 text-sm text-gray-600">
       <p>
-        {earlier ? "สแกนรอบ" : "สแกนล่าสุด"} {fmtDateTime(scan.finishedAt)} · ตรวจ {scan.pagesCrawled} หน้า, {scan.urlsChecked} URL · พบลิงก์เสีย {scan.brokenTargets} ลิงก์
+        {earlier ? "สแกนรอบ" : "สแกนล่าสุด"} {fmtDateTime(scan.finishedAt)} · ตรวจ {scan.pagesCrawled} หน้า, {scan.urlsChecked} URL · พบ Broken Links {scan.brokenTargets} ลิงก์
         {scan.newBroken > 0 ? ` (ใหม่ ${scan.newBroken})` : ""}
         {scan.fixedCount > 0 ? ` · แก้แล้ว ${scan.fixedCount}` : ""}
       </p>
@@ -68,13 +68,18 @@ function StatusLine({ scan, config, earlier = false }: { scan: LinkScanDto | nul
 }
 
 /**
- * Broken-link settings, status and lists. Optional `scanId` / `onScanChange`: when `scanId` is passed (even as null) the
- * parent chooses the round and the panel shows no picker; when it is not passed the panel keeps its own round and shows a picker.
+ * Two cards that share one load of the site's scan state: "Broken Links" (status and lists) and "Set up" (schedule,
+ * number of pages, scan now). The owner's order on 2026-12-14: two separate cards, Set up placed last.
+ * Optional `scanId` / `onScanChange`: when `scanId` is passed (even as null) the parent chooses the round and the panel
+ * shows no picker; when it is not passed the panel keeps its own round and shows a picker.
+ * `part`: "all" (default, the Broken Links sub-page) draws both cards, Broken Links first; "setup" (the Site Audit
+ * report, where the broken links are listed inside the Issues card) draws the Set up card only, with the scan status.
  */
-export default function LinksPanel({ monitorId, scanId: scanIdProp, onScanChange }: {
+export default function LinksPanel({ monitorId, scanId: scanIdProp, onScanChange, part = "all" }: {
   monitorId: string;
   scanId?: string | null;
   onScanChange?: (scanId: string | null) => void;
+  part?: "all" | "setup";
 }) {
   const [tab, setTab] = useState<Tab>("open");
   const [polling, setPolling] = useState(false);
@@ -179,41 +184,40 @@ export default function LinksPanel({ monitorId, scanId: scanIdProp, onScanChange
     });
   }
 
-  const title = "ลิงก์เสีย (Layer 2)";
+  const setupOnly = part === "setup";
+  const title = setupOnly ? "Set up" : "Broken Links";
+  const firstCardCls = setupOnly ? undefined : "mt-4";
 
   if (links.storageMissing) {
     return (
-      <Panel title={title} className="mt-4">
-        <EmptyState title="ยังไม่ได้สร้างตารางของลิงก์เสีย" description={`เจ้าของระบบต้องรันไฟล์ ${LINKS_SQL_FILE} ใน Supabase SQL editor ก่อน แล้วโหลดหน้านี้ใหม่`} />
+      <Panel title={title} className={firstCardCls}>
+        <EmptyState title="ยังไม่ได้สร้างตารางของ Broken Links" description={`เจ้าของระบบต้องรันไฟล์ ${LINKS_SQL_FILE} ใน Supabase SQL editor ก่อน แล้วโหลดหน้านี้ใหม่`} />
       </Panel>
     );
   }
-  if (links.loading && !data) return <Panel title={title} className="mt-4"><LoadingBlock /></Panel>;
+  if (links.loading && !data) return <Panel title={title} className={firstCardCls}><LoadingBlock /></Panel>;
   if (!data || !draft) {
     return links.notFound ? null : <LoadError message={links.error ?? "โหลดข้อมูลไม่สำเร็จ"} onRetry={() => void links.reload()} />;
   }
 
   const isRunning = !!data.running;
 
-  return (
+  const scanButton = (
+    <Button type="button" size="sm" onClick={() => void scanNow()} disabled={scanning || isRunning}>
+      {scanning || isRunning ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <ScanSearch className="mr-1.5 h-4 w-4" />}
+      สแกนตอนนี้
+    </Button>
+  );
+
+  const setupCard = (
     <Panel
-      className="mt-4"
-      title={title}
-      subtitle="ไล่ตรวจทั้งเว็บหาลิงก์ที่เปิดไม่ได้ (404/410 หรือเชื่อมต่อไม่ได้) แล้วบอกว่าหน้าไหนลิงก์ไป"
-      actions={
-        <>
-          {controlled ? null : (
-            <RoundPicker rounds={data.scans.map((sc) => ({ id: sc.id, at: sc.finishedAt }))} value={scanId} onChange={changeScan} />
-          )}
-          <Button type="button" size="sm" onClick={() => void scanNow()} disabled={scanning || isRunning}>
-            {scanning || isRunning ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <ScanSearch className="mr-1.5 h-4 w-4" />}
-            สแกนตอนนี้
-          </Button>
-        </>
-      }
+      className={setupOnly ? undefined : "mt-4"}
+      title="Set up"
+      subtitle="ตั้งเวลาสแกนอัตโนมัติและจำนวนหน้า การสแกน 1 รอบได้ทั้งรายงาน Site Audit, Broken Links และ Crawler"
+      actions={scanButton}
     >
       <div className="grid gap-4">
-        <div className="flex flex-wrap items-end gap-x-4 gap-y-3 rounded-2xl border border-white/80 bg-white/60 p-3">
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
           <label className="flex items-center gap-2 text-sm text-brand-navy">
             <Switch checked={draft.enabled} onCheckedChange={(v) => setDraft({ ...draft, enabled: v })} aria-label="เปิดสแกนอัตโนมัติ" />
             สแกนอัตโนมัติ
@@ -272,7 +276,27 @@ export default function LinksPanel({ monitorId, scanId: scanIdProp, onScanChange
             {draft.enabled ? `สแกน${scheduleLabel(draft)}` : "ปิดอยู่ ไม่สแกนอัตโนมัติ"} · {LINKS_COST_NOTE}
           </p>
         </div>
+        {/* On the report page this is the only card of the panel, so the scan status shows here: progress while a scan runs, else the last scan and the next run. */}
+        {setupOnly ? <StatusLine scan={data.running ?? data.latestScan} config={data.config} /> : null}
+      </div>
+    </Panel>
+  );
 
+  const linksCard = (
+    <Panel
+      className="mt-4"
+      title={title}
+      subtitle="ไล่ตรวจทั้งเว็บหาลิงก์ที่เปิดไม่ได้ (404/410 หรือเชื่อมต่อไม่ได้) แล้วบอกว่าหน้าไหนลิงก์ไป"
+      actions={
+        <>
+          {controlled ? null : (
+            <RoundPicker rounds={data.scans.map((sc) => ({ id: sc.id, at: sc.finishedAt }))} value={scanId} onChange={changeScan} />
+          )}
+          {scanButton}
+        </>
+      }
+    >
+      <div className="grid gap-4">
         {earlier ? (
           <>
             {data.viewScan ? (
@@ -291,7 +315,7 @@ export default function LinksPanel({ monitorId, scanId: scanIdProp, onScanChange
             value={tab}
             onChange={setTab}
             tabs={[
-              { id: "open", label: earlier ? "ลิงก์เสีย ณ รอบนี้" : "ลิงก์เสียที่เปิดอยู่", count: data.openCount },
+              { id: "open", label: earlier ? "Broken Links ณ รอบนี้" : "Broken Links ที่เปิดอยู่", count: data.openCount },
               { id: "fixed", label: earlier ? "แก้แล้ว (30 วันก่อนรอบนี้)" : "แก้แล้ว (30 วัน)", count: data.fixedCount },
             ]}
           />
@@ -305,10 +329,10 @@ export default function LinksPanel({ monitorId, scanId: scanIdProp, onScanChange
           <EmptyState
             title={
               earlier
-                ? (tab === "open" ? "ไม่พบลิงก์เสียในรอบนี้" : "ไม่มีลิงก์ที่แก้แล้วใน 30 วันก่อนรอบนี้")
-                : tab === "open" ? (data.latestScan?.status === "DONE" ? "ไม่พบลิงก์เสีย" : "ยังไม่มีผลสแกน") : "ยังไม่มีลิงก์ที่แก้แล้วใน 30 วันที่ผ่านมา"
+                ? (tab === "open" ? "ไม่พบ Broken Links ในรอบนี้" : "ไม่มีลิงก์ที่แก้แล้วใน 30 วันก่อนรอบนี้")
+                : tab === "open" ? (data.latestScan?.status === "DONE" ? "ไม่พบ Broken Links" : "ยังไม่มีผลสแกน") : "ยังไม่มีลิงก์ที่แก้แล้วใน 30 วันที่ผ่านมา"
             }
-            description={tab === "open" && !data.latestScan ? "กด สแกนตอนนี้ หรือเปิดสแกนอัตโนมัติด้านบน" : undefined}
+            description={tab === "open" && !data.latestScan ? "กด สแกนตอนนี้ หรือเปิดสแกนอัตโนมัติที่การ์ด Set up ด้านล่าง" : undefined}
           />
         ) : (
           <div className="overflow-x-auto">
@@ -316,7 +340,7 @@ export default function LinksPanel({ monitorId, scanId: scanIdProp, onScanChange
               <thead className="text-xs text-gray-500">
                 <tr>
                   <th className="w-8 py-2" aria-label="ขยาย" />
-                  <th className="py-2 pr-3 font-medium">ลิงก์เสีย</th>
+                  <th className="py-2 pr-3 font-medium">Broken Link</th>
                   <th className="py-2 pr-3 font-medium">สถานะ</th>
                   <th className="py-2 pr-3 text-right font-medium">หน้าที่ลิงก์มา</th>
                   <th className="py-2 pr-3 font-medium">{tab === "open" ? "พบครั้งแรก" : "แก้เมื่อ"}</th>
@@ -369,5 +393,13 @@ export default function LinksPanel({ monitorId, scanId: scanIdProp, onScanChange
         )}
       </div>
     </Panel>
+  );
+
+  if (setupOnly) return setupCard;
+  return (
+    <>
+      {linksCard}
+      {setupCard}
+    </>
   );
 }

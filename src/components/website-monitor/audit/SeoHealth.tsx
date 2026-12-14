@@ -2,15 +2,14 @@
 
 import type { ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
-import { BarChart, Chip, MeterBar, Panel } from "@/components/ds";
+import { BarChart, Chip, Gauge, Panel } from "@/components/ds";
 import {
   HEALTH_BAND_LABEL, healthBand,
-  type AuditLevel, type AuditReportResponse, type AuditRunDto, type AuditSummary, type HealthBand,
+  type AuditLevel, type AuditReportResponse, type AuditRunDto, type AuditSummary,
 } from "@/lib/website-monitor/links/audit-types";
 import { fmtDateTime } from "../shared";
 import { BAND_TONE, Delta, LEVEL_ORDER, LevelDot, fmtNum, fmtShortDate, ruleTitle } from "./audit-shared";
 
-const BAND_METER: Record<HealthBand, "bad" | "warn" | "blue" | "ok"> = { weak: "bad", fair: "warn", good: "blue", excellent: "ok" };
 const NO_DATA_HINT = "มีตั้งแต่สแกนรอบถัดไป";
 const TOP_ISSUES = 5;
 
@@ -52,12 +51,14 @@ export default function SeoHealth({ run, previous, history, summary, onOpenRule,
     <Panel title="SEO Health" subtitle="สัดส่วน URL ในเว็บที่ไม่มี error และตัวเลขสำคัญของรอบสแกนนี้">
       <div className="grid gap-5 lg:grid-cols-2">
         <div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-5xl font-semibold tabular-nums text-brand-navy">{fmtNum(run.healthScore)}</span>
-            <span className="text-lg text-gray-500">/100</span>
-          </div>
-          <MeterBar className="mt-3" value={run.healthScore} max={100} tone={BAND_METER[band]} ariaLabel={`Health score ${run.healthScore} จาก 100`} />
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-500">
+          <Gauge
+            value={run.healthScore}
+            size={220}
+            thresholds={{ warn: 71, bad: 31 }}
+            caption="จาก 100"
+            ariaLabel={`Health score ${run.healthScore} จาก 100`}
+          />
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs text-gray-500">
             <Chip tone={BAND_TONE[band]}>{HEALTH_BAND_LABEL[band]}</Chip>
             {previous ? (
               <>

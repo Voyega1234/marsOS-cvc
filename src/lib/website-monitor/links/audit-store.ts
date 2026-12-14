@@ -9,7 +9,8 @@ import { prisma } from "@/lib/prisma";
 import { isMissingStorage, sqlUtc } from "../util";
 import { evaluateAudit } from "./audit-rules";
 import { externalUrlInput, internalUrlInput, weekReportOf, type AuditPageRow, type LinkUrlRow, type PageRecord, type WeekGroupRow } from "./audit-map";
-import { MAX_RULE_URLS, WEEK_ANCHOR_MS, type AuditRefInput, type AuditUrlInput, type AuditWeekReport } from "./audit-model";
+import { MAX_HEALTH_HISTORY, MAX_RULE_URLS, WEEK_ANCHOR_MS, type AuditMessageHealth, type AuditRefInput, type AuditUrlInput, type AuditWeekReport } from "./audit-model";
+import { seoFiguresOf } from "./audit-report";
 import { crawlHousekeeping, dropCrawlItemsOfMonitors } from "./crawler-store";
 import { chunk } from "./store";
 import { normalizeUrl, urlHash } from "./url";
@@ -310,6 +311,7 @@ export interface AuditSlackData {
   notices: number;
   internalUrls: number;
   week: AuditWeekReport;
+  health: AuditMessageHealth;
 }
 
 /** No issue was first seen before this, and none was resolved after FAR_FUTURE: the bounds of a first audit. */
@@ -367,6 +369,13 @@ export async function loadAuditSlackData(scan: AuditScanRef): Promise<AuditSlack
     const run = await prisma.wmAuditRun.findUnique({ where: { scanId: scan.id } });
     if (!run) return null;
     const previous = await prisma.wmAuditRun.findFirst({ where: { monitorId: scan.monitorId, scanId: { not: scan.id } }, orderBy: { finishedAt: "desc" } });
+    // The Health score of the latest rounds up to this one, for the chart of the SEO Health card.
+    const rounds = await prisma.wmAuditRun.findMany({
+      where: { monitorId: scan.monitorId, finishedAt: { lte: run.finishedAt } },
+      orderBy: { finishedAt: "desc" },
+      take: MAX_HEALTH_HISTORY,
+      select: { finishedAt: true, healthScore: true },
+    });
     return {
       healthScore: run.healthScore,
       previousHealthScore: previous?.healthScore ?? null,
@@ -376,6 +385,7 @@ export async function loadAuditSlackData(scan: AuditScanRef): Promise<AuditSlack
       notices: run.notices,
       internalUrls: run.internalUrls,
       week: await loadWeekReport(scan),
+      health: { ...seoFiguresOf(run.summary), history: rounds.reverse().map((r) => ({ at: r.finishedAt, score: r.healthScore })) },
     };
   });
 }

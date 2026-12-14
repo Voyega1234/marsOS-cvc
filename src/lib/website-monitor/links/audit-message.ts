@@ -1,21 +1,31 @@
 /** Website Monitor, site audit: the Slack text sent after an audit. Pure. */
+import { auditCauseOf } from "./audit-cause";
 import type { AuditMessageInput, AuditMessageRule, AuditWeekPart } from "./audit-model";
 import {
   LEVEL_NAME,
   PART_SHORT,
+  PART_TAB,
   PART_TITLE,
   REPORT_TITLE,
   WEEK_PARTS,
+  freshCountOf,
   goneLine,
+  healthScoreText,
+  isHealthy,
   levelShares,
+  openRules,
   partEmptyText,
+  partTotals,
+  reportUrl,
   sinceLine,
   textBars,
+  watchRules,
   weekTotals,
+  type IssuesTab,
   type PartTotals,
 } from "./audit-report";
 import { AUDIT_RULE_BY_ID } from "./audit-types";
-import { areaLabel, brokenStatusText } from "./labels";
+import { areaLabel, brokenCause, brokenStatusText } from "./labels";
 import {
   MAX_MESSAGE_CHARS,
   MAX_SOURCES_PER_TARGET,
@@ -26,8 +36,10 @@ import {
 } from "./message";
 import { pathOf } from "./url";
 
-/** Rules listed in each of the first three parts of the message. */
+/** Rules listed in each of the four parts of the message. */
 export const MAX_RULES_IN_AUDIT_MESSAGE = 5;
+/** Things to keep an eye on listed in the message of a site with nothing to fix. */
+export const MAX_WATCH_RULES_IN_AUDIT_MESSAGE = 8;
 /** Example URLs under a rule of the new problems. */
 export const MAX_URLS_PER_RULE = 2;
 export const MAX_BROKEN_TARGETS_IN_AUDIT_MESSAGE = 5;
@@ -100,6 +112,11 @@ function errorsChange(now: number, prev: number | null): string {
 
 const LEVEL_ICON: Record<string, string> = { error: ":red_circle:", warning: ":large_orange_circle:", notice: ":large_blue_circle:" };
 const FIXED_ICON = ":white_check_mark:";
+const WATCH_TITLE = "ข้อควรระวัง";
+const HEALTHY_TEXT = "เว็บปกติ ไม่มีปัญหาที่ต้องแก้";
+const NO_WATCH_TEXT = "ไม่มีข้อควรระวัง";
+const OPEN_REPORT_TEXT = "เปิดรายงานใน Mars";
+const OPEN_TAB_TEXT = "เปิดดูใน Mars";
 
 /** A list item of whole lines: kept as written, or as its first line only, or not at all. */
 interface Item {
@@ -112,8 +129,12 @@ interface Section {
   /** Lines under the heading that are never cut. */
   lines: string[];
   items: Item[];
-  /** "… and N more" under the list; never cut. */
-  more: string | null;
+  /** How many entries the list stands for: more than `items` when the list is capped. */
+  total: number;
+  /** "… and N more" under the list, for the N entries that are not written out; never cut. */
+  rest: (left: number) => string;
+  /** The lists are filled in this order (lowest first): the last one is the first to lose lines. */
+  priority: number;
 }
 
 function levelSplit(t: PartTotals): string {
@@ -134,70 +155,153 @@ function ruleItem(part: AuditWeekPart, r: AuditMessageRule, withUrls: boolean): 
 }
 
 /**
- * The Slack text of one site audit, in four parts: the problems that are still there, the problems that were fixed, the
- * problems that are new this week, and the whole report (the totals and the broken links with where to fix them).
- * At most MAX_MESSAGE_CHARS: the four headings and the totals always stay, whole lines are cut from the lists only,
- * the broken links first.
+ * One open problem with why it happens, and what to do when `withFix`. Without room for the whole item the first line
+ * stays: the name and the numbers.
+ */
+function causeItem(r: AuditMessageRule, fresh: number, withFix: boolean): Item {
+  const def = AUDIT_RULE_BY_ID[r.rule];
+  const icon = LEVEL_ICON[r.level] ?? LEVEL_ICON.notice;
+  const first = `${icon} ${esc(def?.title ?? r.rule)}: ${fmt(r.count)} URL${fresh > 0 ? ` (${PART_SHORT.fresh} ${fmt(fresh)})` : ""}`;
+  const lines = [first];
+  const cause = auditCauseOf(r.rule);
+  if (cause) lines.push(`    สาเหตุ: ${esc(cause)}`);
+  if (withFix && def?.fix) lines.push(`    แนะนำให้ทำ: ${esc(def.fix)}`);
+  return lines.length > 1 ? { full: lines.join("\n"), short: first } : { full: first };
+}
+
+/** A broken link with where to fix it and why it is broken. Without room for the cause, the block without it stays. */
+function brokenItem(index: number, t: MessageTarget): Item {
+  const block = targetBlock(index, t);
+  return { full: `${block}\n    สาเหตุ: ${esc(brokenCause(t.httpStatus, t.error))}`, short: block };
+}
+
+/**
+ * The Slack text of one site audit: the same message as the Block Kit layouts (slack-blocks.ts), for a client or a
+ * destination that takes text only.
+ *
+ * A site with something to fix: the verdict, the Health score, then 1. all problems (the top rules with the cause of
+ * each) and the Broken Links with where to fix them, 2. the new problems, 3. the ones that were already there, 4. the
+ * ones that were fixed. Every heading links to its tab of the issues card in Mars. A site with nothing to fix
+ * (isHealthy): the site is fine, the Health score, and what to keep an eye on.
+ *
+ * At most MAX_MESSAGE_CHARS: the headings and the totals always stay, whole lines are cut from the lists only, the
+ * Broken Links first.
  */
 export function auditMessage(input: AuditMessageInput, appUrl: string | null): string {
   const { monitor, week } = input;
   const totals = weekTotals(week);
   const broken = input.broken && input.broken.targets.length > 0 ? input.broken : null;
+  const healthy = isHealthy(input);
+  const watch = watchRules(week);
+  const watchTotals = partTotals(watch);
+  const withLink = (text: string, tab: IssuesTab): string => {
+    const url = reportUrl(appUrl, monitor.id, tab);
+    return url ? `${text} · <${url}|${OPEN_TAB_TEXT}>` : text;
+  };
+
+  let verdict: string;
+  if (healthy) {
+    verdict = `:white_check_mark: *${HEALTHY_TEXT}*`;
+  } else {
+    const mustFix = Math.max(input.errors, totals.fresh.error + totals.open.error);
+    const what: string[] = [];
+    if (mustFix > 0) what.push(`มีปัญหาที่ต้องแก้ ${fmt(mustFix)} รายการ`);
+    if (broken) what.push(`Broken Links ${fmt(broken.targets.length)} ลิงก์`);
+    verdict = `:red_circle: *${what.join(" · ")}*`;
+  }
 
   const head: string[] = [
     `:mag: *SITE AUDIT* ${esc(monitor.name)} (${esc(monitor.url)})`,
-    `Health score *${input.healthScore}*${scoreChange(input.healthScore, input.previousHealthScore)} · ` +
+    verdict,
+    `Health score *${healthScoreText(input.healthScore)}*${scoreChange(input.healthScore, input.previousHealthScore)} · ` +
       `Errors ${fmt(input.errors)}${errorsChange(input.errors, input.previousErrors)} · Warnings ${fmt(input.warnings)} · ` +
       `Notices ${fmt(input.notices)} · ตรวจ ${fmt(input.internalUrls)} URL`,
     sinceLine(week),
-    "",
-    ...textBars(WEEK_PARTS.map((p) => ({ label: PART_SHORT[p], value: totals[p].total }))),
   ];
 
-  // Parts 1 to 3.
-  const sections: Section[] = WEEK_PARTS.map((part, i) => {
-    const rules = week[part];
-    const t = totals[part];
-    if (rules.length === 0) return { heading: `*${i + 1}. ${PART_TITLE[part]}*`, lines: [partEmptyText(part, week)], items: [], more: null };
-    const shown = rules.slice(0, MAX_RULES_IN_AUDIT_MESSAGE);
-    return {
-      heading: `*${i + 1}. ${PART_TITLE[part]}* · ${fmt(t.total)} รายการ (${levelSplit(t)})`,
-      lines: [],
-      // The pages that link to a broken URL are listed with their links in part 4: not twice.
-      items: shown.map((r) => ruleItem(part, r, part === "fresh" && !(broken && r.rule === "links_to_broken"))),
-      more: rules.length > shown.length ? `… และอีก ${fmt(rules.length - shown.length)} ประเภท` : null,
-    };
-  });
+  const sections: Section[] = [];
+  const tail: string[] = [];
 
-  // Part 4.
-  const openNow = input.errors + input.warnings + input.notices;
-  const shares = levelShares(input.errors, input.warnings, input.notices);
-  const reportLines: string[] = [
-    openNow > 0
-      ? `ปัญหาที่เปิดอยู่ตอนนี้ ${fmt(openNow)} รายการ: ${shares.map((s) => `${LEVEL_NAME[s.level]} ${fmt(s.value)} (${s.percent}%)`).join(" · ")}`
-      : "ไม่พบปัญหาที่เปิดอยู่ตอนนี้",
-  ];
-  const report: Section = { heading: `*4. ${REPORT_TITLE}*`, lines: reportLines, items: [], more: null };
-  if (broken) {
-    const sorted = sortTargets(broken.targets);
-    const shown = sorted.slice(0, MAX_BROKEN_TARGETS_IN_AUDIT_MESSAGE);
-    reportLines.push(`ลิงก์เสีย ${fmt(sorted.length)} ลิงก์ (ต้องแก้ที่หน้าไหน)`);
-    report.items = shown.map((t, i) => ({ full: targetBlock(i + 1, t) }));
-    if (sorted.length > shown.length) report.more = `และอีก ${fmt(sorted.length - shown.length)} ลิงก์`;
+  if (healthy) {
+    // Nothing to fix: what to keep an eye on, each with its cause and what to do.
+    if (watch.length === 0) {
+      sections.push({ heading: `*${WATCH_TITLE}*`, lines: [NO_WATCH_TEXT], items: [], total: 0, rest: () => "", priority: 0 });
+    } else {
+      const shown = watch.slice(0, MAX_WATCH_RULES_IN_AUDIT_MESSAGE);
+      sections.push({
+        heading: withLink(`*${WATCH_TITLE}* · ${fmt(watchTotals.total)} รายการ (Warnings ${fmt(watchTotals.warning)} · Notices ${fmt(watchTotals.notice)})`, "all"),
+        lines: ["ยังไม่ต้องแก้ทันที"],
+        items: shown.map((r) => causeItem(r, freshCountOf(week, r.rule), true)),
+        total: watch.length,
+        rest: (left) => `… และอีก ${fmt(left)} ประเภท`,
+        priority: 0,
+      });
+    }
+    if (totals.fresh.total > 0) tail.push(withLink(`${PART_TITLE.fresh} ${fmt(totals.fresh.total)} รายการ`, "new"));
+    if (totals.fixed.total > 0) tail.push(withLink(`${PART_TITLE.fixed} ${fmt(totals.fixed.total)} รายการ`, "fixed"));
   } else {
-    reportLines.push("ไม่พบลิงก์เสีย");
+    head.push("", ...textBars(WEEK_PARTS.map((p) => ({ label: PART_SHORT[p], value: totals[p].total }))));
+
+    // Part 1: all problems, the top rules with the cause of each.
+    const openNow = input.errors + input.warnings + input.notices;
+    const shares = levelShares(input.errors, input.warnings, input.notices);
+    const all = openRules(week);
+    const allShown = all.slice(0, MAX_RULES_IN_AUDIT_MESSAGE);
+    const allLines: string[] = [
+      openNow > 0 ? shares.map((s) => `${LEVEL_NAME[s.level]} ${fmt(s.value)} (${s.percent}%)`).join(" · ") : "ไม่พบปัญหาที่เปิดอยู่ตอนนี้",
+    ];
+    if (!broken) allLines.push("ไม่พบ Broken Links");
+    sections.push({
+      heading: withLink(openNow > 0 ? `*1. ${REPORT_TITLE}* · ${fmt(openNow)} รายการ` : `*1. ${REPORT_TITLE}*`, "all"),
+      lines: allLines,
+      items: allShown.map((r) => causeItem(r, freshCountOf(week, r.rule), false)),
+      total: all.length,
+      rest: (left) => `… และอีก ${fmt(left)} ประเภท`,
+      priority: 0,
+    });
+
+    // The Broken Links belong to part 1: right under it, with where to fix each.
+    if (broken) {
+      const sorted = sortTargets(broken.targets);
+      const shown = sorted.slice(0, MAX_BROKEN_TARGETS_IN_AUDIT_MESSAGE);
+      sections.push({
+        heading: `*Broken Links* · ${fmt(sorted.length)} ลิงก์ (ต้องแก้ที่หน้าไหน)`,
+        lines: [],
+        items: shown.map((t, i) => brokenItem(i + 1, t)),
+        total: sorted.length,
+        rest: (left) => `และอีก ${fmt(left)} ลิงก์`,
+        priority: 4,
+      });
+    }
+
+    // Parts 2 to 4: new, already there, fixed.
+    WEEK_PARTS.forEach((part, i) => {
+      const rules = week[part];
+      const t = totals[part];
+      const title = `*${i + 2}. ${PART_TITLE[part]}*`;
+      if (rules.length === 0) {
+        sections.push({ heading: title, lines: [partEmptyText(part, week)], items: [], total: 0, rest: () => "", priority: i + 1 });
+        return;
+      }
+      const shown = rules.slice(0, MAX_RULES_IN_AUDIT_MESSAGE);
+      sections.push({
+        heading: withLink(`${title} · ${fmt(t.total)} รายการ (${levelSplit(t)})`, PART_TAB[part]),
+        lines: [],
+        // The pages that link to a broken URL are listed with their links under Broken Links: not twice.
+        items: shown.map((r) => ruleItem(part, r, part === "fresh" && !(broken && r.rule === "links_to_broken"))),
+        total: rules.length,
+        rest: (left) => `… และอีก ${fmt(left)} ประเภท`,
+        priority: i + 1,
+      });
+    });
   }
-  sections.push(report);
 
   // Tail: never cut.
-  const tail: string[] = [];
   const gone = goneLine(week);
   if (gone) tail.push(gone);
   if (input.truncated) tail.push("สแกนไม่ครบทุกหน้า (ถึงจำนวนสูงสุดของการสแกน 1 รอบ)");
-  if (appUrl) {
-    const host = appUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "");
-    tail.push(`<https://${host}/website-monitor/links/${monitor.id}|เปิดรายงานใน Mars>`);
-  }
+  const report = reportUrl(appUrl, monitor.id);
+  if (report) tail.push(`<${report}|${OPEN_REPORT_TEXT}>`);
   const tailBlock = tail.length ? ["", ...tail] : [];
 
   // What always stays, plus room for one "cut" note per part.
@@ -205,20 +309,31 @@ export function auditMessage(input: AuditMessageInput, appUrl: string | null): s
   for (const sec of sections) {
     used += 1 + sec.heading.length + 1;
     for (const l of sec.lines) used += l.length + 1;
-    if (sec.more) used += sec.more.length + 1;
+    // The longest "and N more" this list can end with: when no entry is kept.
+    if (sec.total > 0) used += sec.rest(sec.total).length + 1;
     used += CUT_NOTE.length + 1;
   }
 
-  // The lists take what is left: the new problems first, then the ones still there, then the fixed ones, then the broken links.
+  // The lists take what is left: all problems first, then the new ones, the ones already there, the fixed ones, and
+  // the Broken Links last.
   const kept: string[][] = sections.map(() => []);
   const wasCut: boolean[] = sections.map(() => false);
-  for (const idx of [2, 0, 1, 3]) {
+  const order = sections.map((_, i) => i).sort((a, b) => sections[a].priority - sections[b].priority);
+  // Once a list stops for lack of room, the lists after it get no line: a shorter line further down never takes the
+  // place of a line of a list that comes first.
+  let noRoom = false;
+  for (const idx of order) {
+    if (noRoom) {
+      if (sections[idx].items.length > 0) wasCut[idx] = true;
+      continue;
+    }
     for (const item of sections[idx].items) {
       let text: string | null = null;
       if (used + item.full.length + 1 <= MAX_MESSAGE_CHARS) text = item.full;
       else if (item.short !== undefined && used + item.short.length + 1 <= MAX_MESSAGE_CHARS) text = item.short;
       if (text === null) {
         wasCut[idx] = true;
+        noRoom = true;
         break;
       }
       if (text !== item.full) wasCut[idx] = true;
@@ -230,7 +345,9 @@ export function auditMessage(input: AuditMessageInput, appUrl: string | null): s
   const out: string[] = [...head];
   sections.forEach((sec, i) => {
     out.push("", sec.heading, ...sec.lines, ...kept[i]);
-    if (sec.more) out.push(sec.more);
+    // Counted from what is written out, so a list that lost lines still adds up to its total.
+    const left = sec.total - kept[i].length;
+    if (left > 0) out.push(sec.rest(left));
     if (wasCut[i]) out.push(CUT_NOTE);
   });
   return [...out, ...tailBlock].join("\n");

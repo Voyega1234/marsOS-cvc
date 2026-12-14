@@ -1,37 +1,56 @@
 /**
- * Website Monitor, site audit: the weekly report behind the Slack message, as figures. Pure.
+ * Website Monitor, site audit: the report behind the Slack message, as figures. Pure.
  *
- * The message has four parts, in this order: the problems that are still there, the problems that were fixed, the
- * problems that are new this week, and the whole report. The text (audit-message.ts) and the Block Kit layouts
- * (slack-blocks.ts) both read the names and the figures from here, so they never disagree.
+ * The message is the issues card of the report page: all problems first, then the new ones, the ones that were already
+ * there, and the ones that were fixed, the same four groups as the tabs of the card. A site with nothing to fix gets a
+ * short update instead: the site is fine, and what to keep an eye on. The text (audit-message.ts) and the Block Kit
+ * layouts (slack-blocks.ts) both read the names and the figures from here, so they never disagree.
  */
-import type { AuditMessageRule, AuditWeekPart, AuditWeekReport } from "./audit-model";
-import { AUDIT_RULE_BY_ID, type AuditLevel } from "./audit-types";
+import type { AuditMessageHealth, AuditMessageInput, AuditMessageRule, AuditWeekPart, AuditWeekReport } from "./audit-model";
+import { MAX_HEALTH_HISTORY, MAX_RULE_URLS } from "./audit-model";
+import { AUDIT_RULE_BY_ID, HEALTH_BAND_LABEL, healthBand, type AuditLevel } from "./audit-types";
+import type { IssueTab } from "./issue-tabs";
 
-/** The order of the first three parts of the message. */
-export const WEEK_PARTS: AuditWeekPart[] = ["open", "fixed", "fresh"];
+/** The order of the three parts under "all problems": new, already there, fixed. */
+export const WEEK_PARTS: AuditWeekPart[] = ["fresh", "open", "fixed"];
 
-/** Titles of the parts, as the owner named them. */
+/** Titles of the parts, as the owner named them: the same names as the tabs of the issues card. */
 export const PART_TITLE: Record<AuditWeekPart, string> = {
-  open: "ปัญหาที่ยังมีอยู่",
+  fresh: "ปัญหาใหม่",
+  open: "ปัญหาเดิม",
   fixed: "ปัญหาที่ได้รับการแก้ไขแล้ว",
-  fresh: "ปัญหาใหม่ที่เพิ่งเกิดขึ้นสัปดาห์นี้",
 };
-export const REPORT_TITLE = "รายงานทั้งหมด";
+export const REPORT_TITLE = "ปัญหาทั้งหมด";
 
 /** Short names for charts, cards and table columns. At most 20 characters: a chart label of Slack allows no more. */
 export const PART_SHORT: Record<AuditWeekPart, string> = {
-  open: "ยังมีอยู่",
+  fresh: "ใหม่",
+  open: "เดิม",
   fixed: "แก้แล้ว",
-  fresh: "ใหม่สัปดาห์นี้",
 };
 
 /** What a part says when it has no row. */
 export const PART_EMPTY: Record<AuditWeekPart, string> = {
-  open: "ไม่มีปัญหาค้างจากก่อนสัปดาห์นี้",
-  fixed: "ยังไม่มีปัญหาที่ถูกแก้ในสัปดาห์นี้",
-  fresh: "ไม่พบปัญหาใหม่ในสัปดาห์นี้",
+  fresh: "ไม่พบปัญหาใหม่",
+  open: "ไม่มีปัญหาเดิมค้างอยู่",
+  fixed: "ยังไม่มีปัญหาที่ถูกแก้",
 };
+
+/** The tabs of the issues card of the report page, as the `issues` parameter of its URL (one list: issue-tabs.ts). */
+export type IssuesTab = IssueTab;
+export const PART_TAB: Record<AuditWeekPart, IssuesTab> = { fresh: "new", open: "existing", fixed: "fixed" };
+
+/**
+ * The report page of a site in Mars, opened on a tab of the issues card when `tab` is given. Null without an app URL.
+ * The page reads `?issues=` and scrolls to the card.
+ */
+export function reportUrl(appUrl: string | null, monitorId: string, tab?: IssuesTab): string | null {
+  if (!appUrl) return null;
+  const host = appUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  if (!host) return null;
+  const base = `https://${host}/website-monitor/links/${encodeURIComponent(monitorId)}`;
+  return tab ? `${base}?issues=${tab}` : base;
+}
 
 /** What an empty part says: on the first scan of a site there is nothing to compare with. */
 export function partEmptyText(part: AuditWeekPart, week: AuditWeekReport): string {
@@ -104,11 +123,100 @@ function bangkokDate(d: Date): string {
   return new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
 }
 
-/** What "this week" is measured from, in one line. */
+/** What "new", "already there" and "fixed" are measured from, in one line. */
 export function sinceLine(week: AuditWeekReport): string {
   return week.since
-    ? `สัปดาห์นี้ = เทียบกับการสแกนวันที่ ${bangkokDate(week.since)}`
+    ? `ปัญหาใหม่ / ปัญหาเดิม / แก้แล้ว = เทียบกับการสแกนวันที่ ${bangkokDate(week.since)}`
     : "สแกนครั้งแรกของเว็บนี้ ทุกปัญหานับเป็นปัญหาใหม่";
+}
+
+/** The problems that are open now, one row per rule: the new ones and the ones already there together. Same order as ruleLines. */
+export function openRules(week: AuditWeekReport): AuditMessageRule[] {
+  const by = new Map<string, AuditMessageRule>();
+  for (const part of ["fresh", "open"] as const) {
+    for (const r of week[part]) {
+      const level = AUDIT_RULE_BY_ID[r.rule]?.level ?? r.level;
+      const row = by.get(r.rule);
+      if (!row) by.set(r.rule, { rule: r.rule, level, count: r.count, urls: r.urls.slice(0, MAX_RULE_URLS) });
+      else {
+        row.count += r.count;
+        // The new URLs first; the list stays sorted within each part.
+        for (const u of r.urls) if (row.urls.length < MAX_RULE_URLS && !row.urls.includes(u)) row.urls.push(u);
+      }
+    }
+  }
+  return Array.from(by.values()).sort(
+    (a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || b.count - a.count || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0),
+  );
+}
+
+/**
+ * Nothing has to be fixed: no open problem of the Error level and no broken link. Warnings and Notices can still be
+ * open; they are what watchRules lists.
+ */
+export function isHealthy(input: Pick<AuditMessageInput, "errors" | "week" | "broken">): boolean {
+  if (input.errors > 0) return false;
+  if (input.broken && input.broken.targets.length > 0) return false;
+  for (const part of ["fresh", "open"] as const) {
+    for (const r of input.week[part]) if ((AUDIT_RULE_BY_ID[r.rule]?.level ?? r.level) === "error" && r.count > 0) return false;
+  }
+  return true;
+}
+
+/** What to keep an eye on: the open problems below the Error level (Warnings first, then Notices, then the most URLs). */
+export function watchRules(week: AuditWeekReport): AuditMessageRule[] {
+  return openRules(week).filter((r) => r.level !== "error" && r.count > 0);
+}
+
+/** New URLs of a rule among the open ones: the "new" column next to a watch rule. */
+export function freshCountOf(week: AuditWeekReport, rule: string): number {
+  let n = 0;
+  for (const r of week.fresh) if (r.rule === rule) n += r.count;
+  return n;
+}
+
+/** "82 / 100 · Good": the Health score as the gauge of the report page says it. */
+export function healthScoreText(score: number): string {
+  return `${score} / 100 · ${HEALTH_BAND_LABEL[healthBand(score)]}`;
+}
+
+function intOrNull(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+}
+
+/**
+ * The SEO Health figures out of the stored summary of an audit run (`summary.seo`). Reads anything: a run stored
+ * before the figures existed, or a broken value, gives nulls.
+ */
+export function seoFiguresOf(summary: unknown): Omit<AuditMessageHealth, "history"> {
+  const none = { pages: null, pagesAdded: null, pagesRemoved: null, maxDepth: null, avgTtfbMs: null };
+  if (!summary || typeof summary !== "object") return none;
+  const seo = (summary as { seo?: unknown }).seo;
+  if (!seo || typeof seo !== "object") return none;
+  const f = seo as Record<string, unknown>;
+  return {
+    pages: intOrNull(f.pages),
+    pagesAdded: intOrNull(f.pagesAdded),
+    pagesRemoved: intOrNull(f.pagesRemoved),
+    maxDepth: intOrNull(f.maxDepth),
+    avgTtfbMs: intOrNull(f.avgTtfbMs),
+  };
+}
+
+/**
+ * The points of the Health score chart: the latest MAX_HEALTH_HISTORY rounds, oldest first, each with a label of its
+ * own ("12-14", and "12-14 #2" for a second round of the same day). Fewer than two rounds give no chart.
+ */
+export function healthHistoryPoints(history: { at: Date; score: number }[]): { label: string; value: number }[] {
+  const rounds = history.slice(-MAX_HEALTH_HISTORY);
+  if (rounds.length < 2) return [];
+  const seen = new Map<string, number>();
+  return rounds.map((r) => {
+    const day = bangkokDate(r.at).slice(5);
+    const n = (seen.get(day) ?? 0) + 1;
+    seen.set(day, n);
+    return { label: n > 1 ? `${day} #${n}` : day, value: r.score };
+  });
 }
 
 export const BAR_WIDTH = 16;

@@ -9,32 +9,44 @@
  *   4. header + section with fields + one legacy table (+ the rest as text sections)
  * The data tables hide nothing they have room for: every URL of a row is listed until the message reaches Slack's
  * size limit for tables; only then a row says how many more there are, and a note links to the files with all of them.
- * The site audit message has four parts in every tier: the problems that are still there, the problems that were fixed,
- * the problems that are new this week, and the whole report. A message holds at most two charts (a bar chart of the
- * three parts and a pie chart of the levels) and at most 20,000 characters of data tables in total.
+ * The site audit message is the issues card of the report page in every tier: the verdict, the SEO Health card, then
+ * all problems (with the cause of each and the Broken Links), the new ones, the ones already there and the fixed ones,
+ * each heading with a link to its tab in Mars. A site with nothing to fix gets a short update with what to keep an eye
+ * on instead. A message holds at most two charts (the Health score of the latest rounds, or a pie of the levels when
+ * there is one round only, and a bar chart of the three groups) and at most 20,000 characters of data tables in total.
  * Scan messages never tag anyone.
  */
 import type { SlackBlock, SlackBlockTiers } from "../slack";
 import { MAX_RULE_URLS, type AuditMessageInput, type AuditMessageRule, type AuditWeekPart } from "./audit-model";
+import { auditCauseOf } from "./audit-cause";
 import {
   LEVELS,
   LEVEL_NAME,
   PART_SHORT,
+  PART_TAB,
   PART_TITLE,
   REPORT_TITLE,
   WEEK_PARTS,
+  freshCountOf,
   goneLine,
+  healthHistoryPoints,
+  healthScoreText,
+  isHealthy,
   levelShares,
   partEmptyText,
+  partTotals,
+  reportUrl,
   ruleLines,
   sinceLine,
   textBars,
+  watchRules,
   weekTotals,
+  type IssuesTab,
   type PartTotals,
   type RuleLine,
 } from "./audit-report";
 import { AUDIT_RULE_BY_ID, type AuditLevel } from "./audit-types";
-import { brokenAdvice, brokenStatusText } from "./labels";
+import { brokenAdvice, brokenCause, brokenStatusText } from "./labels";
 import {
   MAX_SOURCES_PER_TARGET,
   esc,
@@ -66,8 +78,11 @@ const MAX_RULES_IN_TEXT_LIST = 5;
 const TABLES_BUDGET = 18500;
 /** Data rows of one data table (Slack allows 200). */
 const MAX_TABLE_ROWS = 150;
-/** The table of the whole report by rule has no URL list: it is sized first, the other tables share what is left. */
-const MATRIX_BUDGET = { chars: 3500, rows: 60 };
+/**
+ * The table of all problems by rule has no URL list: it is sized first, the other tables share what is left. Every
+ * rule this code knows, each with its cause and what to do, is about 7,000 characters.
+ */
+const MATRIX_BUDGET = { chars: 9000, rows: 60 };
 /** Slack allows 10,000 characters of legacy tables in a message. */
 const LEGACY_BUDGET = { chars: 9000, rows: 30 };
 /** The broken links as text under the legacy table. */
@@ -326,6 +341,13 @@ function fieldsSection(figures: Figure[]): SlackBlock {
   };
 }
 
+/** Every figure, ten to a section: a section of Slack holds no more fields. */
+function fieldsSections(figures: Figure[]): SlackBlock[] {
+  const out: SlackBlock[] = [];
+  for (let i = 0; i < figures.length; i += 10) out.push(fieldsSection(figures.slice(i, i + 10)));
+  return out;
+}
+
 function textSection(text: string): SlackBlock {
   return { type: "section", text: { type: "mrkdwn", text: cut(text, MAX_SECTION_CHARS) } };
 }
@@ -338,14 +360,20 @@ function card(f: Figure): SlackBlock {
   };
 }
 
-/** Rows of cards, at most three per row. `fallback` is what a client that cannot show the layout shows instead. */
-function cardLayout(rows: Figure[][], fallback: SlackBlock): SlackBlock {
+/**
+ * Rows of cards: at most five rows of three cards (Slack's limit for a layout). `fallback` is what a client that
+ * cannot show the layout shows instead. The label is shown above the cards only when `labelVisible`.
+ */
+function cardLayout(rows: Figure[][], fallback: SlackBlock[], label: string = "สรุปผล", labelVisible: boolean = false): SlackBlock {
   return {
     type: "layout",
-    label: cut("สรุปผล", MAX_CARD_CHARS),
-    is_label_visible: false,
-    rows: rows.map((row) => ({ items: row.map((f) => ({ block: card(f) })) })),
-    fallback: [fallback],
+    label: cut(label, MAX_CARD_CHARS),
+    is_label_visible: labelVisible,
+    rows: rows
+      .filter((row) => row.length > 0)
+      .slice(0, 5)
+      .map((row) => ({ items: row.slice(0, 3).map((f) => ({ block: card(f) })) })),
+    fallback,
   };
 }
 
@@ -371,19 +399,22 @@ function hiddenUrlsNote(monitorId: string, appUrl: string | null, files: { issue
   if (appUrl) {
     const base = `https://${reportHost(appUrl)}/api/website-monitor/links/${encodeURIComponent(monitorId)}/audit/export?type=`;
     if (files.issues) links.push(`<${base}issues|ไฟล์ทุก URL ที่ยังมีปัญหา (CSV)>`);
-    if (files.broken) links.push(`<${base}broken-links|ไฟล์ลิงก์เสียทุกหน้า (CSV)>`);
+    if (files.broken) links.push(`<${base}broken-links|ไฟล์ Broken Links ทุกหน้า (CSV)>`);
   }
   return links.length ? `${HIDDEN_URLS_LEAD} ดูครบทุก URL: ${links.join(" · ")}` : `${HIDDEN_URLS_LEAD} ดูทั้งหมดในรายงาน`;
 }
 
 // ---------- broken links rows ----------
 
+const BROKEN_LABEL = "Broken Links";
+const BROKEN_CAPTION = "Broken Links (ต้องแก้ที่หน้าไหน)";
 // The first column is the one that names the row.
 const BROKEN_HEADER: Cell[] = [
-  rawText("ลิงก์เสีย"),
+  rawText("Broken Link"),
   rawText("สถานะ"),
   rawText("อยู่ในหน้า"),
   rawText("ใหม่"),
+  rawText("สาเหตุ"),
   rawText("แนะนำให้ทำ"),
 ];
 
@@ -406,6 +437,7 @@ function brokenRow(t: MessageTarget, siteHost: string | null): FlexRow {
     rawText(brokenStatusText(t.httpStatus, t.error)),
     source,
     rawText(t.isNew ? "ใหม่" : "-"),
+    rawText(brokenCause(t.httpStatus, t.error)),
     rawText(brokenAdvice(t.httpStatus, t.error)),
   ];
   const pages = t.sources.filter((s) => s.url).map((s) => s.url);
@@ -418,8 +450,8 @@ function brokenRow(t: MessageTarget, siteHost: string | null): FlexRow {
 function brokenSpec(targets: MessageTarget[], siteUrl: string): FlexSpec {
   const siteHost = siteHostOf(siteUrl);
   return {
-    label: "ลิงก์เสีย",
-    caption: "ลิงก์เสีย (ต้องแก้ที่หน้าไหน)",
+    label: BROKEN_LABEL,
+    caption: BROKEN_CAPTION,
     header: BROKEN_HEADER,
     rows: sortTargets(targets).map((t) => brokenRow(t, siteHost)),
   };
@@ -438,7 +470,7 @@ function brokenText(targets: MessageTarget[], siteUrl: string): string {
     else where = `อยู่ในหน้า ${real.slice(0, MAX_SOURCES_PER_TARGET).map((s) => link(s.url)).join(", ")}`;
     lines.push(`${i + 1}. \`${esc(brokenStatusText(t.httpStatus, t.error))}\` ${link(t.url)} · ${where}`);
   });
-  const heading = "*ลิงก์เสีย (ต้องแก้ที่หน้าไหน)*";
+  const heading = `*${BROKEN_CAPTION}*`;
   const kept: string[] = [];
   let used = heading.length + CUT_NOTE.length + 2;
   for (const l of lines) {
@@ -467,17 +499,36 @@ function errorsChange(now: number, prev: number | null): string {
   return now > prev ? ` (เพิ่ม ${fmt(now - prev)})` : ` (ลด ${fmt(prev - now)})`;
 }
 
-const ISSUES_HEADER: Cell[] = [rawText("ปัญหา"), rawText("ระดับ"), rawText("จำนวน URL"), rawText("แนะนำให้ทำ"), rawText("URL ที่พบ")];
+const ISSUES_HEADER: Cell[] = [rawText("ปัญหา"), rawText("ระดับ"), rawText("จำนวน URL"), rawText("URL ที่พบ")];
 const FIXED_HEADER: Cell[] = [rawText("ปัญหา"), rawText("ระดับ"), rawText("จำนวน URL"), rawText("URL ที่แก้แล้ว")];
+/** All problems, one row per rule: the counts of the tabs of the issues card, then why it happens and what to do. */
 const MATRIX_HEADER: Cell[] = [
   rawText("ปัญหา"),
   rawText("ระดับ"),
-  rawText("ทั้งหมดตอนนี้"),
-  rawText(PART_SHORT.open),
+  rawText("ทั้งหมด"),
   rawText(PART_SHORT.fresh),
+  rawText(PART_SHORT.open),
   rawText(PART_SHORT.fixed),
+  rawText("สาเหตุ"),
+  rawText("แนะนำให้ทำ"),
 ];
-const SEE_BROKEN_TABLE = "ดูตารางลิงก์เสีย";
+const WATCH_HEADER: Cell[] = [
+  rawText("ข้อควรระวัง"),
+  rawText("ระดับ"),
+  rawText("จำนวน URL"),
+  rawText(PART_SHORT.fresh),
+  rawText("สาเหตุ"),
+  rawText("แนะนำให้ทำ"),
+  rawText("URL ที่พบ"),
+];
+const SEE_BROKEN_TABLE = "ดูตาราง Broken Links";
+const WATCH_TITLE = "ข้อควรระวัง";
+const HEALTHY_TEXT = "เว็บปกติ ไม่มีปัญหาที่ต้องแก้";
+const NO_WATCH_TEXT = "ไม่มีข้อควรระวัง";
+const SEO_HEALTH_LABEL = "SEO Health";
+const HEALTH_CHART_TITLE = "Health score แต่ละรอบสแกน";
+const OPEN_REPORT_TEXT = "เปิดรายงานใน Mars";
+const OPEN_TAB_TEXT = "เปิดดูใน Mars";
 
 /** The first `k` URLs of a rule, and how many more there are. */
 function urlCell(r: AuditMessageRule, k: number): Cell {
@@ -492,24 +543,40 @@ function urlCell(r: AuditMessageRule, k: number): Cell {
   return richText(parts);
 }
 
-/** One rule of a part. `seeBroken`: the pages of this rule are in the broken links table, so they are not listed twice. */
+/** One rule of a part. `seeBroken`: the pages of this rule are in the Broken Links table, so they are not listed twice. */
 function issueRow(part: AuditWeekPart, r: AuditMessageRule, seeBroken: boolean): FlexRow {
   const def = AUDIT_RULE_BY_ID[r.rule];
   const lead: Cell[] = [rawText(def?.title ?? r.rule), rawText(LEVEL_LABEL[r.level] ?? r.level), rawNumber(r.count)];
-  if (part !== "fixed") lead.push(rawText(def?.fix ?? "-"));
   if (part !== "fixed" && seeBroken) return { build: () => [...lead, rawText(SEE_BROKEN_TABLE)], avail: 0, total: 0 };
   return { build: (k) => [...lead, urlCell(r, k)], avail: r.urls.length, total: Math.max(r.count, r.urls.length) };
 }
 
 function matrixRow(l: RuleLine): Cell[] {
+  const def = AUDIT_RULE_BY_ID[l.rule];
   return [
-    rawText(AUDIT_RULE_BY_ID[l.rule]?.title ?? l.rule),
+    rawText(def?.title ?? l.rule),
     rawText(LEVEL_LABEL[l.level] ?? l.level),
     rawNumber(l.now),
-    rawNumber(l.open),
     rawNumber(l.fresh),
+    rawNumber(l.open),
     rawNumber(l.fixed),
+    rawText(auditCauseOf(l.rule) ?? "-"),
+    rawText(def?.fix ?? "-"),
   ];
+}
+
+/** One thing to keep an eye on: how many URLs, how many of them are new, why it happens, what to do, where it is. */
+function watchRow(r: AuditMessageRule, fresh: number): FlexRow {
+  const def = AUDIT_RULE_BY_ID[r.rule];
+  const lead: Cell[] = [
+    rawText(def?.title ?? r.rule),
+    rawText(LEVEL_LABEL[r.level] ?? r.level),
+    rawNumber(r.count),
+    rawNumber(fresh),
+    rawText(auditCauseOf(r.rule) ?? "-"),
+    rawText(def?.fix ?? "-"),
+  ];
+  return { build: (k) => [...lead, urlCell(r, k)], avail: r.urls.length, total: Math.max(r.count, r.urls.length) };
 }
 
 function levelSplit(t: PartTotals): string {
@@ -525,34 +592,100 @@ function ruleList(rules: AuditMessageRule[]): string {
 }
 
 /**
- * The Slack layouts of one site audit. Same facts and the same four parts as auditMessage: what is still there, what was
- * fixed, what is new this week, and the whole report with the broken links and where to fix them.
+ * The Slack layouts of one site audit. Same facts as auditMessage.
+ *
+ * A site with something to fix gets the issues card of the report page: the verdict, the SEO Health card, then
+ * 1. all problems (one row per rule with its cause and what to do, and the Broken Links with where to fix them),
+ * 2. the new problems, 3. the ones that were already there, 4. the ones that were fixed. Every heading links to its
+ * tab of the card in Mars. A site with nothing to fix (isHealthy) gets a short update: the site is fine, the SEO
+ * Health card, and what to keep an eye on.
  */
 export function auditBlockTiers(input: AuditMessageInput, appUrl: string | null): SlackBlockTiers {
   const { monitor, week } = input;
   const totals = weekTotals(week);
   const broken = input.broken && input.broken.targets.length > 0 ? input.broken : null;
+  const health = input.health ?? null;
+  const healthy = isHealthy(input);
   const compact = (blocks: (SlackBlock | null)[]): SlackBlock[] => blocks.filter((b): b is SlackBlock => b !== null);
   const divider: SlackBlock = { type: "divider" };
+  const link = (text: string, tab?: IssuesTab): string => {
+    const url = reportUrl(appUrl, monitor.id, tab);
+    return url ? `<${url}|${text}>` : "";
+  };
+  const withLink = (text: string, tab: IssuesTab): string => {
+    const l = link(OPEN_TAB_TEXT, tab);
+    return l ? `${text} · ${l}` : text;
+  };
 
-  // ----- figures -----
-  const score: Figure = { label: "Health score", value: `${fmt(input.healthScore)}${scoreChange(input.healthScore, input.previousHealthScore)}` };
-  const checked: Figure = { label: "URL ที่ตรวจ", value: fmt(input.internalUrls) };
-  const brokenCount: Figure = { label: "ลิงก์เสีย", value: fmt(broken ? broken.targets.length : 0) };
-  const partFigures: Figure[] = WEEK_PARTS.map((p) => ({ label: PART_SHORT[p], value: fmt(totals[p].total) }));
-  const fields = fieldsSection([
-    score,
-    { label: "Errors", value: `${fmt(input.errors)}${errorsChange(input.errors, input.previousErrors)}` },
-    { label: "Warnings", value: fmt(input.warnings) },
-    { label: "Notices", value: fmt(input.notices) },
-    ...partFigures,
-    checked,
-    brokenCount,
-  ]);
-  const cards = cardLayout([[score, checked, brokenCount], partFigures], fields);
+  // ----- SEO Health: the figures of the card of the report page -----
+  const score: Figure = { label: "Health score", value: `${healthScoreText(input.healthScore)}${scoreChange(input.healthScore, input.previousHealthScore)}` };
+  const figureRows: Figure[][] = [
+    [
+      score,
+      ...(health && health.pages !== null ? [{ label: "หน้าที่สแกน", value: fmt(health.pages) }] : []),
+      { label: "URL ทั้งหมด", value: fmt(input.internalUrls) },
+    ],
+    [
+      { label: "Critical", value: `${fmt(input.errors)}${errorsChange(input.errors, input.previousErrors)}` },
+      { label: "Warnings", value: fmt(input.warnings) },
+      { label: "Notices", value: fmt(input.notices) },
+    ],
+    [
+      { label: PART_TITLE.fresh, value: fmt(totals.fresh.total) },
+      { label: PART_SHORT.fixed, value: fmt(totals.fixed.total) },
+      { label: "Broken Links", value: fmt(broken ? broken.targets.length : 0) },
+    ],
+  ];
+  const extra: Figure[] = [];
+  if (health) {
+    if (health.pagesAdded !== null) extra.push({ label: "หน้าเพิ่ม", value: fmt(health.pagesAdded) });
+    if (health.pagesRemoved !== null) extra.push({ label: "หน้าที่หายไป", value: fmt(health.pagesRemoved) });
+    if (health.maxDepth !== null) extra.push({ label: "ความลึกสูงสุด", value: `${fmt(health.maxDepth)} คลิก` });
+    if (health.avgTtfbMs !== null) extra.push({ label: "เวลาตอบเฉลี่ย", value: `${fmt(health.avgTtfbMs)} ms` });
+  }
+  // A layout holds at most five rows of three cards.
+  for (let i = 0; i < extra.length && figureRows.length < 5; i += 3) figureRows.push(extra.slice(i, i + 3));
+  const fields = fieldsSections(figureRows.flat());
+  const cards = cardLayout(figureRows, fields, SEO_HEALTH_LABEL, true);
   const header = headerBlock(`SITE AUDIT · ${monitor.name}`);
 
+  // ----- the verdict: is there something to fix -----
+  const watch = watchRules(week);
+  const watchTotals = partTotals(watch);
+  const mustFix = Math.max(input.errors, totals.fresh.error + totals.open.error);
+  const verdictLines: string[] = [];
+  if (healthy) {
+    verdictLines.push(`:white_check_mark: *${HEALTHY_TEXT}*`);
+    verdictLines.push(
+      watch.length > 0
+        ? `มี${WATCH_TITLE} ${fmt(watchTotals.total)} รายการ (Warnings ${fmt(watchTotals.warning)} · Notices ${fmt(watchTotals.notice)}) ยังไม่ต้องแก้ทันที รายการอยู่ด้านล่าง`
+        : NO_WATCH_TEXT,
+    );
+  } else {
+    const what: string[] = [];
+    if (mustFix > 0) what.push(`มีปัญหาที่ต้องแก้ ${fmt(mustFix)} รายการ`);
+    if (broken) what.push(`Broken Links ${fmt(broken.targets.length)} ลิงก์`);
+    verdictLines.push(`:red_circle: *${what.join(" · ")}*`);
+    verdictLines.push(`${WATCH_TITLE}: Warnings ${fmt(input.warnings)} · Notices ${fmt(input.notices)}`);
+  }
+  const openReport = link(OPEN_REPORT_TEXT);
+  if (openReport) verdictLines.push(openReport);
+  const verdict = textSection(verdictLines.join("\n"));
+
   // ----- charts: at most two in a message -----
+  const historyPoints = healthHistoryPoints(health ? health.history : []);
+  const healthChart: SlackBlock | null =
+    historyPoints.length > 0
+      ? {
+          type: "data_visualization",
+          title: cut(HEALTH_CHART_TITLE, MAX_CHART_TITLE_CHARS),
+          chart: {
+            type: "bar",
+            series: [{ name: "Health score", data: historyPoints }],
+            axis_config: { categories: historyPoints.map((p) => p.label), y_label: "Health score" },
+          },
+        }
+      : null;
   const partBars = WEEK_PARTS.map((p) => ({ label: PART_SHORT[p], value: totals[p].total }));
   const series = LEVELS.map((level) => ({
     name: LEVEL_NAME[level],
@@ -568,15 +701,81 @@ export function auditBlockTiers(input: AuditMessageInput, appUrl: string | null)
       : null;
   const shares = levelShares(input.errors, input.warnings, input.notices);
   const segments = shares.filter((s) => s.value > 0).map((s) => ({ label: LEVEL_NAME[s.level], value: s.value }));
+  // The pie of the levels only when the Health score chart is not there: a message holds two charts.
   const pie: SlackBlock | null =
-    segments.length >= 2 ? { type: "data_visualization", title: cut("สัดส่วนปัญหาที่เปิดอยู่", MAX_CHART_TITLE_CHARS), chart: { type: "pie", segments } } : null;
+    healthChart === null && segments.length >= 2
+      ? { type: "data_visualization", title: cut("สัดส่วนปัญหาที่เปิดอยู่", MAX_CHART_TITLE_CHARS), chart: { type: "pie", segments } }
+      : null;
   const barsText = textSection(textBars(partBars).join("\n"));
 
-  // ----- parts 1 to 3 -----
+  // ----- notes under the message -----
+  const lead: string[] = [sinceLine(week), goneLine(week)];
+  if (input.truncated) lead.push("สแกนไม่ครบทุกหน้า (ถึงจำนวนสูงสุดของการสแกน 1 รอบ)");
+  const context = (notes: (string | null)[]): SlackBlock | null =>
+    contextBlock([...lead, notes.filter((n): n is string => n !== null).join("\n"), esc(monitor.url), openReport]);
+
+  // ----- nothing to fix: the short update -----
+  if (healthy) {
+    const watchSpec: FlexSpec = {
+      label: WATCH_TITLE,
+      caption: WATCH_TITLE,
+      header: WATCH_HEADER,
+      rows: watch.map((r) => watchRow(r, freshCountOf(week, r.rule))),
+    };
+    const watchHeading = textSection(
+      watch.length > 0
+        ? `${withLink(`*${WATCH_TITLE}* · ${fmt(watchTotals.total)} รายการ`, "all")}\nWarnings ${fmt(watchTotals.warning)} · Notices ${fmt(watchTotals.notice)}`
+        : `*${WATCH_TITLE}*\n${NO_WATCH_TEXT}`,
+    );
+    const changes: string[] = [];
+    if (totals.fresh.total > 0) changes.push(withLink(`${PART_TITLE.fresh} ${fmt(totals.fresh.total)} รายการ`, "new"));
+    if (totals.fixed.total > 0) changes.push(withLink(`${PART_TITLE.fixed} ${fmt(totals.fixed.total)} รายการ`, "fixed"));
+    const changeLine = changes.length > 0 ? textSection(changes.join("\n")) : null;
+    const watchTable = (maxUrls: number) => {
+      const p = planTables([watchSpec], TABLES_BUDGET, maxUrls)[0];
+      return {
+        block: plannedTable(watchSpec, p),
+        context: context([p.note, p.hiddenUrls ? hiddenUrlsNote(monitor.id, appUrl, { issues: true, broken: false }) : null]),
+      };
+    };
+    const full = watchTable(MAX_RULE_URLS);
+    const safe = watchTable(SAFE_URLS_PER_CELL);
+    const legacy = legacyTable(fixedSpec(watchSpec, SAFE_URLS_PER_CELL), LEGACY_BUDGET);
+    const tier1 = compact([header, verdict, cards, healthChart, divider, watchHeading, full.block, changeLine, full.context]);
+    const tier2 = compact([header, verdict, ...fields, divider, watchHeading, full.block, changeLine, full.context]);
+    const tierSafe = compact([header, verdict, ...fields, divider, watchHeading, safe.block, changeLine, safe.context]);
+    const tierLegacy = compact([header, verdict, ...fields, divider, watchHeading, legacy.block, changeLine, context([legacy.note])]);
+    return sameBlocks(tier2, tierSafe) ? [tier1, tier2, tierLegacy] : [tier1, tier2, tierSafe, tierLegacy];
+  }
+
+  // ----- part 1: all problems -----
+  const openNow = input.errors + input.warnings + input.notices;
+  const reportHeading = textSection(
+    (openNow > 0
+      ? `${withLink(`*1. ${REPORT_TITLE}* · ${fmt(openNow)} รายการ`, "all")}\n${shares.map((s) => `${LEVEL_NAME[s.level]} ${fmt(s.value)} (${s.percent}%)`).join(" · ")}`
+      : `${withLink(`*1. ${REPORT_TITLE}*`, "all")}\nไม่พบปัญหาที่เปิดอยู่ตอนนี้`) + (broken ? "" : "\nไม่พบ Broken Links"),
+  );
+  const matrixSpec: TableSpec = {
+    label: REPORT_TITLE,
+    caption: `${REPORT_TITLE} แยกตามประเภทปัญหา`,
+    header: MATRIX_HEADER,
+    // The problems that are open now, as the first tab of the card; a rule that is fixed everywhere is in part 4.
+    rows: ruleLines(week)
+      .filter((l) => l.now > 0)
+      .map(matrixRow),
+  };
+  const brokenTableSpec: FlexSpec = broken
+    ? brokenSpec(broken.targets, monitor.url)
+    : { label: BROKEN_LABEL, caption: BROKEN_CAPTION, header: BROKEN_HEADER, rows: [] };
+  const matrixTable = dataTable(matrixSpec, MATRIX_BUDGET);
+
+  // ----- parts 2 to 4: new, already there, fixed -----
   const partHeading = (part: AuditWeekPart, i: number): SlackBlock => {
     const t = totals[part];
-    const title = `*${i + 1}. ${PART_TITLE[part]}*`;
-    return textSection(week[part].length === 0 ? `${title}\n${partEmptyText(part, week)}` : `${title} · ${fmt(t.total)} รายการ\n${levelSplit(t)}`);
+    const title = `*${i + 2}. ${PART_TITLE[part]}*`;
+    return textSection(
+      week[part].length === 0 ? `${title}\n${partEmptyText(part, week)}` : `${withLink(`${title} · ${fmt(t.total)} รายการ`, PART_TAB[part])}\n${levelSplit(t)}`,
+    );
   };
   const partSpec = (part: AuditWeekPart): FlexSpec => ({
     label: PART_SHORT[part],
@@ -584,50 +783,22 @@ export function auditBlockTiers(input: AuditMessageInput, appUrl: string | null)
     header: part === "fixed" ? FIXED_HEADER : ISSUES_HEADER,
     rows: week[part].map((r) => issueRow(part, r, broken !== null && r.rule === "links_to_broken")),
   });
-
-  // ----- part 4 -----
-  const openNow = input.errors + input.warnings + input.notices;
-  const reportHeading = textSection(
-    `*4. ${REPORT_TITLE}*\n` +
-      (openNow > 0
-        ? `ปัญหาที่เปิดอยู่ตอนนี้ ${fmt(openNow)} รายการ: ${shares.map((s) => `${LEVEL_NAME[s.level]} ${fmt(s.value)} (${s.percent}%)`).join(" · ")}`
-        : "ไม่พบปัญหาที่เปิดอยู่ตอนนี้") +
-      (broken ? "" : "\nไม่พบลิงก์เสีย"),
-  );
-  const matrixSpec: TableSpec = {
-    label: REPORT_TITLE,
-    caption: `${REPORT_TITLE} แยกตามประเภทปัญหา`,
-    header: MATRIX_HEADER,
-    rows: ruleLines(week).map(matrixRow),
-  };
-  const brokenTableSpec: FlexSpec = broken
-    ? brokenSpec(broken.targets, monitor.url)
-    : { label: "ลิงก์เสีย", caption: "ลิงก์เสีย (ต้องแก้ที่หน้าไหน)", header: BROKEN_HEADER, rows: [] };
-  const matrixTable = dataTable(matrixSpec, MATRIX_BUDGET);
-  // Served in this order: where to fix the broken links, the new problems, the ones still there, the fixed ones.
-  const flexOrder: AuditWeekPart[] = ["fresh", "open", "fixed"];
-  const flexSpecs: FlexSpec[] = [brokenTableSpec, ...flexOrder.map(partSpec)];
-
-  // ----- notes under the message -----
-  const lead: string[] = [sinceLine(week), goneLine(week)];
-  if (input.truncated) lead.push("สแกนไม่ครบทุกหน้า (ถึงจำนวนสูงสุดของการสแกน 1 รอบ)");
-  const reportLink = appUrl ? `<https://${reportHost(appUrl)}/website-monitor/links/${monitor.id}|เปิดรายงานใน Mars>` : "";
-  const context = (notes: (string | null)[]): SlackBlock | null =>
-    contextBlock([...lead, notes.filter((n): n is string => n !== null).join("\n"), esc(monitor.url), reportLink]);
+  // Served in this order: where to fix the broken links, the new problems, the ones already there, the fixed ones.
+  const flexSpecs: FlexSpec[] = [brokenTableSpec, ...WEEK_PARTS.map(partSpec)];
 
   // The data tables with at most `maxUrls` URLs in a cell.
   const dataTables = (maxUrls: number) => {
     const planned = planTables(flexSpecs, TABLES_BUDGET - tableChars(matrixTable.block), maxUrls);
-    const of = (part: AuditWeekPart): Planned => planned[1 + flexOrder.indexOf(part)];
+    const of = (part: AuditWeekPart): Planned => planned[1 + WEEK_PARTS.indexOf(part)];
     const parts: (SlackBlock | null)[] = [];
     WEEK_PARTS.forEach((part, i) => parts.push(divider, partHeading(part, i), plannedTable(partSpec(part), of(part))));
     return {
       parts,
       broken: plannedTable(brokenTableSpec, planned[0]),
       context: context([
-        ...WEEK_PARTS.map((part) => of(part).note),
         matrixTable.note,
         planned[0].note,
+        ...WEEK_PARTS.map((part) => of(part).note),
         planned.some((p) => p.hiddenUrls)
           ? hiddenUrlsNote(monitor.id, appUrl, { issues: of("open").hiddenUrls || of("fresh").hiddenUrls, broken: planned[0].hiddenUrls })
           : null,
@@ -638,11 +809,11 @@ export function auditBlockTiers(input: AuditMessageInput, appUrl: string | null)
   const full = dataTables(MAX_RULE_URLS);
   const safe = dataTables(SAFE_URLS_PER_CELL);
 
-  const tier1 = compact([header, cards, barChart, ...full.parts, divider, reportHeading, pie, matrixTable.block, full.broken, full.context]);
-  const tier2 = compact([header, fields, barsText, ...full.parts, divider, reportHeading, matrixTable.block, full.broken, full.context]);
-  const tierSafe = compact([header, fields, barsText, ...safe.parts, divider, reportHeading, matrixTable.block, safe.broken, safe.context]);
+  const tier1 = compact([header, verdict, cards, healthChart, divider, reportHeading, barChart, pie, matrixTable.block, full.broken, ...full.parts, full.context]);
+  const tier2 = compact([header, verdict, ...fields, barsText, divider, reportHeading, matrixTable.block, full.broken, ...full.parts, full.context]);
+  const tierSafe = compact([header, verdict, ...fields, barsText, divider, reportHeading, matrixTable.block, safe.broken, ...safe.parts, safe.context]);
 
-  // Last tier: one legacy table (the whole report by rule); the three parts and the broken links are text.
+  // Last tier: one legacy table (all problems by rule); the Broken Links and parts 2 to 4 are text.
   const textParts: (SlackBlock | null)[] = [];
   WEEK_PARTS.forEach((part, i) => {
     textParts.push(partHeading(part, i));
@@ -652,13 +823,14 @@ export function auditBlockTiers(input: AuditMessageInput, appUrl: string | null)
   const legacy = legacyTable(showMatrix ? matrixSpec : fixedSpec(brokenTableSpec, SAFE_URLS_PER_CELL), LEGACY_BUDGET);
   const tierLegacy = compact([
     header,
-    fields,
+    verdict,
+    ...fields,
     barsText,
-    ...textParts,
     divider,
     reportHeading,
     legacy.block,
     showMatrix && broken ? textSection(brokenText(broken.targets, monitor.url)) : null,
+    ...textParts,
     context([legacy.note]),
   ]);
 
@@ -671,7 +843,7 @@ export function auditBlockTiers(input: AuditMessageInput, appUrl: string | null)
 export function brokenLinksBlockTiers(report: BrokenLinksReport, appUrl: string | null): SlackBlockTiers {
   const { monitor } = report;
   const figures: Figure[] = [
-    { label: "ลิงก์เสีย", value: fmt(report.targets.length) },
+    { label: BROKEN_LABEL, value: fmt(report.targets.length) },
     { label: "ใหม่", value: fmt(report.newCount) },
     { label: "แก้แล้ว", value: fmt(report.fixedCount) },
     { label: "หน้าที่ได้รับผล", value: fmt(report.pagesAffected) },
@@ -696,7 +868,7 @@ export function brokenLinksBlockTiers(report: BrokenLinksReport, appUrl: string 
 
   const tier2 = compact([header, fields, full.block, context(full.note)]);
   const tierSafe = compact([header, fields, safe.block, context(safe.note)]);
-  const tiers: SlackBlockTiers = [compact([header, cardLayout([figures.slice(0, 3), figures.slice(3, 5)], fields), full.block, context(full.note)]), tier2];
+  const tiers: SlackBlockTiers = [compact([header, cardLayout([figures.slice(0, 3), figures.slice(3, 5)], [fields]), full.block, context(full.note)]), tier2];
   if (!sameBlocks(tier2, tierSafe)) tiers.push(tierSafe);
   tiers.push(compact([header, fields, legacy.block, context(legacy.note)]));
   return tiers;

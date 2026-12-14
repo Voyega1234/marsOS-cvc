@@ -14,6 +14,7 @@ import {
   type AuditRunDto,
   type AuditSummary,
 } from "./audit-types";
+import type { IssueOnly } from "./issue-tabs";
 import { brokenStatusText } from "./labels";
 import { openAtWhere, pickRound, type RoundPick } from "./report-history";
 
@@ -107,9 +108,17 @@ export async function getAuditReport(orgId: string, monitorId: string, scanId?: 
 /**
  * GET .../audit/issues. An unknown rule is a 400.
  * With the `scanId` of an earlier round the list is rebuilt as it was at the end of that round (see report-history.ts).
+ *
+ * `only` (optional) answers the URL list of one tab of the Issues card, so the list matches the count of the tab.
+ * It decides the state itself, `state` is not read then:
+ *   "new"       open, first found by the viewed round (the count "added + fresh")
+ *   "existing"  open, found before the viewed round
+ *   "fixed"     resolved by the viewed round, and only URLs that were crawled again (the count "removed")
+ * The first round of a site has nothing to compare with: its counts name nothing new, so "new" is empty there
+ * and "existing" is every open URL. Without `only` nothing changes.
  */
 export async function getAuditIssues(
-  orgId: string, monitorId: string, rule: string, state: "open" | "resolved", pageNo: number, scanId?: string | null,
+  orgId: string, monitorId: string, rule: string, state: "open" | "resolved", pageNo: number, scanId?: string | null, only?: IssueOnly | null,
 ): Promise<AuditIssueListResponse> {
   await requireOrgMonitor(orgId, monitorId);
   if (!AUDIT_RULE_BY_ID[rule]) throw new WmError("ไม่รู้จักกฎนี้", 400);
@@ -120,11 +129,42 @@ export async function getAuditIssues(
   /** The end of an earlier round; null while the newest round (the live state) is shown. */
   const asOf = !round.pick.isLatest && round.to ? round.to : null;
   const base = { monitorId, organizationId: orgId, rule };
+  if (only) state = only === "fixed" ? "resolved" : "open";
+  /** With `only`: where the viewed round starts. Null on the first round, which has no "new". */
+  const onlySince = round.pick.previous ? since : null;
 
   type Row = Awaited<ReturnType<typeof prisma.wmAuditIssue.findMany>>[number];
   let total: number;
   let rows: Row[];
-  if (state === "resolved") {
+  if (only === "fixed") {
+    // Resolved between the start and the end of the viewed round, and the URL was crawled again.
+    // Start unknown: nothing can be placed in this round, so the list is empty (never the fixes of other rounds).
+    if (!since) {
+      total = 0;
+      rows = [];
+    } else {
+      const where = { ...base, resolvedHow: "fixed", resolvedAt: asOf ? { gte: since, lte: asOf } : { gte: since } };
+      [total, rows] = await Promise.all([
+        prisma.wmAuditIssue.count({ where }),
+        prisma.wmAuditIssue.findMany({ where, orderBy: [{ resolvedAt: "desc" }, { url: "asc" }], skip, take: AUDIT_PAGE_SIZE }),
+      ]);
+    }
+  } else if (only === "new" || only === "existing") {
+    const open = asOf ? { ...base, ...openAtWhere(asOf) } : { ...base, resolvedAt: null };
+    const where =
+      only === "new"
+        ? (onlySince ? { ...open, firstSeenAt: asOf ? { gte: onlySince, lte: asOf } : { gte: onlySince } } : null)
+        : (onlySince ? { ...open, firstSeenAt: { lt: onlySince } } : open);
+    if (!where) {
+      total = 0;
+      rows = [];
+    } else {
+      [total, rows] = await Promise.all([
+        prisma.wmAuditIssue.count({ where }),
+        prisma.wmAuditIssue.findMany({ where, orderBy: { url: "asc" }, skip, take: AUDIT_PAGE_SIZE }),
+      ]);
+    }
+  } else if (state === "resolved") {
     const where = { ...base, resolvedAt: asOf ? { not: null, lte: asOf } : { not: null } };
     [total, rows] = await Promise.all([
       prisma.wmAuditIssue.count({ where }),
@@ -155,7 +195,7 @@ export async function getAuditIssues(
     items: rows.map((r) => ({
       url: r.url,
       detail: r.detail,
-      isNew: since ? r.firstSeenAt >= since : false,
+      isNew: only ? (onlySince ? r.firstSeenAt >= onlySince : false) : since ? r.firstSeenAt >= since : false,
       firstSeenAt: r.firstSeenAt.toISOString(),
       lastSeenAt: r.lastSeenAt.toISOString(),
       resolvedAt: r.resolvedAt && !hideResolved ? r.resolvedAt.toISOString() : null,

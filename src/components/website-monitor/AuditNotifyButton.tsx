@@ -25,16 +25,24 @@ function whereText(p: Preview): string {
   return `ส่งเข้า: ${p.channelNames.map((n) => `#${n}`).join(", ")}`;
 }
 
-/** Sends the latest Site Audit report of one chosen site to Slack by hand (Site Audit channels only, nobody is tagged). */
+/**
+ * Sends the latest Site Audit report of one site to Slack by hand (Site Audit channels only, nobody is tagged).
+ * Without monitorId the dialog asks which site; with monitorId it is the test button of that one site.
+ */
 export default function AuditNotifyButton({
   label = "ทดลองส่งรายงาน Site Audit",
   variant = "outline",
   size,
+  monitorId,
+  monitorName,
 }: {
   label?: string;
   variant?: ButtonProps["variant"];
   size?: ButtonProps["size"];
+  monitorId?: string;
+  monitorName?: string;
 }) {
+  const fixed = !!monitorId;
   const [open, setOpen] = useState(false);
   const [siteId, setSiteId] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -43,7 +51,7 @@ export default function AuditNotifyButton({
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ tone: "ok" | "warn" | "bad"; text: string } | null>(null);
 
-  const { data, error, loading } = useApiData<LinksOverviewResponse>(open ? `${API}/links` : null);
+  const { data, error, loading } = useApiData<LinksOverviewResponse>(open && !fixed ? `${API}/links` : null);
   const sites = useMemo(
     () =>
       ((data?.monitors ?? []) as (LinksOverviewResponse["monitors"][number] & { auditFinishedAt?: string | null })[])
@@ -110,13 +118,31 @@ export default function AuditNotifyButton({
     }
   }
 
+  function openDialog() {
+    setOpen(true);
+    if (monitorId) void pick(monitorId);
+  }
+
   const notConnected = preview !== null && preview.via === "none";
   const canSend = !!siteId && !!preview && !notConnected && !previewLoading && !busy;
   const toneCls = result?.tone === "ok" ? "text-emerald-700" : result?.tone === "warn" ? "text-amber-700" : "text-red-700";
+  const status = (
+    <>
+      {previewLoading ? <p className="text-sm text-gray-500">กำลังตรวจปลายทาง...</p> : null}
+      {previewError ? <p className="text-sm text-red-700">{previewError}</p> : null}
+      {preview && !notConnected ? <p className="text-sm text-brand-navy">{whereText(preview)}</p> : null}
+      {notConnected ? (
+        <p className="text-sm text-amber-700">
+          ยังไม่ได้เชื่อมต่อ Slack (ไม่มีทั้ง Bot token และ webhook URL) ไปตั้งค่าที่หน้า Settings ของ Website Monitor ก่อน จึงจะส่งได้
+        </p>
+      ) : null}
+      {result ? <p className={`text-sm ${toneCls}`}>{result.text}</p> : null}
+    </>
+  );
 
   return (
     <>
-      <Button type="button" variant={variant} size={size} onClick={() => setOpen(true)}>
+      <Button type="button" variant={variant} size={size} onClick={openDialog}>
         <Bell className="mr-1.5 h-4 w-4" />
         {label}
       </Button>
@@ -129,7 +155,12 @@ export default function AuditNotifyButton({
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
-            {loading && !data ? (
+            {fixed ? (
+              <>
+                {monitorName ? <p className="text-sm text-gray-600">เว็บไซต์: {monitorName}</p> : null}
+                {status}
+              </>
+            ) : loading && !data ? (
               <p className="text-sm text-gray-500">กำลังโหลด...</p>
             ) : error && !data ? (
               <p className="text-sm text-red-700">{error}</p>
@@ -146,21 +177,13 @@ export default function AuditNotifyButton({
                   </select>
                 </Field>
                 {picked ? <p className="text-xs text-gray-500">รายงานล่าสุด: {fmtDateTime(picked.auditFinishedAt)}</p> : null}
-                {previewLoading ? <p className="text-sm text-gray-500">กำลังตรวจปลายทาง...</p> : null}
-                {previewError ? <p className="text-sm text-red-700">{previewError}</p> : null}
-                {preview && !notConnected ? <p className="text-sm text-brand-navy">{whereText(preview)}</p> : null}
-                {notConnected ? (
-                  <p className="text-sm text-amber-700">
-                    ยังไม่ได้เชื่อมต่อ Slack (ไม่มีทั้ง Bot token และ webhook URL) ไปตั้งค่าที่หน้า Settings ของ Website Monitor ก่อน จึงจะส่งได้
-                  </p>
-                ) : null}
-                {result ? <p className={`text-sm ${toneCls}`}>{result.text}</p> : null}
+                {status}
               </>
             )}
           </div>
           <DialogFooter className="gap-2 sm:gap-2">
             <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>ปิด</Button>
-            {sites.length > 0 ? (
+            {fixed || sites.length > 0 ? (
               <Button type="button" disabled={!canSend} onClick={send}>
                 {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
                 ส่งเข้า Slack

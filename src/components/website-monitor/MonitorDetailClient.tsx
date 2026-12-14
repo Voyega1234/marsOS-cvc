@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { AreaChart, Chip, EmptyState, KpiTile, PageHeader, Panel, Segmented } from "@/components/ds";
 import { daysUntil, formatDuration, formatUptime, intervalLabel } from "@/lib/website-monitor/format";
 import type { MonitorDetailResponse, ResponseSeriesResponse, UpdateMonitorBody, UptimeWindow } from "@/lib/website-monitor/types";
+import AuditNotifyButton from "./AuditNotifyButton";
 import { EditMonitorDialog } from "./MonitorFormDialogs";
 import {
   API, BLOCKED_HINT, BackLink, ConfirmDialog, HourStrip, LoadError, LoadingBlock, StatusChip, StorageMissingNotice,
@@ -87,8 +88,9 @@ export default function MonitorDetailClient({ id }: { id: string }) {
   async function testNotification() {
     setBusy(true);
     try {
-      const r = await api<{ ok: boolean; error?: string }>(`${API}/settings/test`, { method: "POST", json: { monitorId: id } });
-      if (r.ok) toast.success("ส่งข้อความทดสอบไป Slack แล้ว");
+      const r = await api<{ ok: boolean; error?: string; via?: string; channelName?: string | null }>(`${API}/settings/test`, { method: "POST", json: { monitorId: id } });
+      const where = r.via === "webhook" ? "webhook" : r.channelName ? `#${r.channelName}` : "Slack";
+      if (r.ok) toast.success(`ส่งข้อความทดสอบ Website Monitor เข้า ${where} แล้ว`);
       else toast.error(r.error ?? "ส่งข้อความทดสอบไม่สำเร็จ");
     } catch (e) {
       toast.error(errMsg(e));
@@ -150,8 +152,9 @@ export default function MonitorDetailClient({ id }: { id: string }) {
         }
         actions={
           <>
-            <Button variant="outline" size="sm" disabled={busy} onClick={testNotification}><Bell className="mr-1.5 h-4 w-4" />Test Notification</Button>
-            <Link href={`/website-monitor/${id}/links`} className={buttonVariants({ variant: "outline", size: "sm" })}><Link2 className="mr-1.5 h-4 w-4" />ลิงก์เสีย</Link>
+            <Button variant="outline" size="sm" disabled={busy} onClick={testNotification}><Bell className="mr-1.5 h-4 w-4" />Test Website Monitor</Button>
+            <AuditNotifyButton label="Test Site Audit" size="sm" monitorId={id} monitorName={m.name} />
+            <Link href={`/website-monitor/${id}/links`} className={buttonVariants({ variant: "outline", size: "sm" })}><Link2 className="mr-1.5 h-4 w-4" />Site Audit</Link>
             <Button variant="outline" size="sm" disabled={busy} onClick={togglePause}>
               {paused ? <Play className="mr-1.5 h-4 w-4" /> : <Pause className="mr-1.5 h-4 w-4" />}{paused ? "Resume" : "Pause"}
             </Button>

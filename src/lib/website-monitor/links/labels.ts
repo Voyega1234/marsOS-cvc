@@ -94,3 +94,33 @@ export function brokenAdvice(httpStatus: number | null, error: string | null): s
   if (httpStatus !== null && httpStatus >= 400) return "เปิด URL นี้ดูสาเหตุ แล้วแก้ลิงก์ในหน้าที่ระบุให้ชี้ไป URL ที่ใช้งานได้";
   return "เปิด URL นี้ในเบราว์เซอร์เพื่อยืนยัน ถ้าเปิดไม่ได้ให้แก้ลิงก์หรือเอาลิงก์ออก";
 }
+
+/** One line: the usual cause of a broken URL, chosen by how it failed (Thai). The scan sees the answer only, so the wording says "usually". */
+export function brokenCause(httpStatus: number | null, error: string | null): string {
+  if (error) {
+    switch (error) {
+      case "timeout":
+        return "ปลายทางตอบช้าเกินเวลาที่รอ อาจเป็นชั่วคราว หรือเซิร์ฟเวอร์ปลายทางมีปัญหา";
+      case "dns":
+        return "ไม่พบโดเมนของลิงก์นี้ มักเกิดจากโดเมนหมดอายุ เลิกใช้ หรือพิมพ์ผิด";
+      case "refused":
+      case "reset":
+        return "เซิร์ฟเวอร์ปลายทางปิดการเชื่อมต่อ มักเกิดจากเว็บปลายทางล่มหรือกันบอท";
+      case "tls":
+        return "ใบรับรอง SSL ของปลายทางหมดอายุหรือตั้งค่าไม่ถูกต้อง";
+      case "too_many_redirects":
+      case "bad_redirect":
+        return "กฎ redirect ของ URL นี้วนซ้ำหรือชี้ไปที่อยู่ที่ไม่ถูกต้อง";
+      default:
+        return "เชื่อมต่อไปยังปลายทางไม่ได้ในช่วงที่สแกน";
+    }
+  }
+  if (httpStatus === 404) return "หน้าปลายทางถูกลบหรือเปลี่ยน URL แล้วไม่ได้ทำ redirect หรือลิงก์พิมพ์ผิด";
+  if (httpStatus === 410) return "หน้าปลายทางถูกลบถาวร เซิร์ฟเวอร์แจ้งว่าไม่มีหน้านี้แล้ว";
+  if (httpStatus === 401) return "ปลายทางต้อง login ก่อนเข้า คนทั่วไปและบอทจึงเปิดไม่ได้";
+  if (httpStatus === 403) return "ปลายทางปฏิเสธการเข้าถึง มักเกิดจากการจำกัดสิทธิ์หรือระบบกันบอท";
+  if (httpStatus === 429) return "ปลายทางจำกัดจำนวนคำขอ จึงไม่ตอบการสแกน หน้าจริงอาจยังเปิดได้";
+  if (httpStatus !== null && httpStatus >= 500) return "เซิร์ฟเวอร์ปลายทางทำงานผิดพลาดตอนเปิด URL นี้ อาจเป็นชั่วคราว";
+  if (httpStatus !== null && httpStatus >= 400) return "ปลายทางปฏิเสธคำขอนี้ มักเกิดจาก URL ไม่ถูกต้องหรือถูกจำกัดการเข้าถึง";
+  return "ปลายทางไม่ตอบในช่วงที่สแกน";
+}

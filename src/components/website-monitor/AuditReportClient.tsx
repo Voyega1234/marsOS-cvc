@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Activity, Download, ExternalLink, History, Radar, ScanSearch } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState, PageHeader, Panel } from "@/components/ds";
 import { AUDIT_EXPORT_TYPES, type AuditExportType, type AuditReportResponse } from "@/lib/website-monitor/links/audit-types";
+import { issueTabOf, type IssueTab } from "@/lib/website-monitor/links/issue-tabs";
 import type { LinksMonitorResponse } from "@/lib/website-monitor/links/types";
 import AuditCharts from "./audit/AuditCharts";
 import AuditSkeleton from "./audit/AuditSkeleton";
@@ -21,7 +22,7 @@ import { API, BackLink, LoadError, fmtDateTime, useApiData } from "./shared";
 const EXPORT_LABEL: Record<AuditExportType, string> = {
   urls: "URL ทั้งหมด",
   issues: "ปัญหาทั้งหมด",
-  "broken-links": "ลิงก์เสีย",
+  "broken-links": "Broken Links",
   "images-no-alt": "รูปที่ไม่มี alt",
 };
 
@@ -30,21 +31,31 @@ const LATEST_ONLY_EXPORTS: AuditExportType[] = ["urls", "images-no-alt"];
 
 const SEC_HEALTH = "audit-seo-health";
 const SEC_ISSUES = "audit-issues";
-const SEC_LINKS = "audit-links";
 const SEC_CHARTS = "audit-charts";
 const SEC_INDEXABILITY = "audit-indexability";
+const SEC_SETUP = "audit-setup";
 const SEC_EXPORT = "audit-export";
 
-/** Full Site Audit report of one site. Broken-link settings and the scan button live in the LinksPanel below the issues. */
+/**
+ * Full Site Audit report of one site. The broken links are listed inside the Issues card; the LinksPanel draws only
+ * its Set up card (schedule and the scan button) just before Export.
+ * Query parameters: `scan=<scanId>` shows an earlier round; `issues=all|new|existing|fixed` opens the Issues card on
+ * that tab and scrolls to it once the report is on the page (the link the Slack message uses). Other values are ignored.
+ */
 export default function AuditReportClient({ monitorId }: { monitorId: string }) {
   // null = the latest round. The first value comes from ?scan= once the page is in the browser.
   const [scanId, setScanId] = useState<string | null>(null);
   const [scanReady, setScanReady] = useState(false);
   const [openRule, setOpenRule] = useState<string | null>(null);
+  // The tab asked by ?issues= (null = none asked, the Issues card opens on "all").
+  const [issuesTab, setIssuesTab] = useState<IssueTab | null>(null);
+  const scrolledToIssues = useRef(false);
 
   useEffect(() => {
-    const fromUrl = new URLSearchParams(window.location.search).get("scan");
+    const q = new URLSearchParams(window.location.search);
+    const fromUrl = q.get("scan");
     setScanId(fromUrl ? fromUrl : null);
+    setIssuesTab(issueTabOf(q.get("issues")));
     setScanReady(true);
   }, []);
 
@@ -81,6 +92,15 @@ export default function AuditReportClient({ monitorId }: { monitorId: string }) 
 
   const earlier = !!data && !data.isLatest && !!scanId;
   const switching = report.loading && !!data;
+
+  // ?issues=<tab>: scroll to the Issues card once, when the report (and so the card) is on the page.
+  const issuesOnPage = !!run && !!summary && !(site.loading && !site.data);
+  useEffect(() => {
+    if (!issuesTab || !issuesOnPage || scrolledToIssues.current) return;
+    scrolledToIssues.current = true;
+    const timer = window.setTimeout(() => scrollToSection(SEC_ISSUES), 150);
+    return () => window.clearTimeout(timer);
+  }, [issuesTab, issuesOnPage]);
 
   function openRuleFromTop(rule: string) {
     setOpenRule(rule);
@@ -134,9 +154,9 @@ export default function AuditReportClient({ monitorId }: { monitorId: string }) 
   const navItems = [
     { id: SEC_HEALTH, label: "SEO Health" },
     { id: SEC_ISSUES, label: "ปัญหาที่พบ" },
-    { id: SEC_LINKS, label: "ลิงก์เสีย" },
     { id: SEC_CHARTS, label: "กราฟ" },
     { id: SEC_INDEXABILITY, label: "Indexability" },
+    { id: SEC_SETUP, label: "Set up" },
     { id: SEC_EXPORT, label: "Export" },
   ];
 
@@ -170,8 +190,8 @@ export default function AuditReportClient({ monitorId }: { monitorId: string }) 
             <EmptyState
               icon={<ScanSearch className="h-6 w-6" />}
               title="ยังไม่มีผล audit"
-              description="ยังไม่เคยสแกนเว็บนี้ เปิดการสแกนและกดสแกนตอนนี้ได้ที่ส่วนลิงก์เสียด้านล่างของหน้านี้ ผลจะขึ้นที่นี่เมื่อสแกนเสร็จ"
-              action={<Button type="button" variant="outline" onClick={() => scrollToSection(SEC_LINKS)}>ไปที่ปุ่มสแกนตอนนี้</Button>}
+              description="ยังไม่เคยสแกนเว็บนี้ เปิดการสแกนและกดสแกนตอนนี้ได้ที่การ์ด Set up ด้านล่างของหน้านี้ ผลจะขึ้นที่นี่เมื่อสแกนเสร็จ"
+              action={<Button type="button" variant="outline" onClick={() => scrollToSection(SEC_SETUP)}>ไปที่ปุ่มสแกนตอนนี้</Button>}
             />
           </Panel>
         ) : (
@@ -199,14 +219,12 @@ export default function AuditReportClient({ monitorId }: { monitorId: string }) 
                 scanId={scanId}
                 openRule={openRule}
                 onOpenRuleChange={setOpenRule}
+                initialTab={issuesTab}
+                roundKey={run.scanId}
               />
             </section>
           </>
         )}
-
-        <section id={SEC_LINKS} className="scroll-mt-20">
-          <LinksPanel monitorId={monitorId} scanId={scanId} onScanChange={setScanId} />
-        </section>
 
         {run && summary ? (
           <>
@@ -216,6 +234,15 @@ export default function AuditReportClient({ monitorId }: { monitorId: string }) 
             <section id={SEC_INDEXABILITY} className="scroll-mt-20">
               <IndexabilitySection monitorId={monitorId} rules={summary.rules} scanId={scanId} />
             </section>
+          </>
+        ) : null}
+
+        <section id={SEC_SETUP} className="scroll-mt-20">
+          <LinksPanel monitorId={monitorId} part="setup" />
+        </section>
+
+        {run && summary ? (
+          <>
             <section id={SEC_EXPORT} className="scroll-mt-20">
               <Panel title="Export" subtitle="ดาวน์โหลดเป็นไฟล์ CSV">
                 <div className="flex flex-wrap gap-3">

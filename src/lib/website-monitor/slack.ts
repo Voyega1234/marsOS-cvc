@@ -325,41 +325,29 @@ export function normalizeSlackMemberId(input: string): string | null {
   return /^[UW][A-Z0-9]{5,20}$/.test(v) ? v : null;
 }
 
-/** A person to tag in an alert: Slack member id plus the name the message addresses them by. */
+/** A person to tag in an alert: Slack member id plus the name shown in the app (the message carries the tag only). */
 export interface SlackMention {
   memberId: string;
   name: string;
 }
 
 /**
- * The line that tags the owners and addresses them by name, for example "<@U012ABCDEF> พี่กิ๊กครับ"
- * (wording set by the owner on 2026-11-30: "พี่" + name + "ครับ", names stored in Thai; the ending was "ค้าบ" at first and the owner changed it to "ครับ" the same day).
- * A name in Latin letters gets a space on each side ("พี่ Giggs ครับ"), a Thai name does not.
- * A name that already starts with "พี่" or "คุณ" is used as typed.
- * The tag itself must stay unescaped; the name is typed by a user, so it is escaped. Invalid ids and repeats are dropped.
+ * The line that tags the owners, for example "<@U012ABCDEF> <@W0123456>": the tags only.
+ * The owner's order on 2026-12-14: tag the person and say nothing else, no name and no "พี่…ครับ"
+ * (from 2026-11-30 until then the line also addressed each owner by name).
+ * `name` stays on SlackMention for the pickers in the app; it never goes into a message.
+ * Invalid ids and repeats are dropped.
  */
 function ownerLine(mentions: SlackMention[]): string | null {
-  const latin = /[A-Za-z0-9]/;
   const seen = new Set<string>();
   const parts: string[] = [];
-  let lastName = "";
   for (const m of mentions) {
     const id = normalizeSlackMemberId(m.memberId);
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const name = (m.name || "").trim();
-    lastName = name;
-    const called = !name
-      ? ""
-      : name.startsWith("พี่") || name.startsWith("คุณ")
-        ? name
-        : latin.test(name[0])
-          ? `พี่ ${name}`
-          : `พี่${name}`;
-    parts.push(called ? `<@${id}> ${esc(called)}` : `<@${id}>`);
+    parts.push(`<@${id}>`);
   }
-  if (!parts.length) return null;
-  return `${parts.join(" ")}${lastName && latin.test(lastName[lastName.length - 1]) ? " " : ""}ครับ`;
+  return parts.length ? parts.join(" ") : null;
 }
 
 const MEANING_REFUSED = "เว็บยังทำงานอยู่ แต่ติดสิทธิ์ หรือโดนไฟร์วอลล์บล็อก";

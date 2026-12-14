@@ -50,7 +50,7 @@ test("the test message of a monitor tags its owners, or says that nobody is chos
     ":white_check_mark: *TEST* Test notification from Mars Website Monitor",
     "Website: Shop &lt;b&gt; (https://shop.example/?a=1&amp;b=2)",
     "โปรเจกต์ที่ 3 จาก 25",
-    "<@U0TESTTEST1> พี่กิ๊กครับ",
+    "<@U0TESTTEST1>",
   ]);
   const none = testMessageFor({ name: "Shop", url: "https://shop.example/" }, [{ memberId: "not-an-id", name: "กิ๊ก" }]);
   assert.deepEqual(none.split("\n").slice(1), ["Website: Shop (https://shop.example/)", "ผู้ดูแล: ยังไม่ได้เลือก"]);

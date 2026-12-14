@@ -208,6 +208,24 @@ export interface AuditWeekReport {
   gone: number;
 }
 
+/** Rounds of the Health score chart in the Slack message. */
+export const MAX_HEALTH_HISTORY = 8;
+
+/** The figures of the SEO Health card of the report page that the audit run does not hold in a column of its own. */
+export interface AuditMessageHealth {
+  /** HTML pages the crawl read; null on a run stored before the figure existed. */
+  pages: number | null;
+  /** Live HTML pages that are new / gone since the previous crawl; null when not known. */
+  pagesAdded: number | null;
+  pagesRemoved: number | null;
+  /** Deepest click depth of a crawled HTML page; null when not known. */
+  maxDepth: number | null;
+  /** Average time to first byte of the HTML pages, in milliseconds; null when not known. */
+  avgTtfbMs: number | null;
+  /** Health score of the latest rounds, oldest first, this round last; at most MAX_HEALTH_HISTORY. */
+  history: { at: Date; score: number }[];
+}
+
 export interface AuditMessageInput {
   monitor: { id: string; name: string; url: string };
   healthScore: number;
@@ -218,7 +236,9 @@ export interface AuditMessageInput {
   notices: number;
   internalUrls: number;
   week: AuditWeekReport;
-  /** The broken links part (layer 2), or null when the site has no open broken link. */
+  /** The broken links, or null when the site has no open broken link. */
   broken: BrokenLinksReport | null;
   truncated: boolean;
+  /** The rest of the SEO Health card. Absent or null: the card shows the figures above only. */
+  health?: AuditMessageHealth | null;
 }

@@ -4,24 +4,42 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip, Segmented } from "@/components/ds";
+import { auditCauseOf } from "@/lib/website-monitor/links/audit-cause";
 import { auditGuideOf } from "@/lib/website-monitor/links/audit-guide";
 import { AUDIT_RULE_BY_ID, type AuditIssueListResponse } from "@/lib/website-monitor/links/audit-types";
+import type { IssueTab } from "@/lib/website-monitor/links/issue-tabs";
 import { API, LoadError, LoadingBlock, fmtDate, useApiData } from "../shared";
 import { fmtNum, scanIdParam, ScrollTable } from "./audit-shared";
 
 type State = "open" | "resolved";
 
+const EMPTY_TEXT: Record<Exclude<IssueTab, "all">, string> = {
+  new: "ไม่มี URL ที่พบปัญหานี้ใหม่ในรอบนี้",
+  existing: "ไม่มี URL ที่มีปัญหานี้ค้างมาจากรอบก่อน",
+  fixed: "ไม่มี URL ที่แก้ปัญหานี้แล้วในรอบนี้",
+};
+
 /**
- * The "what to do" guide of one rule and the list of URLs that have the issue (50 per page, open / resolved).
- * Mount it only while the row is open; it fetches on mount. Give it key={rule + scanId}.
+ * The cause and the "what to do" guide of one rule, and the list of URLs that have the issue (50 per page).
+ * Mount it only while the row is open; it fetches on mount. Give it key={rule + scanId + view}.
  * scanId (optional) shows the list as it stood at that earlier round; null / absent = the latest round.
+ * view "all" (default) lists open URLs with a switch to the resolved ones; "new", "existing" and "fixed"
+ * lock the list to that tab of the Issues card (the API's `only` filter) and show no switch.
  */
-export default function IssueDetail({ monitorId, rule, scanId = null }: { monitorId: string; rule: string; scanId?: string | null }) {
-  const [state, setState] = useState<State>("open");
+export default function IssueDetail({ monitorId, rule, scanId = null, view = "all" }: {
+  monitorId: string;
+  rule: string;
+  scanId?: string | null;
+  view?: IssueTab;
+}) {
+  const [ownState, setState] = useState<State>("open");
   const [page, setPage] = useState(1);
+  const locked = view !== "all";
+  const state: State = locked ? (view === "fixed" ? "resolved" : "open") : ownState;
   const def = AUDIT_RULE_BY_ID[rule];
+  const cause = auditCauseOf(rule);
   const guide = auditGuideOf(rule);
-  const url = `${API}/links/${monitorId}/audit/issues?rule=${encodeURIComponent(rule)}&state=${state}&page=${page}${scanIdParam(scanId)}`;
+  const url = `${API}/links/${monitorId}/audit/issues?rule=${encodeURIComponent(rule)}&state=${state}&page=${page}${locked ? `&only=${view}` : ""}${scanIdParam(scanId)}`;
   const list = useApiData<AuditIssueListResponse>(url);
   const data = list.data;
   const pages = data ? Math.max(1, Math.ceil(data.total / Math.max(1, data.pageSize))) : 1;
@@ -30,7 +48,13 @@ export default function IssueDetail({ monitorId, rule, scanId = null }: { monito
     <div className="space-y-3">
       {def ? (
         <div className="rounded-2xl border border-brand-blue/30 bg-brand-blue/5 px-4 py-3 text-sm text-brand-navy dark:border-brand-blue/40 dark:bg-brand-blue/10">
-          <p className="text-xs font-semibold uppercase tracking-wide text-brand-blue">แนะนำให้ทำ</p>
+          {cause ? (
+            <>
+              <p className="text-xs font-semibold uppercase tracking-wide text-brand-blue">สาเหตุ</p>
+              <p className="mt-1 font-medium">{cause}</p>
+            </>
+          ) : null}
+          <p className={`text-xs font-semibold uppercase tracking-wide text-brand-blue${cause ? " mt-3" : ""}`}>แนะนำให้ทำ</p>
           <p className="mt-1 font-medium">{def.fix}</p>
           {guide ? (
             <>
@@ -45,14 +69,16 @@ export default function IssueDetail({ monitorId, rule, scanId = null }: { monito
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Segmented<State>
-          size="sm"
-          ariaLabel="สถานะ"
-          value={state}
-          onChange={(v) => { setState(v); setPage(1); }}
-          options={[{ value: "open", label: "ยังมีปัญหา" }, { value: "resolved", label: "แก้แล้ว" }]}
-        />
+      <div className={`flex flex-wrap items-center gap-2 ${locked ? "justify-end" : "justify-between"}`}>
+        {locked ? null : (
+          <Segmented<State>
+            size="sm"
+            ariaLabel="สถานะ"
+            value={state}
+            onChange={(v) => { setState(v); setPage(1); }}
+            options={[{ value: "open", label: "ยังมีปัญหา" }, { value: "resolved", label: "แก้แล้ว" }]}
+          />
+        )}
         {data ? <span className="text-xs text-gray-500">{fmtNum(data.total)} URL</span> : null}
       </div>
 
@@ -61,7 +87,9 @@ export default function IssueDetail({ monitorId, rule, scanId = null }: { monito
       ) : list.error && !data ? (
         <LoadError message={list.error} onRetry={() => void list.reload()} />
       ) : data && data.items.length === 0 ? (
-        <p className="py-4 text-center text-sm text-gray-500">{state === "open" ? "ไม่มี URL ที่ยังมีปัญหานี้" : "ยังไม่มี URL ที่แก้แล้ว"}</p>
+        <p className="py-4 text-center text-sm text-gray-500">
+          {view !== "all" ? EMPTY_TEXT[view] : state === "open" ? "ไม่มี URL ที่ยังมีปัญหานี้" : "ยังไม่มี URL ที่แก้แล้ว"}
+        </p>
       ) : data ? (
         <>
           <ScrollTable>

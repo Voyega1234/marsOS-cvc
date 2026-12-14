@@ -95,7 +95,7 @@ export default function LinksOverviewClient() {
           <EmptyState
             icon={<ScanSearch className="h-6 w-6" />}
             title="ยังไม่มีเว็บที่เปิด Site Audit"
-            description="เปิดเว็บที่ต้องการจากหน้า Monitors แล้วกดปุ่ม “ลิงก์เสีย” ที่อยู่ข้างปุ่ม Test Notification เพื่อเปิดการสแกน จากนั้นผลจะมาแสดงที่นี่"
+            description="เปิดเว็บที่ต้องการจากหน้า Monitors แล้วกดปุ่ม “Site Audit” ที่อยู่ข้างปุ่ม Test Site Audit เพื่อเปิดการสแกน จากนั้นผลจะมาแสดงที่นี่"
             action={<Link href="/website-monitor" className="text-sm font-medium text-brand-blue hover:underline">ไปหน้า Monitors</Link>}
           />
         </Panel>

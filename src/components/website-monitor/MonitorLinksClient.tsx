@@ -33,8 +33,8 @@ export default function MonitorLinksClient({ id }: { id: string }) {
     <div>
       <BackLink href={`/website-monitor/${id}`}>← กลับไปหน้า monitor</BackLink>
       <PageHeader
-        eyebrow="Website Monitor · ลิงก์เสีย"
-        title={m ? m.name : "ลิงก์เสีย"}
+        eyebrow="Website Monitor · Broken Links"
+        title={m ? m.name : "Broken Links"}
         subtitle={m ? <span className="break-all">{m.url}</span> : undefined}
         actions={
           <Link href={`/website-monitor/links/${id}`} className={buttonVariants({ variant: "outline", size: "sm" })}>ดูรายงาน Site Audit</Link>
