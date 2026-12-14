@@ -34,6 +34,7 @@ export const CONNECTOR_GUIDE: Partial<Record<ConnectionType, ConnectorGuide>> = 
       "ก็อป “Measurement ID” (ขึ้นต้น G-) มาวางช่อง Measurement ID",
       "เลื่อนลงหา “Measurement Protocol API secrets” → กด Create → ก็อป “Secret value” มาวางช่อง API Secret",
       "กด Save → Test Connection",
+      "(แนะนำ) ให้เห็นที่มาของ Lead ในรายงาน GA4: Admin → Data display → Custom definitions → Create custom dimension → Scope เลือก Event → ช่อง Event parameter ใส่ทีละตัว: lead_channel_group, lead_source, lead_medium, lead_campaign, lead_ad_platform · เพิ่มได้ตามต้องการ: lead_channel, lead_adset, lead_content, lead_keyword, lead_click_id_type, lead_landing_page, lead_referrer · GA4 เริ่มเก็บค่าหลังสร้าง dimension (รอ 24–48 ชม.) ไม่ย้อนหลัง",
     ],
     link: { label: "เปิด Google Analytics", url: "https://analytics.google.com/" },
   },

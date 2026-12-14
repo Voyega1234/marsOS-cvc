@@ -36,8 +36,19 @@ function ctx(leadOver: Partial<Lead> = {}, click?: ClickSignals, eventName = "ge
   return { lead: lead(leadOver), eventName, value: 100, currency: "THB", projectId: "proj1", projectName: "Test", click };
 }
 
-type Ga4 = { client_id: string; user_id?: string; events: { name: string; params: Record<string, unknown> }[] };
-const ga4 = (c: SendContext, measurementId?: string, now?: Date) => buildGa4Payload(c, measurementId, now) as Ga4;
+type Ga4Event = { name: string; params: Record<string, unknown> };
+type Ga4 = { client_id: string; user_id?: string; events: Ga4Event[] };
+/** JSON round trip, so the payload is what GA4 receives (no undefined keys). */
+const ga4 = (c: SendContext, measurementId?: string, now?: Date) =>
+  JSON.parse(JSON.stringify(buildGa4Payload(c, measurementId, now))) as Ga4;
+/** Parameters of the conversion event itself, wherever it sits in the request. */
+const ga4Params = (c: SendContext, measurementId?: string, now?: Date) => {
+  const event = ga4(c, measurementId, now).events.find((e) => e.name === c.eventName);
+  assert.ok(event);
+  return event.params;
+};
+const ga4Campaign = (c: SendContext, measurementId?: string, now?: Date) =>
+  ga4(c, measurementId, now).events.find((e) => e.name === "campaign_details");
 
 /** Runs `fn` with global fetch stubbed (200 + {}), returns the captured requests, restores fetch. */
 async function captureFetch(
@@ -61,17 +72,156 @@ async function captureFetch(
 
 // ---- GA4 -------------------------------------------------------------------
 
-test("GA4: no click signals gives the payload the system sent before", () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(buildGa4Payload(ctx(), "G-ABC123"))), {
+test("GA4: a lead with no channel and no click signals sends its UTM values and nothing invented", () => {
+  assert.deepEqual(ga4(ctx(), "G-ABC123"), {
     client_id: "lead.lead1",
     user_id: "Uabc",
     events: [
       {
         name: "generate_lead",
-        params: { currency: "THB", value: 100, project_id: "proj1", lead_id: "lead1", source: "google", campaign: "brand" },
+        params: {
+          currency: "THB",
+          value: 100,
+          project_id: "proj1",
+          lead_id: "lead1",
+          source: "google",
+          campaign: "brand",
+          lead_source: "google",
+          lead_campaign: "brand",
+        },
       },
     ],
   });
+});
+
+const PAID_SEARCH = {
+  source: "google",
+  campaign: "brand",
+  adset: "exact",
+  content: "ad-1",
+  keyword: "buy shoes",
+  gclid: "G1",
+  channelGroup: "Paid Search",
+  channel: "google / cpc",
+} as Partial<Lead>;
+
+test("GA4: the lead's own attribution goes out as lead_* parameters", () => {
+  const click: ClickSignals = {
+    landingUrl: "https://shop.example/p/shoes?utm_source=google&gclid=G1",
+    referrer: "https://www.google.com/search?q=shoes",
+  };
+  const params = ga4Params(ctx(PAID_SEARCH, click), "G-ABC123");
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(params).filter(([k]) => k.startsWith("lead_") && k !== "lead_id")),
+    {
+      lead_channel_group: "Paid Search",
+      lead_channel: "google / cpc",
+      lead_source: "google",
+      lead_medium: "cpc",
+      lead_campaign: "brand",
+      lead_adset: "exact",
+      lead_content: "ad-1",
+      lead_keyword: "buy shoes",
+      lead_ad_platform: "google_ads",
+      lead_click_id_type: "gclid",
+      lead_landing_page: "https://shop.example/p/shoes",
+      lead_referrer: "google.com",
+    }
+  );
+  assert.equal(params.source, "google");
+  assert.equal(params.medium, "cpc");
+  assert.equal(params.keyword, "buy shoes");
+  // The click id itself never leaves the system through GA4.
+  assert.equal(JSON.stringify(params).includes("G1"), false);
+  assert.ok(Object.keys(params).length <= 25);
+});
+
+test("GA4: an ad click with no UTM tags is still stated as paid, per platform", () => {
+  const cases: [Partial<Lead>, ClickSignals | undefined, string, string, string, string][] = [
+    [{ gclid: "G1", channelGroup: "Paid Search", channel: "google.com / (none)" } as Partial<Lead>, undefined, "Paid Search", "google / cpc", "google_ads", "gclid"],
+    [{ msclkid: "M1", channelGroup: "Paid Search", channel: "(direct) / (none)" } as Partial<Lead>, undefined, "Paid Search", "bing / cpc", "microsoft_ads", "msclkid"],
+    [{ fbclid: "F1", channelGroup: "Paid Social", channel: "l.facebook.com / (none)" } as Partial<Lead>, undefined, "Paid Social", "facebook / paid_social", "meta", "fbclid"],
+    [{ ttclid: "T1", channelGroup: "Paid Social", channel: "(direct) / (none)" } as Partial<Lead>, undefined, "Paid Social", "tiktok / paid_social", "tiktok", "ttclid"],
+    // Click ids the channel rules do not read: the stored group is wrong, the click id is right.
+    [{ channelGroup: "Direct", channel: "(direct) / (none)" } as Partial<Lead>, { gbraid: "gbraid-value-1" }, "Paid Search", "google / cpc", "google_ads", "gbraid"],
+    [{ channelGroup: "Organic Search", channel: "google.com / organic" } as Partial<Lead>, { wbraid: "wbraid-value-1" }, "Paid Search", "google / cpc", "google_ads", "wbraid"],
+    [{ channelGroup: "Direct", channel: "line / add-friend" } as Partial<Lead>, { lineClickId: "ldtag_abc-12345" }, "Paid Social", "line / paid_social", "line", "line_click_id"],
+  ];
+  for (const [leadOver, click, group, channel, platform, idType] of cases) {
+    const c = ctx({ source: null, campaign: null, ...leadOver }, click);
+    const params = ga4Params(c, "G-ABC123");
+    assert.equal(params.lead_channel_group, group);
+    assert.equal(params.lead_channel, channel);
+    assert.equal(params.lead_ad_platform, platform);
+    assert.equal(params.lead_click_id_type, idType);
+    // No UTM source: the legacy pair is not sent half filled.
+    assert.equal("source" in params || "medium" in params, false);
+    const [source, medium] = channel.split(" / ");
+    assert.deepEqual(ga4Campaign(c, "G-ABC123")?.params, { source, medium });
+  }
+});
+
+test("GA4: a UTM medium on a paid lead is kept as tagged", () => {
+  const params = ga4Params(
+    ctx({ source: "facebook", fbclid: "F1", channelGroup: "Paid Social", channel: "facebook / paid" } as Partial<Lead>),
+    "G-ABC123"
+  );
+  assert.equal(params.lead_channel, "facebook / paid");
+  assert.equal(params.medium, "paid");
+});
+
+test("GA4: campaign_details goes first when the session cannot be joined, with the lead's source", () => {
+  const payload = ga4(ctx(PAID_SEARCH), "G-ABC123");
+  assert.deepEqual(payload.events.map((e) => e.name), ["campaign_details", "generate_lead"]);
+  assert.deepEqual(payload.events[0].params, {
+    source: "google",
+    medium: "cpc",
+    campaign: "brand",
+    term: "buy shoes",
+    content: "ad-1",
+  });
+  const organic = ctx({ source: null, campaign: null, channelGroup: "Organic Search", channel: "google.com / organic" } as Partial<Lead>);
+  assert.deepEqual(ga4Campaign(organic, "G-ABC123")?.params, { source: "google.com", medium: "organic" });
+});
+
+test("GA4: no campaign_details when the web session is joined, or for a Direct lead", () => {
+  const start = 1_795_000_000;
+  const click: ClickSignals = { gaClientId: "2.2", gaSessions: { ABC123: String(start) } };
+  const joined = ga4(ctx(PAID_SEARCH, click), "G-ABC123", new Date((start + 600) * 1000));
+  assert.deepEqual(joined.events.map((e) => e.name), ["generate_lead"]);
+  assert.equal(joined.events[0].params.lead_channel_group, "Paid Search");
+  // Same lead a day later: the join is gone, so the source is stated.
+  const late = ga4(ctx(PAID_SEARCH, click), "G-ABC123", new Date((start + 25 * 3600) * 1000));
+  assert.deepEqual(late.events.map((e) => e.name), ["campaign_details", "generate_lead"]);
+
+  for (const channel of ["line / add-friend", "(direct) / (none)"]) {
+    const direct = ctx({ source: null, campaign: null, channelGroup: "Direct", channel } as Partial<Lead>);
+    assert.deepEqual(ga4(direct, "G-ABC123").events.map((e) => e.name), ["generate_lead"]);
+    const params = ga4Params(direct, "G-ABC123");
+    assert.equal(params.lead_channel_group, "Direct");
+    assert.equal(params.lead_channel, channel);
+    assert.equal("lead_ad_platform" in params, false);
+  }
+});
+
+test("GA4: values are cut at 100 characters and a bad URL is left out", () => {
+  const long = "x".repeat(300);
+  const params = ga4Params(
+    ctx(
+      { source: "google", campaign: long, keyword: long, channelGroup: "Paid Search", channel: "google / cpc" } as Partial<Lead>,
+      { landingUrl: `https://shop.example/${long}?a=1`, referrer: "javascript:alert(1)" }
+    ),
+    "G-ABC123"
+  );
+  assert.equal(String(params.lead_campaign).length, 100);
+  assert.equal(String(params.lead_keyword).length, 100);
+  assert.equal(String(params.lead_landing_page).length, 100);
+  assert.equal("lead_referrer" in params, false);
+  const details = ga4Campaign(
+    ctx({ source: "google", campaign: long, channelGroup: "Paid Search", channel: "google / cpc" } as Partial<Lead>),
+    "G-ABC123"
+  );
+  assert.equal(String(details?.params.campaign).length, 100);
 });
 
 test("GA4: client id from the click wins over the copy on the lead", () => {
@@ -83,7 +233,7 @@ test("GA4: client id from the click wins over the copy on the lead", () => {
 test("GA4: session id of this stream is sent, with engagement time, inside 24 hours", () => {
   const start = 1_795_000_000;
   const click: ClickSignals = { gaClientId: "2.2", gaSessions: { ABC123: String(start), OTHER9: "1795000111" } };
-  const params = ga4(ctx({}, click), "G-ABC123", new Date((start + 600) * 1000)).events[0].params;
+  const params = ga4Params(ctx({}, click), "G-ABC123", new Date((start + 600) * 1000));
   assert.equal(params.session_id, String(start));
   assert.equal(params.engagement_time_msec, 1);
 });
@@ -94,9 +244,9 @@ test("GA4: no session id after 24 hours, for another stream, or without a measur
   const soon = new Date((start + 600) * 1000);
   const late = new Date((start + 25 * 3600) * 1000);
   for (const params of [
-    ga4(ctx({}, click), "G-ABC123", late).events[0].params,
-    ga4(ctx({}, click), "G-ZZZ999", soon).events[0].params,
-    ga4(ctx({}, click), undefined, soon).events[0].params,
+    ga4Params(ctx({}, click), "G-ABC123", late),
+    ga4Params(ctx({}, click), "G-ZZZ999", soon),
+    ga4Params(ctx({}, click), undefined, soon),
   ]) {
     assert.equal("session_id" in params, false);
     assert.equal("engagement_time_msec" in params, false);
@@ -104,7 +254,7 @@ test("GA4: no session id after 24 hours, for another stream, or without a measur
 });
 
 test("GA4: purchase keeps its transaction id", () => {
-  assert.equal(ga4(ctx({ purchaseId: "INV-9" }, undefined, "purchase"), "G-ABC123").events[0].params.transaction_id, "INV-9");
+  assert.equal(ga4Params(ctx({ purchaseId: "INV-9" }, undefined, "purchase"), "G-ABC123").transaction_id, "INV-9");
 });
 
 // ---- Meta ------------------------------------------------------------------
