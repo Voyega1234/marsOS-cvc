@@ -10,7 +10,7 @@ import IssueDetail from "./IssueDetail";
 const INDEXABILITY_RULES = AUDIT_RULES.filter((r) => r.group === "indexability");
 
 /** Every rule of the "indexability" group with its count; a row opens the same URL list as the issues table. */
-export default function IndexabilitySection({ monitorId, rules }: { monitorId: string; rules: AuditRuleRow[] }) {
+export default function IndexabilitySection({ monitorId, rules, scanId = null }: { monitorId: string; rules: AuditRuleRow[]; scanId?: string | null }) {
   const [openRule, setOpenRule] = useState<string | null>(null);
   const byRule = new Map(rules.map((r) => [r.rule, r]));
 
@@ -34,7 +34,7 @@ export default function IndexabilitySection({ monitorId, rules }: { monitorId: s
                 <span className="min-w-0 flex-1 font-medium text-brand-navy">{def.title}</span>
                 <span className={`font-semibold tabular-nums ${crawled === 0 ? "text-gray-400" : "text-brand-navy"}`}>{fmtNum(crawled)}</span>
               </button>
-              {open ? <div className="pb-3 pl-6"><IssueDetail key={def.id} monitorId={monitorId} rule={def.id} /></div> : null}
+              {open ? <div className="pb-3 pl-6"><IssueDetail key={`${def.id}:${scanId ?? ""}`} monitorId={monitorId} rule={def.id} scanId={scanId} /></div> : null}
             </li>
           );
         })}

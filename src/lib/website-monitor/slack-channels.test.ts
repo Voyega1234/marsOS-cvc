@@ -1,6 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanChannelName, destinationKey, fallbackText, parseChannelInput, resolveDestination, type OrgSlack } from "./slack-channels";
+import {
+  MAX_CHANNELS_PER_KIND,
+  channelsFor,
+  cleanChannelName,
+  destinationKey,
+  fallbackText,
+  mergeChannelSet,
+  mergeSendResults,
+  parseChannelInput,
+  parseChannelsInput,
+  resolveDestination,
+  resolveDestinations,
+  type MonitorChannelSet,
+  type OrgSlack,
+  type SlackSendResult,
+} from "./slack-channels";
 import { isBotToken, isChannelId, slackErrorThai } from "./slack";
 
 const HOOK = "https://hooks.slack.com/services/T000/B000/xxxx";
@@ -105,4 +120,130 @@ test("Slack error codes are explained in Thai", () => {
   assert.match(slackErrorThai("channel_not_found"), /ไม่พบ channel/);
   assert.match(slackErrorThai("ratelimited"), /จำกัด/);
   assert.equal(slackErrorThai("something_new"), "Slack ตอบ error: something_new");
+});
+
+// ---------------------------------------------------------------------------
+// Several channels per site, separate Site Audit channels
+// ---------------------------------------------------------------------------
+
+const second = { id: "C0CCCCCC3", name: "alerts-site-b" };
+const auditA = { id: "C0DDDDDD4", name: "audit-site-a" };
+
+test("a list of channels of a request: undefined leaves it, null or [] removes all, duplicates are dropped", () => {
+  assert.equal(parseChannelsInput(undefined), undefined);
+  assert.deepEqual(parseChannelsInput(null), []);
+  assert.deepEqual(parseChannelsInput([]), []);
+  assert.deepEqual(parseChannelsInput([{ id: " C012ABCDEF ", name: "#alerts-example" }, { id: "C0AAAAAA1", name: "x" }]), [
+    { id: "C012ABCDEF", name: "alerts-example" },
+    { id: "C0AAAAAA1", name: "x" },
+  ]);
+  assert.deepEqual(parseChannelsInput([own, { ...own, name: "other name" }, second]), [own, second]);
+});
+
+test("a list of channels of a request: bad shapes and too many channels are a 400", () => {
+  assert.throws(() => parseChannelsInput("C012ABCDEF"), /ไม่ถูกต้อง/);
+  assert.throws(() => parseChannelsInput({ id: "C012ABCDEF", name: "x" }), /ไม่ถูกต้อง/);
+  assert.throws(() => parseChannelsInput([null]), /ไม่ถูกต้อง/);
+  assert.throws(() => parseChannelsInput(["C012ABCDEF"]), /ไม่ถูกต้อง/);
+  assert.throws(() => parseChannelsInput([{ id: "nope", name: "x" }]), /ไม่ถูกต้อง/);
+  const many = Array.from({ length: MAX_CHANNELS_PER_KIND + 1 }, (_, i) => ({ id: `C0000000${String(i).padStart(2, "0")}`, name: `c${i}` }));
+  assert.throws(() => parseChannelsInput(many), /ไม่เกิน/);
+  assert.equal(parseChannelsInput(many.slice(0, MAX_CHANNELS_PER_KIND))?.length, MAX_CHANNELS_PER_KIND);
+  try {
+    parseChannelsInput("x");
+  } catch (e) {
+    assert.equal((e as { status?: number }).status, 400);
+  }
+});
+
+test("channelsFor: Website Monitor channels as they are, Site Audit falls back to them when none is picked", () => {
+  const set: MonitorChannelSet = { monitor: [own, second], audit: [auditA] };
+  assert.deepEqual(channelsFor(set, "monitor"), [own, second]);
+  assert.deepEqual(channelsFor(set, "audit"), [auditA]);
+  assert.deepEqual(channelsFor({ monitor: [own, second], audit: [] }, "audit"), [own, second]);
+  assert.deepEqual(channelsFor({ monitor: [], audit: [auditA] }, "monitor"), []);
+  assert.deepEqual(channelsFor({ monitor: [], audit: [] }, "audit"), []);
+  assert.deepEqual(channelsFor(null, "monitor"), []);
+  assert.deepEqual(channelsFor(undefined, "audit"), []);
+});
+
+test("resolveDestinations: one destination per channel with a bot token, else default, webhook or none", () => {
+  const two = resolveDestinations(org(), [own, second]);
+  assert.equal(two.length, 2);
+  assert.deepEqual(two.map((d) => d.via === "channel" && d.channel.id), [own.id, second.id]);
+  assert.equal(two[0].via === "channel" && two[0].webhookUrl, HOOK);
+  const viaDefault = resolveDestinations(org(), []);
+  assert.equal(viaDefault.length, 1);
+  assert.equal(viaDefault[0].via, "default");
+  assert.deepEqual(resolveDestinations(org({ botToken: null }), [own, second]), [{ via: "webhook", webhookUrl: HOOK }]);
+  assert.deepEqual(resolveDestinations(org({ defaultChannel: null }), []), [{ via: "webhook", webhookUrl: HOOK }]);
+  assert.deepEqual(resolveDestinations(org({ defaultChannel: null, webhookUrl: null }), []), [{ via: "none" }]);
+  assert.deepEqual(resolveDestinations(null, [own]), [{ via: "none" }]);
+  assert.deepEqual(resolveDestinations(undefined, []), [{ via: "none" }]);
+});
+
+test("resolveDestination of one channel gives the same answer as before", () => {
+  assert.deepEqual(resolveDestination(org(), own), resolveDestinations(org(), [own])[0]);
+  assert.deepEqual(resolveDestination(org(), null), resolveDestinations(org(), [])[0]);
+});
+
+test("every channel of a site has its own destination key, so each gets its own combined message", () => {
+  const keys = resolveDestinations(org(), [own, second]).map((d) => destinationKey("org1", d));
+  assert.equal(new Set(keys).size, 2);
+});
+
+test("mergeChannelSet: the first channel then the extras by position; audit rows only in the audit list", () => {
+  const set = mergeChannelSet(own, [
+    { kind: "monitor", channelId: "C0EEEEEE5", channelName: "third", position: 2 },
+    { kind: "audit", channelId: auditA.id, channelName: auditA.name, position: 0 },
+    { kind: "monitor", channelId: second.id, channelName: second.name, position: 1 },
+  ]);
+  assert.deepEqual(set.monitor.map((c) => c.id), [own.id, second.id, "C0EEEEEE5"]);
+  assert.deepEqual(set.audit, [auditA]);
+});
+
+test("mergeChannelSet: no first channel, empty input and repeated ids", () => {
+  assert.deepEqual(mergeChannelSet(null, []), { monitor: [], audit: [] });
+  const set = mergeChannelSet(null, [
+    { kind: "monitor", channelId: second.id, channelName: second.name, position: 1 },
+    { kind: "monitor", channelId: second.id, channelName: "again", position: 2 },
+  ]);
+  assert.deepEqual(set.monitor, [second]);
+  assert.deepEqual(mergeChannelSet(own, [{ kind: "monitor", channelId: own.id, channelName: own.name, position: 1 }]).monitor, [own]);
+});
+
+const sent = (name: string): SlackSendResult => ({ ok: true, error: null, via: "channel", channelName: name });
+const failed = (name: string | null, error: string): SlackSendResult => ({ ok: false, error, via: name ? "channel" : "webhook", channelName: name });
+
+test("mergeSendResults: one result is returned unchanged, none is a failure", () => {
+  const one = sent("a");
+  assert.equal(mergeSendResults([one]), one);
+  const bad = failed("a", "บอทยังไม่ได้อยู่ใน channel นี้");
+  assert.equal(mergeSendResults([bad]), bad);
+  const none = mergeSendResults([]);
+  assert.equal(none.ok, false);
+  assert.equal(none.via, "none");
+  assert.equal(none.channelName, null);
+});
+
+test("mergeSendResults: all delivered gives every name and no error", () => {
+  const r = mergeSendResults([sent("a"), sent("b"), sent("c")]);
+  assert.deepEqual(r, { ok: true, error: null, via: "channel", channelName: "a, #b, #c" });
+  assert.equal(`#${r.channelName}`, "#a, #b, #c");
+});
+
+test("mergeSendResults: some delivered is ok, with the failures named", () => {
+  const r = mergeSendResults([sent("a"), failed("b", "บอทยังไม่ได้อยู่ใน channel นี้"), failed("c", "ไม่พบ channel")]);
+  assert.equal(r.ok, true);
+  assert.equal(r.channelName, "a");
+  assert.equal(r.error, "#b: บอทยังไม่ได้อยู่ใน channel นี้ · #c: ไม่พบ channel");
+});
+
+test("mergeSendResults: nothing delivered is a failure, via is the first destination's", () => {
+  const r = mergeSendResults([failed("a", "x"), failed("b", "y")]);
+  assert.equal(r.ok, false);
+  assert.equal(r.via, "channel");
+  assert.equal(r.channelName, null);
+  assert.equal(r.error, "#a: x · #b: y");
+  assert.equal(mergeSendResults([failed(null, "webhook down"), failed("b", "y")]).error, "webhook down · #b: y");
 });

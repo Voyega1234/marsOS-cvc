@@ -7,20 +7,21 @@ import { Chip, Segmented } from "@/components/ds";
 import { auditGuideOf } from "@/lib/website-monitor/links/audit-guide";
 import { AUDIT_RULE_BY_ID, type AuditIssueListResponse } from "@/lib/website-monitor/links/audit-types";
 import { API, LoadError, LoadingBlock, fmtDate, useApiData } from "../shared";
-import { fmtNum, ScrollTable } from "./audit-shared";
+import { fmtNum, scanIdParam, ScrollTable } from "./audit-shared";
 
 type State = "open" | "resolved";
 
 /**
  * The "what to do" guide of one rule and the list of URLs that have the issue (50 per page, open / resolved).
- * Mount it only while the row is open; it fetches on mount. Give it key={rule}.
+ * Mount it only while the row is open; it fetches on mount. Give it key={rule + scanId}.
+ * scanId (optional) shows the list as it stood at that earlier round; null / absent = the latest round.
  */
-export default function IssueDetail({ monitorId, rule }: { monitorId: string; rule: string }) {
+export default function IssueDetail({ monitorId, rule, scanId = null }: { monitorId: string; rule: string; scanId?: string | null }) {
   const [state, setState] = useState<State>("open");
   const [page, setPage] = useState(1);
   const def = AUDIT_RULE_BY_ID[rule];
   const guide = auditGuideOf(rule);
-  const url = `${API}/links/${monitorId}/audit/issues?rule=${encodeURIComponent(rule)}&state=${state}&page=${page}`;
+  const url = `${API}/links/${monitorId}/audit/issues?rule=${encodeURIComponent(rule)}&state=${state}&page=${page}${scanIdParam(scanId)}`;
   const list = useApiData<AuditIssueListResponse>(url);
   const data = list.data;
   const pages = data ? Math.max(1, Math.ceil(data.total / Math.max(1, data.pageSize))) : 1;

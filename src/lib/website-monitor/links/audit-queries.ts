@@ -15,10 +15,13 @@ import {
   type AuditSummary,
 } from "./audit-types";
 import { brokenStatusText } from "./labels";
+import { openAtWhere, pickRound, type RoundPick } from "./report-history";
 
 export const AUDIT_PAGE_SIZE = 50;
 export const MAX_EXPORT_ROWS = 20_000;
 const HISTORY_POINTS = 12;
+/** Rounds offered in the round picker. The audit keeps the latest 60 runs of a site. */
+export const MAX_ROUNDS = 60;
 
 export const EMPTY_AUDIT_OVERVIEW: AuditOverviewFields = {
   healthScore: null, previousHealthScore: null, internalUrls: null, urlsWithErrors: null, errors: null, warnings: null, notices: null, newIssues: null, auditFinishedAt: null,
@@ -30,7 +33,33 @@ async function requireOrgMonitor(orgId: string, monitorId: string) {
   return m;
 }
 
-export function runDto(r: WmAuditRun): AuditRunDto {
+/** A run without its summary: what the round list and the round picker need. */
+const RUN_LIGHT = {
+  scanId: true, finishedAt: true, healthScore: true, internalUrls: true, urlsWithErrors: true,
+  errors: true, warnings: true, notices: true, newIssues: true, fixedIssues: true,
+} as const;
+type LightRun = Pick<WmAuditRun, keyof typeof RUN_LIGHT>;
+
+interface Round {
+  /** Every kept round, newest first. */
+  runs: LightRun[];
+  pick: RoundPick<LightRun>;
+  /** Start of the picked round: when its crawl started, or the end of the round before it. Null when neither is known. */
+  from: Date | null;
+  /** End of the picked round. Null when the site has no round yet. */
+  to: Date | null;
+}
+
+/** The round a request asks for. No id, an unknown id or the newest id all answer the newest round (isLatest). */
+async function loadRound(orgId: string, monitorId: string, scanId: string | null | undefined): Promise<Round> {
+  const runs = await prisma.wmAuditRun.findMany({ where: { monitorId, organizationId: orgId }, orderBy: { finishedAt: "desc" }, take: MAX_ROUNDS, select: RUN_LIGHT });
+  const pick = pickRound(runs, scanId);
+  if (!pick.run) return { runs, pick, from: null, to: null };
+  const scan = await prisma.wmLinkScan.findUnique({ where: { id: pick.run.scanId }, select: { startedAt: true } });
+  return { runs, pick, from: scan?.startedAt ?? pick.previous?.finishedAt ?? null, to: pick.run.finishedAt };
+}
+
+export function runDto(r: LightRun): AuditRunDto {
   return {
     scanId: r.scanId,
     finishedAt: r.finishedAt.toISOString(),
@@ -45,49 +74,66 @@ export function runDto(r: WmAuditRun): AuditRunDto {
   };
 }
 
-/** GET .../audit: never throws for a missing table, it answers storageReady:false. */
-export async function getAuditReport(orgId: string, monitorId: string): Promise<AuditReportResponse> {
+/**
+ * GET .../audit: never throws for a missing table, it answers storageReady:false.
+ * `scanId` picks an earlier round; without it (or with an unknown id) the newest round is answered.
+ */
+export async function getAuditReport(orgId: string, monitorId: string, scanId?: string | null): Promise<AuditReportResponse> {
   await requireOrgMonitor(orgId, monitorId);
   try {
-    const runs = await prisma.wmAuditRun.findMany({ where: { monitorId, organizationId: orgId }, orderBy: { finishedAt: "desc" }, take: HISTORY_POINTS });
-    const latest = runs[0] ?? null;
+    const { runs, pick } = await loadRound(orgId, monitorId, scanId);
+    const shown = pick.run;
+    const full = shown
+      ? await prisma.wmAuditRun.findFirst({ where: { monitorId, organizationId: orgId, scanId: shown.scanId }, select: { summary: true } })
+      : null;
     return {
       storageReady: true,
-      run: latest ? runDto(latest) : null,
-      previous: runs[1] ? runDto(runs[1]) : null,
-      history: runs.slice().reverse().map((r) => ({ finishedAt: r.finishedAt.toISOString(), healthScore: r.healthScore })),
-      summary: latest ? (latest.summary as unknown as AuditSummary) : null,
+      run: shown ? runDto(shown) : null,
+      previous: pick.previous ? runDto(pick.previous) : null,
+      // The chart ends at the round that is shown.
+      history: shown
+        ? runs.slice(pick.index, pick.index + HISTORY_POINTS).reverse().map((r) => ({ finishedAt: r.finishedAt.toISOString(), healthScore: r.healthScore }))
+        : [],
+      summary: full ? (full.summary as unknown as AuditSummary) : null,
+      runs: runs.map(runDto),
+      isLatest: pick.isLatest,
     };
   } catch (e) {
-    if (isMissingStorage(e)) return { storageReady: false, run: null, previous: null, history: [], summary: null };
+    if (isMissingStorage(e)) return { storageReady: false, run: null, previous: null, history: [], summary: null, runs: [], isLatest: true };
     throw e;
   }
 }
 
-/** GET .../audit/issues. An unknown rule is a 400. */
-export async function getAuditIssues(orgId: string, monitorId: string, rule: string, state: "open" | "resolved", pageNo: number): Promise<AuditIssueListResponse> {
+/**
+ * GET .../audit/issues. An unknown rule is a 400.
+ * With the `scanId` of an earlier round the list is rebuilt as it was at the end of that round (see report-history.ts).
+ */
+export async function getAuditIssues(
+  orgId: string, monitorId: string, rule: string, state: "open" | "resolved", pageNo: number, scanId?: string | null,
+): Promise<AuditIssueListResponse> {
   await requireOrgMonitor(orgId, monitorId);
   if (!AUDIT_RULE_BY_ID[rule]) throw new WmError("ไม่รู้จักกฎนี้", 400);
   const page = Number.isFinite(pageNo) && pageNo >= 1 ? Math.floor(pageNo) : 1;
   const skip = (page - 1) * AUDIT_PAGE_SIZE;
-  const latest = await prisma.wmAuditRun.findFirst({ where: { monitorId, organizationId: orgId }, orderBy: { finishedAt: "desc" }, select: { scanId: true } });
-  const scan = latest ? await prisma.wmLinkScan.findUnique({ where: { id: latest.scanId }, select: { startedAt: true } }) : null;
-  const since = scan?.startedAt ?? null;
+  const round = await loadRound(orgId, monitorId, scanId);
+  const since = round.from;
+  /** The end of an earlier round; null while the newest round (the live state) is shown. */
+  const asOf = !round.pick.isLatest && round.to ? round.to : null;
   const base = { monitorId, organizationId: orgId, rule };
 
   type Row = Awaited<ReturnType<typeof prisma.wmAuditIssue.findMany>>[number];
   let total: number;
   let rows: Row[];
   if (state === "resolved") {
-    const where = { ...base, resolvedAt: { not: null } };
+    const where = { ...base, resolvedAt: asOf ? { not: null, lte: asOf } : { not: null } };
     [total, rows] = await Promise.all([
       prisma.wmAuditIssue.count({ where }),
       prisma.wmAuditIssue.findMany({ where, orderBy: [{ resolvedAt: "desc" }, { url: "asc" }], skip, take: AUDIT_PAGE_SIZE }),
     ]);
   } else {
-    const open = { ...base, resolvedAt: null };
-    // New first (found by the latest crawl), then by URL inside each group; paged across the two groups.
-    const newWhere = since ? { ...open, firstSeenAt: { gte: since } } : null;
+    const open = asOf ? { ...base, ...openAtWhere(asOf) } : { ...base, resolvedAt: null };
+    // New first (found by the crawl of this round), then by URL inside each group; paged across the two groups.
+    const newWhere = since ? { ...open, firstSeenAt: asOf ? { gte: since, lte: asOf } : { gte: since } } : null;
     const oldWhere = since ? { ...open, firstSeenAt: { lt: since } } : open;
     const [newCount, oldCount] = await Promise.all([newWhere ? prisma.wmAuditIssue.count({ where: newWhere }) : 0, prisma.wmAuditIssue.count({ where: oldWhere })]);
     total = newCount + oldCount;
@@ -98,6 +144,8 @@ export async function getAuditIssues(orgId: string, monitorId: string, rule: str
     const oldSkip = Math.max(0, skip - newCount);
     if (oldTake > 0 && oldSkip < oldCount) rows.push(...(await prisma.wmAuditIssue.findMany({ where: oldWhere, orderBy: { url: "asc" }, skip: oldSkip, take: oldTake })));
   }
+  // An issue that was open at an earlier round may be fixed today: in that view it is shown as still open.
+  const hideResolved = asOf !== null && state === "open";
   return {
     rule,
     state,
@@ -110,8 +158,8 @@ export async function getAuditIssues(orgId: string, monitorId: string, rule: str
       isNew: since ? r.firstSeenAt >= since : false,
       firstSeenAt: r.firstSeenAt.toISOString(),
       lastSeenAt: r.lastSeenAt.toISOString(),
-      resolvedAt: r.resolvedAt ? r.resolvedAt.toISOString() : null,
-      resolvedHow: r.resolvedHow === "fixed" || r.resolvedHow === "missing" ? r.resolvedHow : null,
+      resolvedAt: r.resolvedAt && !hideResolved ? r.resolvedAt.toISOString() : null,
+      resolvedHow: !hideResolved && (r.resolvedHow === "fixed" || r.resolvedHow === "missing") ? r.resolvedHow : null,
     })),
   };
 }
@@ -128,11 +176,20 @@ function fileStem(url: string): string {
   }
 }
 
-/** GET .../audit/export: the CSV text and its file name. At most MAX_EXPORT_ROWS rows. */
-export async function buildAuditExport(orgId: string, monitorId: string, type: AuditExportType): Promise<{ filename: string; body: string }> {
+/** Files that are built from the stored pages. Only the pages of the newest round are kept, so an earlier round cannot have them. */
+export const LATEST_ONLY_EXPORTS: readonly AuditExportType[] = ["urls", "images-no-alt"];
+
+/**
+ * GET .../audit/export: the CSV text and its file name. At most MAX_EXPORT_ROWS rows.
+ * With the `scanId` of an earlier round, "issues" and "broken-links" are rebuilt as of that round.
+ */
+export async function buildAuditExport(orgId: string, monitorId: string, type: AuditExportType, scanId?: string | null): Promise<{ filename: string; body: string }> {
   const monitor = await requireOrgMonitor(orgId, monitorId);
-  const filename = `audit-${type}-${fileStem(monitor.url)}-${new Date().toISOString().slice(0, 10)}.csv`;
-  const latest = await prisma.wmAuditRun.findFirst({ where: { monitorId, organizationId: orgId }, orderBy: { finishedAt: "desc" }, select: { scanId: true } });
+  const round = await loadRound(orgId, monitorId, scanId);
+  const latest = round.runs[0] ?? null;
+  const asOf = !round.pick.isLatest && round.to ? round.to : null;
+  if (asOf && LATEST_ONLY_EXPORTS.includes(type)) throw new WmError("ไฟล์นี้มีเฉพาะรายงานรอบล่าสุด เพราะระบบเก็บรายการหน้าไว้แค่รอบล่าสุด", 400);
+  const filename = `audit-${type}-${fileStem(monitor.url)}-${(asOf ?? new Date()).toISOString().slice(0, 10)}.csv`;
 
   if (type === "urls") {
     const header = ["url", "kind", "status", "redirect", "content type", "ttfb ms", "depth", "inlinks", "in sitemap", "title", "description", "h1", "canonical", "noindex", "nofollow", "errors", "warnings", "notices"];
@@ -147,7 +204,7 @@ export async function buildAuditExport(orgId: string, monitorId: string, type: A
 
   if (type === "issues") {
     const issues = await prisma.wmAuditIssue.findMany({
-      where: { monitorId, organizationId: orgId, resolvedAt: null },
+      where: asOf ? { monitorId, organizationId: orgId, ...openAtWhere(asOf) } : { monitorId, organizationId: orgId, resolvedAt: null },
       orderBy: [{ level: "asc" }, { rule: "asc" }, { url: "asc" }],
       take: MAX_EXPORT_ROWS,
     });
@@ -158,8 +215,11 @@ export async function buildAuditExport(orgId: string, monitorId: string, type: A
   }
 
   if (type === "broken-links") {
+    // Link rows are written at the start of the closing step of a scan, so the end of the scan is the safe cut.
+    const linkScan = asOf && round.pick.run ? await prisma.wmLinkScan.findUnique({ where: { id: round.pick.run.scanId }, select: { finishedAt: true } }) : null;
+    const linksAsOf = asOf ? linkScan?.finishedAt ?? asOf : null;
     const issues = await prisma.wmLinkIssue.findMany({
-      where: { monitorId, organizationId: orgId, resolvedAt: null },
+      where: linksAsOf ? { monitorId, organizationId: orgId, ...openAtWhere(linksAsOf) } : { monitorId, organizationId: orgId, resolvedAt: null },
       orderBy: [{ targetUrl: "asc" }, { sourceUrl: "asc" }],
       take: MAX_EXPORT_ROWS,
     });

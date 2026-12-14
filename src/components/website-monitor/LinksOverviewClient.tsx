@@ -10,6 +10,7 @@ import { scheduleLabel } from "@/lib/website-monitor/links/labels";
 import type { LinksOverviewResponse, LinksOverviewRow } from "@/lib/website-monitor/links/types";
 import { AuditStorageNotice, BAND_TONE, Delta, ScrollTable, fmtNum } from "./audit/audit-shared";
 import { API, LoadError, LoadingBlock, fmtDateTime, selectCls, useApiData } from "./shared";
+import AuditNotifyButton from "./AuditNotifyButton";
 import ScanProgress from "./ScanProgress";
 
 type Row = LinksOverviewRow & Partial<AuditOverviewFields>;
@@ -78,6 +79,7 @@ export default function LinksOverviewClient() {
       eyebrow="Website Monitor"
       title="Site Audit"
       subtitle="ไล่ตรวจทุกหน้าของเว็บลูกค้า หาลิงก์เสีย หน้า error และปัญหา SEO พื้นฐาน แล้วสรุปเป็น Health score"
+      actions={<AuditNotifyButton />}
     />
   );
 
@@ -93,7 +95,7 @@ export default function LinksOverviewClient() {
           <EmptyState
             icon={<ScanSearch className="h-6 w-6" />}
             title="ยังไม่มีเว็บที่เปิด Site Audit"
-            description="เปิดเว็บที่ต้องการจากหน้า Monitors แล้วเปิดการสแกนในส่วนลิงก์เสีย จากนั้นผลจะมาแสดงที่นี่"
+            description="เปิดเว็บที่ต้องการจากหน้า Monitors แล้วกดปุ่ม “ลิงก์เสีย” ที่อยู่ข้างปุ่ม Test Notification เพื่อเปิดการสแกน จากนั้นผลจะมาแสดงที่นี่"
             action={<Link href="/website-monitor" className="text-sm font-medium text-brand-blue hover:underline">ไปหน้า Monitors</Link>}
           />
         </Panel>

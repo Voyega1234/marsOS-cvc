@@ -13,7 +13,7 @@ export async function GET(req: Request, { params }: Params) {
   try {
     const q = new URL(req.url).searchParams;
     const state = q.get("state") === "resolved" ? "resolved" : "open";
-    return NextResponse.json(await getAuditIssues(ctx.orgId, params.monitorId, q.get("rule") ?? "", state, Number(q.get("page") ?? 1)));
+    return NextResponse.json(await getAuditIssues(ctx.orgId, params.monitorId, q.get("rule") ?? "", state, Number(q.get("page") ?? 1), q.get("scanId")));
   } catch (e) {
     return linksError(e);
   }

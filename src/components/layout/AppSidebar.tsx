@@ -43,6 +43,7 @@ import {
   PackageCheck,
   Activity,
   AlertTriangle,
+  ScanSearch,
   MapPin,
   LayoutDashboard,
 } from "lucide-react";
@@ -147,6 +148,8 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
             title: "Local SEO",
             icon: <MapPin className="size-4" />,
             link: "/local-seo",
+            // The first sub item links to the module root, which is a prefix of every other page of the module.
+            subMatch: "longest" as const,
             subs: [
               { title: "ภาพรวม",   link: "/local-seo",             icon: <LayoutDashboard className="size-3.5" /> },
               { title: "คู่แข่ง",    link: "/local-seo/competitors", icon: <Users           className="size-3.5" /> },
@@ -163,10 +166,13 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
             title: "Website Monitor",
             icon: <Activity className="size-4" />,
             link: "/website-monitor",
+            // "Monitors" links to the module root, which is a prefix of every other page of the module.
+            subMatch: "longest" as const,
             subs: [
               { title: "Monitors",  link: "/website-monitor",           icon: <Activity      className="size-3.5" /> },
               { title: "Incidents", link: "/website-monitor/incidents", icon: <AlertTriangle className="size-3.5" /> },
               { title: "Site Audit", link: "/website-monitor/links",    icon: <Link2         className="size-3.5" /> },
+              { title: "Crawler",   link: "/website-monitor/crawler",   icon: <ScanSearch    className="size-3.5" /> },
               { title: "Settings",  link: "/website-monitor/settings",  icon: <Settings      className="size-3.5" /> },
             ],
           },
@@ -180,6 +186,8 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
             title: "Website Builder",
             icon: <LayoutTemplate className="size-4" />,
             link: "/website-builder",
+            // The first sub item links to the module root, which is a prefix of every other page of the module.
+            subMatch: "longest" as const,
             subs: [
               { title: "Overview",              link: "/website-builder",                icon: <BarChart2      className="size-3.5" /> },
               { title: "Customers",             link: "/website-builder/customers",      icon: <Users          className="size-3.5" /> },

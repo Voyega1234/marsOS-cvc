@@ -11,9 +11,10 @@ export async function GET(req: Request, { params }: Params) {
   const ctx = await requireWm();
   if (!isCtx(ctx)) return ctx;
   try {
-    const type = new URL(req.url).searchParams.get("type");
+    const q = new URL(req.url).searchParams;
+    const type = q.get("type");
     if (!isAuditExportType(type)) return NextResponse.json({ error: "ไม่รู้จักประเภทไฟล์ที่ขอ" }, { status: 400 });
-    const file = await buildAuditExport(ctx.orgId, params.monitorId, type);
+    const file = await buildAuditExport(ctx.orgId, params.monitorId, type, q.get("scanId"));
     return new NextResponse(file.body, {
       status: 200,
       headers: {

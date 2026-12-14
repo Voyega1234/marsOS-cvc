@@ -20,10 +20,12 @@ import {
   healthScore,
   type AuditLevel,
   type AuditRuleRow,
+  type AuditSeoFigures,
   type AuditSummary,
   type StatusCounts,
 } from "./audit-types";
 import { classify, type LinkVerdict } from "./classify";
+import { DESCRIPTION_MIN_CHARS, THIN_CONTENT_WORDS, TITLE_MIN_CHARS } from "./crawler-types";
 import { brokenStatusText } from "./labels";
 
 const MAX_DETAIL_CHARS = 500;
@@ -185,6 +187,20 @@ export function evaluateAudit(input: EvaluateInput): EvaluateResult {
   const depths = bfsDepths(input.homeHash, edges);
   addResourceDepths(depths, refs);
 
+  // Pages a visitor reaches through a link to a URL that redirects to them. Such a link keeps the page from being
+  // an orphan; the inlink figure of the report stays the number of direct links, and the linking page still gets
+  // "links_to_redirect".
+  const linkedByRedirect = new Set<string>();
+  edges.forEach((targets, source) => {
+    targets.forEach((h) => {
+      const t = byHash.get(h);
+      if (!t || !t.internal || t.redirectUrl == null || verdictOf(t) !== "ok") return;
+      const to = t.redirectUrl;
+      const dest = byUrl.get(to) ?? byUrl.get(to.endsWith("/") ? to.slice(0, -1) : `${to}/`);
+      if (dest && dest.urlHash !== source) linkedByRedirect.add(dest.urlHash);
+    });
+  });
+
   // Images, scripts and stylesheets a page loads (target hashes by source), self references left out.
   const loads = new Map<string, { image: Set<string>; code: Set<string> }>();
   for (const r of refs) {
@@ -226,9 +242,10 @@ export function evaluateAudit(input: EvaluateInput): EvaluateResult {
     });
   };
 
-  // Duplicate title / description among indexable pages.
+  // Duplicate title / description / H1 among indexable pages.
   const titleGroups = new Map<string, AuditUrlInput[]>();
   const descGroups = new Map<string, AuditUrlInput[]>();
+  const h1Groups = new Map<string, AuditUrlInput[]>();
   const pushGroup = (m: Map<string, AuditUrlInput[]>, key: string, u: AuditUrlInput) => {
     const g = m.get(key);
     if (g) g.push(u);
@@ -238,6 +255,7 @@ export function evaluateAudit(input: EvaluateInput): EvaluateResult {
     if (!isHtml(u) || !isIndexable(u)) continue;
     if (u.facts.title) pushGroup(titleGroups, normText(u.facts.title), u);
     if (u.facts.description) pushGroup(descGroups, normText(u.facts.description), u);
+    if (u.facts.h1) pushGroup(h1Groups, normText(u.facts.h1), u);
   }
   const dupDetail = (group: AuditUrlInput[], self: AuditUrlInput): string => {
     const other = group.find((g) => g !== self) as AuditUrlInput;
@@ -326,18 +344,28 @@ export function evaluateAudit(input: EvaluateInput): EvaluateResult {
       if (!f.title) add("title_missing", u);
       else {
         if (f.title.length > TITLE_MAX_CHARS) add("title_too_long", u, `${f.title.length} ตัวอักษร`);
+        if (f.title.length < TITLE_MIN_CHARS) add("title_too_short", u, `${f.title.length} ตัวอักษร`);
         const g = titleGroups.get(normText(f.title));
         if (g && g.length >= 2) add("title_duplicate", u, dupDetail(g, u));
       }
       if (!f.description) add("description_missing", u);
       else {
         if (f.description.length > DESCRIPTION_MAX_CHARS) add("description_too_long", u, `${f.description.length} ตัวอักษร`);
+        if (f.description.length < DESCRIPTION_MIN_CHARS) add("description_too_short", u, `${f.description.length} ตัวอักษร`);
         const g = descGroups.get(normText(f.description));
         if (g && g.length >= 2) add("description_duplicate", u, dupDetail(g, u));
       }
       if (!f.h1) add("h1_missing", u);
+      else {
+        const g = h1Groups.get(normText(f.h1));
+        if (g && g.length >= 2) add("h1_duplicate", u, dupDetail(g, u));
+      }
       if (f.h1Count > 1) add("h1_multiple", u, `${f.h1Count} อัน`);
-      if (u.urlHash !== input.homeHash && (inlinks.get(u.urlHash) ?? 0) === 0) add("orphan_page", u);
+      if (u.urlHash !== input.homeHash && (inlinks.get(u.urlHash) ?? 0) === 0 && !linkedByRedirect.has(u.urlHash)) add("orphan_page", u);
+      // The rules below read the Crawler facts; a page stored by an older scan has none, so they stay silent for it.
+      if (f.crawl && f.crawl.words < THIN_CONTENT_WORDS) add("thin_content", u, `มี ${f.crawl.words} คำ`);
+      if (f.canonical === null) add("canonical_missing", u);
+      if (f.crawl && f.crawl.og === 0) add("og_tags_missing", u);
     }
 
     // Indexability.
@@ -487,6 +515,37 @@ export function evaluateAudit(input: EvaluateInput): EvaluateResult {
   }
   const depth = Array.from(depthCounts.entries()).sort((a, b) => a[0] - b[0]).map(([d, c]) => ({ depth: d, ...c }));
 
+  // Figures of the SEO Health block: HTML pages the crawl got an answer for, against the pages of the previous crawl.
+  const answeredPages = internal.filter((u) => u.kind === "page" && u.status !== null);
+  // Added / removed compare live pages only (200, no redirect). A deleted page is still fetched once more from the known
+  // list and answers 404: counting it as a page would report the removal one crawl late.
+  const livePageHashes = new Set(answeredPages.filter((u) => u.status === 200 && u.redirectUrl == null).map((u) => u.urlHash));
+  const previousPages = hasPrevious ? previous.crawledPageHashes ?? null : null;
+  let pagesAdded: number | null = null;
+  let pagesRemoved: number | null = null;
+  if (previousPages) {
+    pagesAdded = Array.from(livePageHashes).filter((hash) => !previousPages.has(hash)).length;
+    pagesRemoved = Array.from(previousPages).filter((hash) => !livePageHashes.has(hash)).length;
+  }
+  let maxDepth: number | null = null;
+  let ttfbSum = 0;
+  let ttfbCount = 0;
+  for (const u of answeredPages) {
+    const d = depths.get(u.urlHash) ?? -1;
+    if (d >= 0 && (maxDepth === null || d > maxDepth)) maxDepth = d;
+    if (u.status === 200 && u.ttfbMs !== null) {
+      ttfbSum += u.ttfbMs;
+      ttfbCount++;
+    }
+  }
+  const seo: AuditSeoFigures = {
+    pages: answeredPages.length,
+    pagesAdded,
+    pagesRemoved,
+    maxDepth,
+    avgTtfbMs: ttfbCount > 0 ? Math.round(ttfbSum / ttfbCount) : null,
+  };
+
   const summary: AuditSummary = {
     rules,
     ttfb,
@@ -496,6 +555,7 @@ export function evaluateAudit(input: EvaluateInput): EvaluateResult {
     links: { found: internalUrls, crawled: internalUrls - uncrawled, uncrawled },
     indexable,
     truncated: input.truncated,
+    seo,
   };
 
   return {

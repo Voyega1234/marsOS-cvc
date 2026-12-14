@@ -1,15 +1,21 @@
 /**
- * Website Monitor: which Slack channel an alert goes to.
+ * Website Monitor: which Slack channels an alert goes to.
  *
- * The organization saves a Slack bot token (wm_slack, stored encrypted) and optionally a default channel; a monitor may
- * have its own channel (wm_monitor_channels). Both tables are created by hand (scripts/sql/add-website-monitor-links-channels-tables.sql),
- * so every read here answers "no bot token / no channel" while they do not exist and every write says so in Thai.
+ * The organization saves a Slack bot token (wm_slack, stored encrypted) and optionally a default channel. A monitor has two
+ * separate lists of channels:
+ *   - Website Monitor channels (kind "monitor"): every alert that is not the scan report (down, up, SSL, domain, slow, test).
+ *     The first one is the row of wm_monitor_channels, the others are kind "monitor" rows of wm_monitor_extra_channels.
+ *   - Site Audit channels (kind "audit"): the Site Audit / broken-link report. Rows of wm_monitor_extra_channels.
+ * The wm_slack and wm_monitor_channels tables are created by hand (scripts/sql/add-website-monitor-links-channels-tables.sql), the
+ * extra table too (scripts/sql/add-website-monitor-extra-channels-table.sql), so every read here answers "no bot token / no
+ * channel / no extras" while a table does not exist and every write that needs a missing table says so in Thai.
  *
- * Routing of an alert of monitor M in organization O:
- *   1. O has a bot token and M has a channel          -> that channel      (via "channel")
- *   2. O has a bot token and a default channel        -> the default      (via "default")
- *   3. O has a webhook                                -> the webhook      (via "webhook")
- *   4. otherwise                                      -> nothing is sent  (via "none")
+ * Routing of a message of kind K of monitor M in organization O (a message goes to EVERY destination of the first rule that applies):
+ *   1. O has a bot token and M has channels of kind K  -> those channels     (via "channel")
+ *      (kind "audit" with no audit channels uses the Website Monitor channels of M)
+ *   2. O has a bot token and a default channel          -> the default       (via "default")
+ *   3. O has a webhook                                  -> the webhook       (via "webhook")
+ *   4. otherwise                                        -> nothing is sent   (via "none")
  * When a bot post (1 or 2) fails and O has a webhook, the message goes to the webhook with a warning line on top.
  * The token and the webhook URL are never logged and never returned to a client.
  */
@@ -27,8 +33,19 @@ import {
   type SlackChannelInfo,
   type SlackBlockTiers,
 } from "./slack";
-import type { SlackChannelDto, SlackStatusDto } from "./types";
+import { MAX_CHANNELS_PER_KIND, type SlackChannelDto, type SlackStatusDto } from "./types";
 import { WmError, isMissingStorage } from "./util";
+
+export { MAX_CHANNELS_PER_KIND };
+
+/** "monitor" = every Website Monitor alert except the scan report; "audit" = the Site Audit / broken-link report. */
+export type ChannelKind = "monitor" | "audit";
+
+/** The channels of one monitor, per kind. Site Audit channels are only the ones picked for it (see channelsFor for the fallback). */
+export interface MonitorChannelSet {
+  monitor: SlackChannelDto[];
+  audit: SlackChannelDto[];
+}
 
 export interface SlackSendResult {
   ok: boolean;
@@ -52,18 +69,80 @@ export type Destination =
 export const SLACK_STORAGE_MESSAGE =
   "ยังไม่ได้สร้างตารางของ Slack channel ในฐานข้อมูลนี้ (รัน scripts/sql/add-website-monitor-links-channels-tables.sql ก่อน)";
 
+export const EXTRA_CHANNELS_STORAGE_MESSAGE =
+  "ยังไม่ได้สร้างตารางสำหรับเลือกหลาย channel ในฐานข้อมูลนี้ (รัน scripts/sql/add-website-monitor-extra-channels-table.sql ก่อน) ตอนนี้เลือก Slack channel ของ Website Monitor ได้ 1 channel และยังเลือก channel ของ Site Audit ไม่ได้";
+
 // ---------------------------------------------------------------------------
 // Pure parts
 // ---------------------------------------------------------------------------
 
-/** The routing rule above. org = null / undefined: the organization has nothing saved. */
-export function resolveDestination(org: OrgSlack | null | undefined, monitorChannel: SlackChannelDto | null | undefined): Destination {
+/**
+ * The routing rule above for a list of channels already chosen for the message (see channelsFor).
+ * org = null / undefined: the organization has nothing saved. One destination per channel; the other rules give one.
+ */
+export function resolveDestinations(org: OrgSlack | null | undefined, channels: SlackChannelDto[]): Destination[] {
   if (org?.botToken) {
-    if (monitorChannel) return { via: "channel", token: org.botToken, channel: monitorChannel, webhookUrl: org.webhookUrl };
-    if (org.defaultChannel) return { via: "default", token: org.botToken, channel: org.defaultChannel, webhookUrl: org.webhookUrl };
+    if (channels.length) return channels.map((channel) => ({ via: "channel", token: org.botToken as string, channel, webhookUrl: org.webhookUrl }));
+    if (org.defaultChannel) return [{ via: "default", token: org.botToken, channel: org.defaultChannel, webhookUrl: org.webhookUrl }];
   }
-  if (org?.webhookUrl) return { via: "webhook", webhookUrl: org.webhookUrl };
-  return { via: "none" };
+  if (org?.webhookUrl) return [{ via: "webhook", webhookUrl: org.webhookUrl }];
+  return [{ via: "none" }];
+}
+
+/** The routing rule for one channel (or none). */
+export function resolveDestination(org: OrgSlack | null | undefined, monitorChannel: SlackChannelDto | null | undefined): Destination {
+  return resolveDestinations(org, monitorChannel ? [monitorChannel] : [])[0];
+}
+
+/** The channels a message of this kind goes to: Website Monitor channels as they are; Site Audit channels, else the Website Monitor ones. */
+export function channelsFor(set: MonitorChannelSet | null | undefined, kind: ChannelKind): SlackChannelDto[] {
+  if (!set) return [];
+  if (kind === "audit" && set.audit.length) return set.audit;
+  return set.monitor;
+}
+
+/** A stored row of wm_monitor_extra_channels. */
+export interface ExtraChannelRow {
+  kind: string;
+  channelId: string;
+  channelName: string;
+  position: number;
+}
+
+/** Website Monitor channels = the first one (wm_monitor_channels) then the kind "monitor" extras by position; Site Audit = the kind "audit" extras by position. Duplicate ids are dropped. */
+export function mergeChannelSet(first: SlackChannelDto | null, extras: ExtraChannelRow[]): MonitorChannelSet {
+  const ordered = extras.map((r, i) => ({ r, i })).sort((a, b) => a.r.position - b.r.position || a.i - b.i).map((x) => x.r);
+  const pick = (kind: ChannelKind, head: SlackChannelDto | null): SlackChannelDto[] => {
+    const out: SlackChannelDto[] = head ? [head] : [];
+    for (const r of ordered) {
+      if (r.kind === kind && !out.some((c) => c.id === r.channelId)) out.push({ id: r.channelId, name: r.channelName });
+    }
+    return out;
+  };
+  return { monitor: pick("monitor", first), audit: pick("audit", null) };
+}
+
+/**
+ * One result for a message that went to several destinations. A single result is returned as it is.
+ * ok = at least one delivery worked; via = the first destination's; channelName = the names of the channels that got it, joined with ", #"
+ * (a caller that prints "#" + channelName shows "#a, #b"); error = what went wrong, joined with " · " (each failure as "#name: reason"), null when nothing did.
+ */
+export function mergeSendResults(results: SlackSendResult[]): SlackSendResult {
+  if (results.length === 0) return { ok: false, error: "ส่งไม่สำเร็จ", via: "none", channelName: null };
+  if (results.length === 1) return results[0];
+  const names = results.filter((r) => r.ok && r.channelName).map((r) => r.channelName as string);
+  const notes = results
+    .filter((r) => !r.ok || r.error)
+    .map((r) => {
+      const reason = r.error || "ส่งไม่สำเร็จ";
+      return r.channelName ? `#${r.channelName}: ${reason}` : reason;
+    });
+  return {
+    ok: results.some((r) => r.ok),
+    error: notes.length ? notes.join(" · ") : null,
+    via: results[0].via,
+    channelName: names.length ? names.join(", #") : null,
+  };
 }
 
 /** Events that share this key are combined into one message: same organization, same channel (or the same webhook). */
@@ -99,13 +178,32 @@ export function parseChannelInput(v: unknown): SlackChannelDto | null | undefine
   return { id, name };
 }
 
+/**
+ * Reads a list of channels of a request body: undefined = leave as is, null or [] = remove all, an array of { id, name } = set.
+ * Duplicates (by id) are dropped keeping the first; more than MAX_CHANNELS_PER_KIND, or anything else, is a 400.
+ */
+export function parseChannelsInput(v: unknown): SlackChannelDto[] | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return [];
+  if (!Array.isArray(v)) throw new WmError("รายการ Slack channel ไม่ถูกต้อง", 400);
+  const out: SlackChannelDto[] = [];
+  for (const item of v) {
+    const ch = item === null ? null : parseChannelInput(item);
+    if (!ch) throw new WmError("Slack channel ไม่ถูกต้อง", 400);
+    if (!out.some((c) => c.id === ch.id)) out.push(ch);
+  }
+  if (out.length > MAX_CHANNELS_PER_KIND) throw new WmError(`เลือก Slack channel ได้ไม่เกิน ${MAX_CHANNELS_PER_KIND} channel ต่อประเภท`, 400);
+  return out;
+}
+
 // ---------------------------------------------------------------------------
-// Storage (both tables may be missing)
+// Storage (the tables may be missing)
 // ---------------------------------------------------------------------------
 
 /** While a table is known to be missing it is asked for at most once in ten minutes (keeps the error log quiet). */
 let slackTableMissingUntil = 0;
 let channelTableMissingUntil = 0;
+let extraTableMissingUntil = 0;
 
 function notReady(): WmError {
   return new WmError(SLACK_STORAGE_MESSAGE, 503);
@@ -161,19 +259,48 @@ export async function loadOrgSlack(orgIds: string[], webhookEncByOrg?: Map<strin
   return out;
 }
 
-/** The channel of each monitor that has one. Empty while the table is missing or when it cannot be read. */
-export async function loadMonitorChannels(monitorIds: string[]): Promise<Map<string, SlackChannelDto>> {
-  const out = new Map<string, SlackChannelDto>();
-  if (!monitorIds.length || Date.now() < channelTableMissingUntil) return out;
-  try {
-    const rows = await prisma.wmMonitorChannel.findMany({
-      where: { monitorId: { in: monitorIds } },
-      select: { monitorId: true, channelId: true, channelName: true },
-    });
-    for (const r of rows) out.set(r.monitorId, { id: r.channelId, name: r.channelName });
-  } catch (e) {
-    if (isMissingStorage(e)) channelTableMissingUntil = Date.now() + 10 * 60_000;
-    else console.warn("[website-monitor] could not read the Slack channels of the monitors:", e instanceof Error ? e.message : "error");
+/** The channels of each monitor that has any. Empty while the tables are missing or when they cannot be read. */
+export async function loadMonitorChannelSets(monitorIds: string[]): Promise<Map<string, MonitorChannelSet>> {
+  const out = new Map<string, MonitorChannelSet>();
+  if (!monitorIds.length) return out;
+  const firsts = new Map<string, SlackChannelDto>();
+  const extras = new Map<string, ExtraChannelRow[]>();
+  await Promise.all([
+    (async () => {
+      if (Date.now() < channelTableMissingUntil) return;
+      try {
+        const rows = await prisma.wmMonitorChannel.findMany({
+          where: { monitorId: { in: monitorIds } },
+          select: { monitorId: true, channelId: true, channelName: true },
+        });
+        for (const r of rows) firsts.set(r.monitorId, { id: r.channelId, name: r.channelName });
+      } catch (e) {
+        if (isMissingStorage(e)) channelTableMissingUntil = Date.now() + 10 * 60_000;
+        else console.warn("[website-monitor] could not read the Slack channels of the monitors:", e instanceof Error ? e.message : "error");
+      }
+    })(),
+    (async () => {
+      if (Date.now() < extraTableMissingUntil) return;
+      try {
+        const rows = await prisma.wmMonitorExtraChannel.findMany({
+          where: { monitorId: { in: monitorIds } },
+          select: { monitorId: true, kind: true, channelId: true, channelName: true, position: true },
+          orderBy: { position: "asc" },
+        });
+        for (const r of rows) {
+          const list = extras.get(r.monitorId) ?? [];
+          list.push({ kind: r.kind, channelId: r.channelId, channelName: r.channelName, position: r.position });
+          extras.set(r.monitorId, list);
+        }
+      } catch (e) {
+        if (isMissingStorage(e)) extraTableMissingUntil = Date.now() + 10 * 60_000;
+        else console.warn("[website-monitor] could not read the extra Slack channels of the monitors:", e instanceof Error ? e.message : "error");
+      }
+    })(),
+  ]);
+  for (const id of monitorIds) {
+    const set = mergeChannelSet(firsts.get(id) ?? null, extras.get(id) ?? []);
+    if (set.monitor.length || set.audit.length) out.set(id, set);
   }
   return out;
 }
@@ -183,8 +310,8 @@ export async function loadRouting(
   orgIds: string[],
   monitorIds: string[],
   webhookEncByOrg?: Map<string, string | null>,
-): Promise<{ orgs: Map<string, OrgSlack>; channels: Map<string, SlackChannelDto> }> {
-  const [orgs, channels] = await Promise.all([loadOrgSlack(orgIds, webhookEncByOrg), loadMonitorChannels(monitorIds)]);
+): Promise<{ orgs: Map<string, OrgSlack>; channels: Map<string, MonitorChannelSet> }> {
+  const [orgs, channels] = await Promise.all([loadOrgSlack(orgIds, webhookEncByOrg), loadMonitorChannelSets(monitorIds)]);
   return { orgs, channels };
 }
 
@@ -215,8 +342,11 @@ export async function getBotToken(orgId: string): Promise<string | null> {
   }
 }
 
-/** Throws the 503 for a missing wm_monitor_channels table (used before work that would set a channel). */
-export async function assertChannelStorage(): Promise<void> {
+/**
+ * Throws the 503 for a missing wm_monitor_channels table, and with needExtra also for a missing wm_monitor_extra_channels table
+ * (used before work that would set channels).
+ */
+export async function assertChannelStorage(needExtra = false): Promise<void> {
   try {
     await prisma.wmMonitorChannel.findFirst({ select: { id: true } });
     channelTableMissingUntil = 0;
@@ -224,42 +354,107 @@ export async function assertChannelStorage(): Promise<void> {
     if (isMissingStorage(e)) throw notReady();
     throw e;
   }
-}
-
-/** Sets (object) or removes (null) the channel of these monitors. The caller has checked that they belong to the organization. */
-export async function setMonitorChannels(monitorIds: string[], channel: SlackChannelDto | null): Promise<void> {
-  if (!monitorIds.length) return;
+  if (!needExtra) return;
   try {
-    if (channel === null) {
-      await prisma.wmMonitorChannel.deleteMany({ where: { monitorId: { in: monitorIds } } });
-      return;
-    }
-    await prisma.$transaction(
-      monitorIds.map((monitorId) =>
-        prisma.wmMonitorChannel.upsert({
-          where: { monitorId },
-          create: { monitorId, channelId: channel.id, channelName: channel.name },
-          update: { channelId: channel.id, channelName: channel.name },
-        }),
-      ),
-    );
+    await prisma.wmMonitorExtraChannel.findFirst({ select: { id: true } });
+    extraTableMissingUntil = 0;
   } catch (e) {
-    if (isMissingStorage(e)) {
-      if (channel === null) return; // nothing stored, nothing to remove
-      throw notReady();
-    }
+    if (isMissingStorage(e)) throw new WmError(EXTRA_CHANNELS_STORAGE_MESSAGE, 503);
     throw e;
   }
 }
 
-/** Removes the channel rows of deleted monitors. Best effort. */
-export async function dropChannelRows(monitorIds: string[]): Promise<void> {
-  if (!monitorIds.length || Date.now() < channelTableMissingUntil) return;
+/** Runs a removal on the extra table; a missing table means there is nothing to remove. */
+async function removeExtras(where: { monitorId: { in: string[] }; kind?: ChannelKind }): Promise<void> {
+  if (Date.now() < extraTableMissingUntil) return;
   try {
-    await prisma.wmMonitorChannel.deleteMany({ where: { monitorId: { in: monitorIds } } });
+    await prisma.wmMonitorExtraChannel.deleteMany({ where });
   } catch (e) {
-    if (isMissingStorage(e)) channelTableMissingUntil = Date.now() + 10 * 60_000;
-    else console.warn("[website-monitor] Slack channel cleanup failed:", e instanceof Error ? e.message : "error");
+    if (isMissingStorage(e)) extraTableMissingUntil = Date.now() + 10 * 60_000;
+    else throw e;
+  }
+}
+
+/**
+ * Replaces one list of channels of these monitors. The caller has checked that they belong to the organization.
+ * "monitor": the first channel goes to wm_monitor_channels, the rest to wm_monitor_extra_channels (position 1, 2, ...); an empty list removes both.
+ * "audit": rows of wm_monitor_extra_channels (position 0, 1, ...). A write that needs the extra table says so (503) while it is missing.
+ */
+export async function setMonitorChannelList(monitorIds: string[], kind: ChannelKind, channels: SlackChannelDto[]): Promise<void> {
+  if (!monitorIds.length) return;
+  const notReadyExtra = () => new WmError(EXTRA_CHANNELS_STORAGE_MESSAGE, 503);
+  if (kind === "audit") {
+    if (channels.length === 0) return removeExtras({ monitorId: { in: monitorIds }, kind: "audit" });
+    try {
+      await prisma.$transaction([
+        prisma.wmMonitorExtraChannel.deleteMany({ where: { monitorId: { in: monitorIds }, kind: "audit" } }),
+        prisma.wmMonitorExtraChannel.createMany({
+          data: monitorIds.flatMap((monitorId) => channels.map((c, i) => ({ monitorId, kind: "audit", channelId: c.id, channelName: c.name, position: i }))),
+        }),
+      ]);
+    } catch (e) {
+      if (isMissingStorage(e)) throw notReadyExtra();
+      throw e;
+    }
+    return;
+  }
+
+  if (channels.length === 0) {
+    try {
+      await prisma.wmMonitorChannel.deleteMany({ where: { monitorId: { in: monitorIds } } });
+    } catch (e) {
+      if (!isMissingStorage(e)) throw e; // nothing stored, nothing to remove
+    }
+    return removeExtras({ monitorId: { in: monitorIds }, kind: "monitor" });
+  }
+
+  const [first, ...rest] = channels;
+  const upserts = monitorIds.map((monitorId) =>
+    prisma.wmMonitorChannel.upsert({
+      where: { monitorId },
+      create: { monitorId, channelId: first.id, channelName: first.name },
+      update: { channelId: first.id, channelName: first.name },
+    }),
+  );
+  if (rest.length === 0) {
+    try {
+      await prisma.$transaction(upserts);
+    } catch (e) {
+      if (isMissingStorage(e)) throw notReady();
+      throw e;
+    }
+    // Extras of an earlier, longer list are dropped; without the extra table there are none.
+    return removeExtras({ monitorId: { in: monitorIds }, kind: "monitor" });
+  }
+  try {
+    await prisma.$transaction([
+      ...upserts,
+      prisma.wmMonitorExtraChannel.deleteMany({ where: { monitorId: { in: monitorIds }, kind: "monitor" } }),
+      prisma.wmMonitorExtraChannel.createMany({
+        data: monitorIds.flatMap((monitorId) => rest.map((c, i) => ({ monitorId, kind: "monitor", channelId: c.id, channelName: c.name, position: i + 1 }))),
+      }),
+    ]);
+  } catch (e) {
+    if (isMissingStorage(e)) throw notReadyExtra();
+    throw e;
+  }
+}
+
+/** Removes the channel rows (both tables) of deleted monitors. Best effort. */
+export async function dropChannelRows(monitorIds: string[]): Promise<void> {
+  if (!monitorIds.length) return;
+  if (Date.now() >= channelTableMissingUntil) {
+    try {
+      await prisma.wmMonitorChannel.deleteMany({ where: { monitorId: { in: monitorIds } } });
+    } catch (e) {
+      if (isMissingStorage(e)) channelTableMissingUntil = Date.now() + 10 * 60_000;
+      else console.warn("[website-monitor] Slack channel cleanup failed:", e instanceof Error ? e.message : "error");
+    }
+  }
+  try {
+    await removeExtras({ monitorId: { in: monitorIds } });
+  } catch (e) {
+    console.warn("[website-monitor] Slack extra channel cleanup failed:", e instanceof Error ? e.message : "error");
   }
 }
 
@@ -420,14 +615,45 @@ export async function sendToDestination(dest: Destination, text: string, tiers: 
   }
 }
 
-/** Sends one message for a monitor (or, with monitorId null, to the organization's default destination) through the routing rule. Never throws. */
-export async function sendToMonitor(orgId: string, monitorId: string | null, text: string, tiers: SlackBlockTiers = []): Promise<SlackSendResult> {
+/**
+ * Sends one message for a monitor (or, with monitorId null, to the organization's default destination) through the routing rule,
+ * to every destination of that kind. Never throws.
+ */
+export async function sendToMonitor(
+  orgId: string,
+  monitorId: string | null,
+  text: string,
+  tiers: SlackBlockTiers = [],
+  kind: ChannelKind = "monitor",
+): Promise<SlackSendResult> {
   try {
     const orgs = await loadOrgSlack([orgId]);
-    const channel = monitorId ? (await loadMonitorChannels([monitorId])).get(monitorId) ?? null : null;
-    return await sendToDestination(resolveDestination(orgs.get(orgId), channel), text, tiers);
+    const set = monitorId ? (await loadMonitorChannelSets([monitorId])).get(monitorId) ?? null : null;
+    const dests = resolveDestinations(orgs.get(orgId), channelsFor(set, kind));
+    const results: SlackSendResult[] = [];
+    for (const d of dests) results.push(await sendToDestination(d, text, tiers));
+    return mergeSendResults(results);
   } catch (e) {
     console.warn("[website-monitor] Slack send failed:", e instanceof Error ? e.message : "error");
     return { ok: false, error: "ส่งไม่สำเร็จ", via: "none", channelName: null };
+  }
+}
+
+/** Where a message of this kind of the monitor would go right now, without sending anything. Never throws. */
+export async function previewDestination(
+  orgId: string,
+  monitorId: string | null,
+  kind: ChannelKind,
+): Promise<{ via: "channel" | "default" | "webhook" | "none"; channelNames: string[] }> {
+  try {
+    const orgs = await loadOrgSlack([orgId]);
+    const set = monitorId ? (await loadMonitorChannelSets([monitorId])).get(monitorId) ?? null : null;
+    const dests = resolveDestinations(orgs.get(orgId), channelsFor(set, kind));
+    const channelNames: string[] = [];
+    for (const d of dests) if (d.via === "channel" || d.via === "default") channelNames.push(d.channel.name);
+    return { via: dests[0].via, channelNames };
+  } catch (e) {
+    console.warn("[website-monitor] could not work out the Slack destination:", e instanceof Error ? e.message : "error");
+    return { via: "none", channelNames: [] };
   }
 }

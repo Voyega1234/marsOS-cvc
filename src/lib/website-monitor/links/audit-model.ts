@@ -3,6 +3,7 @@
  * the rules (audit-rules.ts) and the Slack text (audit-message.ts). Pure types and constants, no imports of server code.
  */
 import type { AuditLevel, AuditSummary } from "./audit-types";
+import type { CrawlPageFacts } from "./crawler-types";
 import type { BrokenLinksReport } from "./message";
 
 /** Areas of wm_link_refs written for a clickable link (`<a href>`). Only these count as links and as inlinks. */
@@ -56,11 +57,16 @@ export interface PageFacts {
    * img[src] = image, script[src] = script, link[rel~=stylesheet][href] = style,
    * the canonical (when it is not the page itself) = canonical, hreflang URLs (not the page itself) = hreflang.
    */
-  resources: { url: string; area: NonLinkArea }[];
+  resources: { url: string; area: NonLinkArea; /** Images only: IMG_HAS_* bits of crawler-types.ts for that <img>. */ flags?: number }[];
+  /** What the Crawler page shows about the page. Optional so a hand-built PageFacts (tests, older data) stays valid. */
+  crawl?: HtmlCrawlFacts;
 }
 
+/** The Crawler facts read from the HTML itself; the rest of CrawlPageFacts comes from the response headers and the link list. */
+export type HtmlCrawlFacts = Pick<CrawlPageFacts, "words" | "textRatio" | "h2Count" | "emptyHeadings" | "headingJumps" | "schemaTypes" | "og" | "tw" | "images">;
+
 /** The part of PageFacts kept in the `facts` JSON column of wm_audit_pages (the rest has its own column). */
-export interface StoredFacts {
+export interface StoredFacts extends Partial<CrawlPageFacts> {
   ogUrl: string | null;
   hreflang: { lang: string; url: string }[];
   imagesNoAlt: string[];
@@ -107,6 +113,8 @@ export interface AuditPrevious {
   openIssues: { rule: string; urlHash: string }[];
   /** urlHash of every internal URL of the previous audit. */
   crawledHashes: Set<string>;
+  /** urlHash of every live HTML page (kind "page", answered 200 without a redirect) of the previous audit; absent or null = not known. */
+  crawledPageHashes?: Set<string> | null;
 }
 
 export interface EvaluateInput {
@@ -160,13 +168,44 @@ export interface EvaluateResult {
   fixedIssues: number;
 }
 
+/**
+ * URLs kept per rule and part for the Slack message. The tables list as many of them as Slack's size limit for one
+ * message allows; a message cannot hold more than a few hundred links in total, so more than this is never shown.
+ */
+export const MAX_RULE_URLS = 100;
+
 export interface AuditMessageRule {
   rule: string;
   level: AuditLevel;
-  /** New in this audit (added + fresh). */
+  /** URLs with this issue in the part of the report the row belongs to. */
   count: number;
-  /** Up to 3 URLs. */
+  /** Up to MAX_RULE_URLS URLs, sorted. */
   urls: string[];
+}
+
+/**
+ * The weekly report compares with the audit that finished at least this long before the scan started. Six days and
+ * not seven: weekly scans start seven days apart, and the one before finished a little later than it started.
+ */
+export const WEEK_ANCHOR_MS = 6 * 86400_000;
+
+/** The three parts of the weekly report. Every issue of the site that is open, or was fixed this week, is in exactly one. */
+export type AuditWeekPart = "open" | "fixed" | "fresh";
+
+export interface AuditWeekReport {
+  /**
+   * Finish time of the audit the week is compared with: the newest one that finished WEEK_ANCHOR_MS or more before
+   * this scan started, else the oldest earlier one. Null on the first audit of a site (then every issue is `fresh`).
+   */
+  since: Date | null;
+  /** Open now and already open at `since`. All levels; errors first, then warnings, then notices, then by count. */
+  open: AuditMessageRule[];
+  /** Fixed after `since`: the URL was crawled again without the issue. Same order. */
+  fixed: AuditMessageRule[];
+  /** Open now and first seen after `since`. Same order. */
+  fresh: AuditMessageRule[];
+  /** Issues that went away after `since` because their URL is no longer in the crawl. Not counted as fixed. */
+  gone: number;
 }
 
 export interface AuditMessageInput {
@@ -178,9 +217,7 @@ export interface AuditMessageInput {
   warnings: number;
   notices: number;
   internalUrls: number;
-  /** New error and warning issues by rule, errors first, then by count. Notices are not sent. */
-  newByRule: AuditMessageRule[];
-  fixedIssues: number;
+  week: AuditWeekReport;
   /** The broken links part (layer 2), or null when the site has no open broken link. */
   broken: BrokenLinksReport | null;
   truncated: boolean;

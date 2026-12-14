@@ -285,7 +285,8 @@ function MonitorRow({ m, ticked, busy, onTick, onPause, onEdit, onDelete }: {
         </div>
         <div className="truncate pl-[18px] text-xs text-gray-500">
           {m.url}
-          {m.slackChannel ? <span className="ml-2 text-gray-500" title="Slack channel ของเว็บนี้">#{m.slackChannel.name}</span> : null}
+          {m.slackChannels.length ? <span className="ml-2 text-gray-500" title="Slack channel ของ Website Monitor">{m.slackChannels.map((c) => `#${c.name}`).join(" ")}</span> : null}
+          {m.auditChannels.length ? <span className="ml-2 text-gray-500" title="Slack channel ของ Site Audit">Site Audit: {m.auditChannels.map((c) => `#${c.name}`).join(" ")}</span> : null}
         </div>
         {m.status === "DOWN" && m.lastNote ? <div className="truncate pl-[18px] text-xs text-red-600">{m.lastNote}</div> : null}
         {m.status === "UP" && m.lastNote ? <div className="truncate pl-[18px] text-xs text-gray-500" title={m.lastNote}>{m.lastNote}</div> : null}

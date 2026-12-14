@@ -1,16 +1,15 @@
 /** Website Monitor layer 2: reads and writes behind the links API routes. Every function is scoped by organizationId. */
 import type { WmLinkConfig, WmLinkScan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { WmError } from "../util";
+import { WmError, isMissingStorage } from "../util";
 import { EMPTY_AUDIT_OVERVIEW, loadAuditOverview } from "./audit-queries";
+import { groupBrokenTargets } from "./report-history";
 import { nextRunAt } from "./schedule";
 import {
   DEFAULT_LINK_CONFIG,
   MAX_MAX_PAGES,
   MIN_MAX_PAGES,
   NO_PAGE_LIMIT,
-  type BrokenTargetDto,
-  type LinkArea,
   type LinkConfigDto,
   type LinkScanDto,
   type LinkScanPhase,
@@ -22,9 +21,8 @@ import {
 const FIXED_WINDOW_MS = 30 * 86400_000;
 const MAX_ISSUE_ROWS = 20_000;
 const MAX_TARGETS_SHOWN = 500;
-
-const AREAS: LinkArea[] = ["content", "menu", "footer", "page", "none"];
-const asArea = (v: string): LinkArea => (AREAS.includes(v as LinkArea) ? (v as LinkArea) : "page");
+/** Rounds offered in the round picker. */
+const MAX_ROUNDS = 60;
 
 export function configDto(c: WmLinkConfig | null): LinkConfigDto {
   if (!c) return { ...DEFAULT_LINK_CONFIG, nextRunAt: null };
@@ -116,53 +114,58 @@ export async function getLinksOverview(orgId: string): Promise<LinksOverviewResp
 // One monitor
 // ---------------------------------------------------------------------------
 
-export async function getMonitorLinks(orgId: string, monitorId: string, state: "open" | "fixed"): Promise<LinksMonitorResponse> {
+/** The round before `scanId` in the audit runs: used when the scan row itself was cleaned up. Null when unknown. */
+async function roundFromAudit(orgId: string, monitorId: string, scanId: string): Promise<{ from: Date | null; to: Date } | null> {
+  try {
+    const run = await prisma.wmAuditRun.findFirst({ where: { monitorId, organizationId: orgId, scanId }, select: { finishedAt: true } });
+    if (!run) return null;
+    const before = await prisma.wmAuditRun.findFirst({
+      where: { monitorId, organizationId: orgId, finishedAt: { lt: run.finishedAt } },
+      orderBy: { finishedAt: "desc" },
+      select: { finishedAt: true },
+    });
+    return { from: before?.finishedAt ?? null, to: run.finishedAt };
+  } catch (e) {
+    if (isMissingStorage(e)) return null;
+    throw e;
+  }
+}
+
+/**
+ * The broken links of one site. Without `scanId` (or with the newest finished scan, or an unknown id) it is the live
+ * state. With the id of an earlier round the lists are rebuilt as they were at the end of that round.
+ */
+export async function getMonitorLinks(orgId: string, monitorId: string, state: "open" | "fixed", scanId?: string | null): Promise<LinksMonitorResponse> {
   const monitor = await requireMonitor(orgId, monitorId);
-  const since = new Date(Date.now() - FIXED_WINDOW_MS);
-  const [config, running, latest, lastDone, rows] = await Promise.all([
+  const [config, running, latest, done] = await Promise.all([
     prisma.wmLinkConfig.findUnique({ where: { monitorId } }),
     prisma.wmLinkScan.findFirst({ where: { monitorId, organizationId: orgId, status: "RUNNING" }, orderBy: { startedAt: "desc" } }),
     prisma.wmLinkScan.findFirst({ where: { monitorId, organizationId: orgId }, orderBy: { startedAt: "desc" } }),
-    prisma.wmLinkScan.findFirst({ where: { monitorId, organizationId: orgId, status: "DONE" }, orderBy: { startedAt: "desc" }, select: { startedAt: true } }),
-    prisma.wmLinkIssue.findMany({
-      where: { monitorId, organizationId: orgId, OR: [{ resolvedAt: null }, { resolvedAt: { gte: since } }] },
-      orderBy: [{ inlinkCount: "desc" }, { lastSeenAt: "desc" }],
-      take: MAX_ISSUE_ROWS,
-    }),
+    prisma.wmLinkScan.findMany({ where: { monitorId, organizationId: orgId, status: "DONE" }, orderBy: { startedAt: "desc" }, take: MAX_ROUNDS }),
   ]);
+  const lastDone = done[0] ?? null;
 
-  const byTarget = new Map<string, typeof rows>();
-  for (const r of rows) {
-    const list = byTarget.get(r.targetHash) ?? [];
-    list.push(r);
-    byTarget.set(r.targetHash, list);
+  // Which round is asked.
+  let view: { from: Date | null; to: Date } | null = null;
+  let viewScan: WmLinkScan | null = null;
+  if (scanId && scanId !== lastDone?.id) {
+    viewScan = done.find((s) => s.id === scanId) ?? null;
+    if (viewScan?.finishedAt) view = { from: viewScan.startedAt, to: viewScan.finishedAt };
+    else view = await roundFromAudit(orgId, monitorId, scanId);
   }
-  const open: BrokenTargetDto[] = [];
-  const fixed: BrokenTargetDto[] = [];
-  for (const list of Array.from(byTarget.values())) {
-    const isOpen = list.some((r) => r.resolvedAt === null);
-    const used = isOpen ? list.filter((r) => r.resolvedAt === null) : list;
-    const head = used[0];
-    const dto: BrokenTargetDto = {
-      targetUrl: head.targetUrl,
-      httpStatus: head.httpStatus,
-      error: head.error,
-      internal: head.internal,
-      inlinkCount: Math.max(...used.map((r) => r.inlinkCount)),
-      firstSeenAt: new Date(Math.min(...used.map((r) => r.firstSeenAt.getTime()))).toISOString(),
-      lastSeenAt: new Date(Math.max(...used.map((r) => r.lastSeenAt.getTime()))).toISOString(),
-      lastOkAt: head.lastOkAt ? head.lastOkAt.toISOString() : null,
-      resolvedAt: isOpen ? null : new Date(Math.max(...used.map((r) => (r.resolvedAt as Date).getTime()))).toISOString(),
-      isNew: !!lastDone && used.some((r) => r.firstSeenAt >= lastDone.startedAt) && isOpen,
-      sources: used
-        .filter((r) => r.sourceHash !== "")
-        .sort((a, b) => (a.sourceUrl < b.sourceUrl ? -1 : 1))
-        .map((r) => ({ url: r.sourceUrl, anchor: r.anchor, area: asArea(r.area) })),
-    };
-    (isOpen ? open : fixed).push(dto);
-  }
-  open.sort((a, b) => Number(b.isNew) - Number(a.isNew) || b.inlinkCount - a.inlinkCount || (a.targetUrl < b.targetUrl ? -1 : 1));
-  fixed.sort((a, b) => (b.resolvedAt ?? "").localeCompare(a.resolvedAt ?? ""));
+
+  const fixedFrom = new Date((view ? view.to.getTime() : Date.now()) - FIXED_WINDOW_MS);
+  const rows = await prisma.wmLinkIssue.findMany({
+    where: {
+      monitorId,
+      organizationId: orgId,
+      ...(view ? { firstSeenAt: { lte: view.to } } : {}),
+      OR: [{ resolvedAt: null }, { resolvedAt: { gte: fixedFrom } }],
+    },
+    orderBy: [{ inlinkCount: "desc" }, { lastSeenAt: "desc" }],
+    take: MAX_ISSUE_ROWS,
+  });
+  const { open, fixed } = groupBrokenTargets(rows, view ? { asOf: view.to, newSince: view.from } : { asOf: null, newSince: lastDone?.startedAt ?? null });
 
   return {
     monitor,
@@ -173,6 +176,10 @@ export async function getMonitorLinks(orgId: string, monitorId: string, state: "
     fixedCount: fixed.length,
     state,
     issues: (state === "open" ? open : fixed).slice(0, MAX_TARGETS_SHOWN),
+    scans: done.map(scanDto),
+    isLatest: view === null,
+    viewScan: view && viewScan ? scanDto(viewScan) : null,
+    viewAt: view ? view.to.toISOString() : null,
   };
 }
 

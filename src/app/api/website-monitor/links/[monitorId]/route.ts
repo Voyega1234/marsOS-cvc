@@ -11,8 +11,9 @@ export async function GET(req: Request, { params }: Params) {
   const ctx = await requireWm();
   if (!isCtx(ctx)) return ctx;
   try {
-    const state = new URL(req.url).searchParams.get("state") === "fixed" ? "fixed" : "open";
-    return NextResponse.json(await getMonitorLinks(ctx.orgId, params.monitorId, state));
+    const q = new URL(req.url).searchParams;
+    const state = q.get("state") === "fixed" ? "fixed" : "open";
+    return NextResponse.json(await getMonitorLinks(ctx.orgId, params.monitorId, state, q.get("scanId")));
   } catch (e) {
     return linksError(e);
   }

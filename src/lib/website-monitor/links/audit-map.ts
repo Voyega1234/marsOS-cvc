@@ -1,7 +1,8 @@
 /** Website Monitor site audit: pure mapping between the crawl, the wm_audit_pages columns and the rule inputs. */
 import { kindOf } from "./audit-rules";
-import type { AuditMessageRule, AuditUrlInput, AuditUrlKind, PageFacts, StoredFacts } from "./audit-model";
+import { MAX_RULE_URLS, type AuditMessageRule, type AuditUrlInput, type AuditUrlKind, type AuditWeekPart, type AuditWeekReport, type HtmlCrawlFacts, type PageFacts, type StoredFacts } from "./audit-model";
 import type { AuditLevel } from "./audit-types";
+import { CRAWL_FACTS_VERSION } from "./crawler-types";
 import type { LinkFetchResult } from "./fetch";
 
 export function emptyStoredFacts(hops: number): StoredFacts {
@@ -19,7 +20,7 @@ export function parseStoredFacts(v: unknown): StoredFacts {
   const hreflang = Array.isArray(o.hreflang)
     ? o.hreflang.filter((h): h is { lang: string; url: string } => !!h && typeof (h as { lang?: unknown }).lang === "string" && typeof (h as { url?: unknown }).url === "string")
     : [];
-  return {
+  const facts: StoredFacts = {
     ogUrl: typeof o.ogUrl === "string" ? o.ogUrl : null,
     hreflang,
     imagesNoAlt: strings(o.imagesNoAlt),
@@ -27,6 +28,25 @@ export function parseStoredFacts(v: unknown): StoredFacts {
     mixedContent: strings(o.mixedContent),
     hops: typeof o.hops === "number" ? o.hops : 0,
   };
+  // The Crawler keys count only when the page was stored by a scan that writes them; each one is checked on its own.
+  if (o.v === CRAWL_FACTS_VERSION) {
+    facts.v = CRAWL_FACTS_VERSION;
+    for (const key of NUMBER_KEYS) if (typeof o[key] === "number" && Number.isFinite(o[key])) facts[key] = o[key] as number;
+    if (Array.isArray(o.schemaTypes) && o.schemaTypes.every((t) => typeof t === "string")) facts.schemaTypes = o.schemaTypes as string[];
+  }
+  return facts;
+}
+
+/** The numeric keys the crawl adds to the stored facts of a page. */
+const NUMBER_KEYS = ["words", "textRatio", "h2Count", "emptyHeadings", "headingJumps", "og", "tw", "sec", "linksIn", "linksOut", "images"] as const;
+
+/** The Crawler facts of a stored page, or undefined when it was stored before they existed or one of them is missing or wrong. */
+function crawlFactsOf(stored: StoredFacts): HtmlCrawlFacts | undefined {
+  if (stored.v !== CRAWL_FACTS_VERSION) return undefined;
+  const { words, textRatio, h2Count, emptyHeadings, headingJumps, schemaTypes, og, tw, images } = stored;
+  if (words === undefined || textRatio === undefined || h2Count === undefined || emptyHeadings === undefined || headingJumps === undefined) return undefined;
+  if (schemaTypes === undefined || og === undefined || tw === undefined || images === undefined) return undefined;
+  return { words, textRatio, h2Count, emptyHeadings, headingJumps, schemaTypes, og, tw, images };
 }
 
 /** The columns of wm_audit_pages the crawl fills (depth, inlinks and the counters come from the audit phase). */
@@ -52,9 +72,11 @@ export interface PageRecord {
 export function pageRecordOf(input: {
   url: string;
   foundOn: string | null;
-  result: Pick<LinkFetchResult, "status" | "finalUrl" | "error" | "redirected" | "contentType" | "ttfbMs" | "hops">;
+  result: Pick<LinkFetchResult, "status" | "finalUrl" | "error" | "redirected" | "contentType" | "ttfbMs" | "hops" | "secHeaders">;
   /** Facts of a page that was read (200, no redirect); null for everything else. */
   facts: PageFacts | null;
+  /** Links the page has to the same site / to other sites (one per target URL). */
+  links?: { internal: number; external: number };
 }): PageRecord {
   const { result: r, facts: f } = input;
   return {
@@ -74,7 +96,28 @@ export function pageRecordOf(input: {
     noindex: f?.noindex ?? false,
     nofollow: f?.nofollow ?? false,
     inSitemap: input.foundOn === "sitemap",
-    facts: f ? storedFactsOf(f, r.hops) : emptyStoredFacts(r.hops),
+    facts: f ? withCrawlFacts(storedFactsOf(f, r.hops), f, r.secHeaders ?? 0, input.links) : emptyStoredFacts(r.hops),
+  };
+}
+
+/** Adds the Crawler keys to the stored facts of a page that was read; a page without `crawl` stays as it was. */
+function withCrawlFacts(stored: StoredFacts, f: PageFacts, sec: number, links: { internal: number; external: number } | undefined): StoredFacts {
+  if (!f.crawl) return stored;
+  return {
+    ...stored,
+    v: CRAWL_FACTS_VERSION,
+    words: f.crawl.words,
+    textRatio: f.crawl.textRatio,
+    h2Count: f.crawl.h2Count,
+    emptyHeadings: f.crawl.emptyHeadings,
+    headingJumps: f.crawl.headingJumps,
+    schemaTypes: f.crawl.schemaTypes,
+    og: f.crawl.og,
+    tw: f.crawl.tw,
+    images: f.crawl.images,
+    sec,
+    linksIn: links?.internal ?? 0,
+    linksOut: links?.external ?? 0,
   };
 }
 
@@ -118,6 +161,7 @@ export function internalUrlInput(link: LinkUrlRow, page: AuditPageRow | null): A
     };
   }
   const stored = parseStoredFacts(page.facts);
+  const crawl = crawlFactsOf(stored);
   const readOk = bodyRead && page.httpStatus === 200 && !page.error && !page.redirectUrl;
   return {
     urlHash: link.urlHash,
@@ -136,7 +180,7 @@ export function internalUrlInput(link: LinkUrlRow, page: AuditPageRow | null): A
       ? {
           title: page.title, description: page.description, h1: page.h1, h1Count: page.h1Count, canonical: page.canonical,
           noindex: page.noindex, nofollow: page.nofollow, ogUrl: stored.ogUrl, hreflang: stored.hreflang, imagesNoAlt: stored.imagesNoAlt,
-          imagesNoAltCount: stored.imagesNoAltCount, mixedContent: stored.mixedContent, resources: [],
+          imagesNoAltCount: stored.imagesNoAltCount, mixedContent: stored.mixedContent, resources: [], ...(crawl ? { crawl } : {}),
         }
       : null,
   };
@@ -149,18 +193,49 @@ export function externalUrlInput(link: LinkUrlRow): AuditUrlInput {
   };
 }
 
-/** New error and warning issues by rule: errors first, then the biggest count; up to 3 URLs each. Notices are not sent. */
-export function groupNewByRule(issues: { rule: string; level: string; url: string }[]): AuditMessageRule[] {
-  const by = new Map<string, AuditMessageRule>();
-  for (const i of issues) {
-    if (i.level !== "error" && i.level !== "warning") continue;
-    let g = by.get(i.rule);
-    if (!g) {
-      g = { rule: i.rule, level: i.level as AuditLevel, count: 0, urls: [] };
-      by.set(i.rule, g);
+/** One row of the grouped issues query of loadAuditSlackData: a rule, a level and a part of the weekly report. */
+export interface WeekGroupRow {
+  rule: string;
+  level: string;
+  /** "open", "fixed", "fresh" or "gone". */
+  part: string;
+  n: number;
+  urls: string[] | null;
+}
+
+const LEVEL_ORDER: Record<string, number> = { error: 0, warning: 1, notice: 2 };
+
+function byLevelThenCount(a: AuditMessageRule, b: AuditMessageRule): number {
+  return LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || b.count - a.count || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0);
+}
+
+/**
+ * The weekly report from the grouped rows: per part the rules, errors first, then warnings, then notices, then the
+ * biggest count; up to MAX_RULE_URLS URLs each. Rows of an unknown level or part are left out; "gone" rows are only counted.
+ */
+export function weekReportOf(rows: WeekGroupRow[], since: Date | null): AuditWeekReport {
+  const parts: Record<AuditWeekPart, Map<string, AuditMessageRule>> = { open: new Map(), fixed: new Map(), fresh: new Map() };
+  let gone = 0;
+  for (const r of rows) {
+    const n = Number(r.n);
+    if (!Number.isFinite(n) || n <= 0) continue;
+    if (r.part === "gone") {
+      gone += n;
+      continue;
     }
-    g.count++;
-    if (g.urls.length < 3) g.urls.push(i.url);
+    if (r.part !== "open" && r.part !== "fixed" && r.part !== "fresh") continue;
+    if (!(r.level in LEVEL_ORDER)) continue;
+    const by = parts[r.part];
+    // A rule whose level changed between scans has two rows: they are one line, with the more serious level.
+    const g = by.get(r.rule);
+    if (!g) {
+      by.set(r.rule, { rule: r.rule, level: r.level as AuditLevel, count: n, urls: (r.urls ?? []).slice(0, MAX_RULE_URLS) });
+      continue;
+    }
+    g.count += n;
+    if (LEVEL_ORDER[r.level] < LEVEL_ORDER[g.level]) g.level = r.level as AuditLevel;
+    for (const u of r.urls ?? []) if (g.urls.length < MAX_RULE_URLS && !g.urls.includes(u)) g.urls.push(u);
   }
-  return Array.from(by.values()).sort((a, b) => Number(a.level === "warning") - Number(b.level === "warning") || b.count - a.count || (a.rule < b.rule ? -1 : 1));
+  const list = (m: Map<string, AuditMessageRule>): AuditMessageRule[] => Array.from(m.values()).sort(byLevelThenCount);
+  return { since, open: list(parts.open), fixed: list(parts.fixed), fresh: list(parts.fresh), gone };
 }

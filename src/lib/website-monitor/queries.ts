@@ -5,7 +5,16 @@ import { decrypt, encrypt } from "@/lib/crypto";
 import { dropAuditRowsOfMonitors } from "./links/audit-store";
 import { dropOwnerRows, loadOwnersByMonitor, resolveOwnerIds, setOwners } from "./owners";
 import { isSlackWebhook } from "./slack";
-import { assertChannelStorage, dropChannelRows, hasBotToken, loadMonitorChannels, parseChannelInput, setMonitorChannels } from "./slack-channels";
+import {
+  assertChannelStorage,
+  dropChannelRows,
+  hasBotToken,
+  loadMonitorChannelSets,
+  parseChannelInput,
+  parseChannelsInput,
+  setMonitorChannelList,
+  type MonitorChannelSet,
+} from "./slack-channels";
 import { downtimeInWindow, hourlyBars, mtbfSec, uptimePct, windowStats, type IncidentSpan } from "./stats";
 import { normalizeMonitorUrl, splitUrls } from "./urls";
 import { WmError, isMissingStorage, sqlUtc, str, strOrNull } from "./util";
@@ -51,7 +60,7 @@ function toMonitorDto(
   inMaintenance: boolean,
   nowMs: number,
   owners: OwnerDto[] = [],
-  slackChannel: SlackChannelDto | null = null,
+  channels: MonitorChannelSet | null = null,
 ): MonitorDto {
   const createdMs = m.createdAt.getTime();
   const downSec = downtimeInWindow(incidents, nowMs - DAY, nowMs, nowMs);
@@ -75,7 +84,9 @@ function toMonitorDto(
     uptime24h: uptimePct(downSec, nowMs - DAY, nowMs, createdMs),
     createdAt: m.createdAt.toISOString(),
     owners,
-    slackChannel,
+    slackChannel: channels?.monitor[0] ?? null,
+    slackChannels: channels?.monitor ?? [],
+    auditChannels: channels?.audit ?? [],
   };
 }
 
@@ -130,7 +141,7 @@ export async function listMonitors(orgId: string): Promise<MonitorsResponse> {
   ]);
   const [ownersByMonitor, channelsByMonitor, botToken] = await Promise.all([
     loadOwnersByMonitor(monitors.map((m) => m.id)),
-    loadMonitorChannels(monitors.map((m) => m.id)),
+    loadMonitorChannelSets(monitors.map((m) => m.id)),
     hasBotToken(orgId),
   ]);
   const byMonitor = new Map<string, IncidentSpan[]>();
@@ -192,6 +203,35 @@ function parseKeywordMode(v: unknown): "present" | "absent" {
   throw new WmError("โหมด keyword ไม่ถูกต้อง", 400);
 }
 
+/** The channel lists of a create / update body. undefined = leave that list as it is. The old single slackChannel counts when slackChannels is absent. */
+interface ChannelBody {
+  slackChannel?: unknown;
+  slackChannels?: unknown;
+  auditChannels?: unknown;
+}
+
+function parseChannelLists(body: ChannelBody): { monitor?: SlackChannelDto[]; audit?: SlackChannelDto[] } {
+  let monitor: SlackChannelDto[] | undefined;
+  if (body.slackChannels !== undefined) monitor = parseChannelsInput(body.slackChannels);
+  else {
+    const one = parseChannelInput(body.slackChannel);
+    if (one !== undefined) monitor = one ? [one] : [];
+  }
+  return { monitor, audit: parseChannelsInput(body.auditChannels) };
+}
+
+/** Checks the tables before anything is written, so a missing table cannot leave half-done work behind. */
+async function assertChannelLists(lists: { monitor?: SlackChannelDto[]; audit?: SlackChannelDto[] }): Promise<void> {
+  const monitorN = lists.monitor?.length ?? 0;
+  const auditN = lists.audit?.length ?? 0;
+  if (monitorN > 0 || auditN > 0) await assertChannelStorage(monitorN > 1 || auditN > 0);
+}
+
+async function applyChannelLists(ids: string[], lists: { monitor?: SlackChannelDto[]; audit?: SlackChannelDto[] }): Promise<void> {
+  if (lists.monitor !== undefined) await setMonitorChannelList(ids, "monitor", lists.monitor);
+  if (lists.audit !== undefined) await setMonitorChannelList(ids, "audit", lists.audit);
+}
+
 export async function createMonitors(orgId: string, userId: string, body: Partial<CreateMonitorsBody>): Promise<CreateMonitorsResponse> {
   const tokens = splitUrls(typeof body.urls === "string" ? body.urls.slice(0, 200_000) : "");
   if (!tokens.length) throw new WmError("กรุณาใส่ URL อย่างน้อย 1 รายการ", 400);
@@ -219,8 +259,8 @@ export async function createMonitors(orgId: string, userId: string, body: Partia
   if (!clean.length) return { created: 0, skipped };
   // Checked before anything is created, so a missing owner table cannot leave half-done work behind.
   const ownerIds = await resolveOwnerIds(orgId, body.ownerIds);
-  const slackChannel = parseChannelInput(body.slackChannel);
-  if (slackChannel) await assertChannelStorage();
+  const channelLists = parseChannelLists(body);
+  await assertChannelLists(channelLists);
 
   const [existing, count] = await Promise.all([
     prisma.wmMonitor.findMany({ where: { organizationId: orgId, url: { in: clean } }, select: { url: true } }),
@@ -263,9 +303,9 @@ export async function createMonitors(orgId: string, userId: string, body: Partia
       const made = await prisma.wmMonitor.findMany({ where: { organizationId: orgId, url: { in: rows.map((r2) => r2.url as string) } }, select: { id: true } });
       await setOwners(made.map((x) => x.id), ownerIds);
     }
-    if (created > 0 && slackChannel) {
+    if (created > 0 && ((channelLists.monitor?.length ?? 0) > 0 || (channelLists.audit?.length ?? 0) > 0)) {
       const made = await prisma.wmMonitor.findMany({ where: { organizationId: orgId, url: { in: rows.map((r2) => r2.url as string) } }, select: { id: true } });
-      await setMonitorChannels(made.map((x) => x.id), slackChannel);
+      await applyChannelLists(made.map((x) => x.id), channelLists);
     }
     if (created < rows.length) {
       for (let k = 0; k < rows.length - created; k++) skipped.push({ url: "", reason: "มีอยู่ในระบบแล้ว" });
@@ -333,7 +373,7 @@ export async function getMonitorDetail(orgId: string, id: string): Promise<Monit
     prisma.wmCheck.findFirst({ where: { monitorId: id }, orderBy: { checkedAt: "desc" }, select: { responseMs: true, httpStatus: true } }),
     loadDomain(id),
     loadOwnersByMonitor([id]),
-    loadMonitorChannels([id]),
+    loadMonitorChannelSets([id]),
   ]);
   const spans = incidents.map(span);
   const createdMs = m.createdAt.getTime();
@@ -391,8 +431,8 @@ async function resumeMonitors(orgId: string, ids: string[]): Promise<number> {
 export async function updateMonitor(orgId: string, id: string, body: Partial<UpdateMonitorBody>): Promise<MonitorDto> {
   const m = await requireMonitor(orgId, id);
   const ownerIds = body.ownerIds !== undefined ? await resolveOwnerIds(orgId, body.ownerIds) : null;
-  const slackChannel = parseChannelInput(body.slackChannel);
-  if (slackChannel) await assertChannelStorage();
+  const channelLists = parseChannelLists(body);
+  await assertChannelLists(channelLists);
   const data: Record<string, unknown> = {};
   if (body.name !== undefined) {
     const name = str(body.name, 200);
@@ -441,14 +481,14 @@ export async function updateMonitor(orgId: string, id: string, body: Partial<Upd
   }
   const updated = Object.keys(data).length ? await prisma.wmMonitor.update({ where: { id }, data }) : m;
   if (ownerIds) await setOwners([id], ownerIds);
-  if (slackChannel !== undefined) await setMonitorChannels([id], slackChannel);
+  await applyChannelLists([id], channelLists);
   const [incidents, windows, ownersByMonitor, channelsByMonitor] = await Promise.all([
     prisma.wmIncident.findMany({
       where: { monitorId: id, OR: [{ resolvedAt: null }, { resolvedAt: { gt: new Date(now.getTime() - DAY) } }] },
     }),
     activeWindows(orgId, now),
     loadOwnersByMonitor([id]),
-    loadMonitorChannels([id]),
+    loadMonitorChannelSets([id]),
   ]);
   return toMonitorDto(updated, incidents.map(span), windows.some((w) => w.monitorId === null || w.monitorId === id), now.getTime(), ownersByMonitor.get(id) ?? [], channelsByMonitor.get(id) ?? null);
 }
@@ -475,13 +515,15 @@ export async function deleteMonitor(orgId: string, id: string): Promise<void> {
   await deleteMonitors(orgId, [id]);
 }
 
-/** Sets (object) or removes (null) the Slack channel of the selected monitors of this organization. */
-async function setChannelOfMonitors(orgId: string, ids: string[], value: unknown): Promise<number> {
-  const channel = parseChannelInput(value);
-  if (channel === undefined) throw new WmError("กรุณาเลือก Slack channel", 400);
-  if (channel) await assertChannelStorage();
+/** Sets (a list) or removes (an empty list) the Website Monitor or Site Audit channels of the selected monitors of this organization. */
+async function setChannelOfMonitors(orgId: string, ids: string[], kind: "monitor" | "audit", body: Partial<BulkActionBody>): Promise<number> {
+  const lists: { monitor?: SlackChannelDto[]; audit?: SlackChannelDto[] } =
+    kind === "audit" ? { audit: parseChannelsInput(body.auditChannels) } : { monitor: parseChannelLists({ slackChannel: body.slackChannel, slackChannels: body.slackChannels }).monitor };
+  const list = kind === "audit" ? lists.audit : lists.monitor;
+  if (list === undefined) throw new WmError("กรุณาเลือก Slack channel", 400);
+  await assertChannelLists(lists);
   const owned = (await prisma.wmMonitor.findMany({ where: { organizationId: orgId, id: { in: ids } }, select: { id: true } })).map((x) => x.id);
-  await setMonitorChannels(owned, channel);
+  await setMonitorChannelList(owned, kind, list);
   return owned.length;
 }
 
@@ -492,7 +534,8 @@ export async function bulkAction(orgId: string, body: Partial<BulkActionBody>): 
   if (body.action === "pause") return pauseMonitors(orgId, ids);
   if (body.action === "resume") return resumeMonitors(orgId, ids);
   if (body.action === "delete") return deleteMonitors(orgId, ids);
-  if (body.action === "channel") return setChannelOfMonitors(orgId, ids, body.slackChannel);
+  if (body.action === "channel") return setChannelOfMonitors(orgId, ids, "monitor", body);
+  if (body.action === "audit-channel") return setChannelOfMonitors(orgId, ids, "audit", body);
   throw new WmError("การดำเนินการไม่ถูกต้อง", 400);
 }
 

@@ -63,6 +63,14 @@ export interface LinksMonitorResponse {
   fixedCount: number;
   state: "open" | "fixed";
   issues: BrokenTargetDto[];
+  /** Finished scans, newest first (up to 60): the choices of the round picker. */
+  scans: LinkScanDto[];
+  /** True when the live state is shown. False when an earlier round was asked with `scanId`. */
+  isLatest: boolean;
+  /** The scan of the earlier round that is shown. Null on the live state, and null when that scan row was cleaned up. */
+  viewScan: LinkScanDto | null;
+  /** End of the earlier round that is shown (ISO). Null on the live state. */
+  viewAt: string | null;
 }
 
 export interface LinksOverviewRow extends AuditOverviewFields {

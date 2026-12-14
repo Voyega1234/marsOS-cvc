@@ -24,6 +24,12 @@ export interface Route {
   subs?: SubRoute[];
   badge?: number;
   badgeVariant?: "red" | "black";
+  /**
+   * "longest": only the sub item whose link is the longest match of the current path is highlighted, so a sub item
+   * whose link is a prefix of its siblings ("/website-monitor") does not stay highlighted on their pages.
+   * Left out = every matching sub item is highlighted, as before.
+   */
+  subMatch?: "longest";
 }
 
 interface Props {
@@ -35,6 +41,13 @@ const ACTIVE_PILL = "bg-brand-blue text-white shadow-[0_10px_22px_-12px_rgba(29,
 const IDLE_ITEM = "text-gray-600 hover:text-brand-navy hover:bg-white/80";
 
 const isOnPath = (pathname: string, link: string) => link !== "#" && (pathname === link || pathname.startsWith(link + "/"));
+
+/** Whether a sub item is the highlighted one; with `subMatch: "longest"` a longer matching sibling wins. */
+export function isSubActive(pathname: string, sub: SubRoute, route: Route): boolean {
+  if (!isOnPath(pathname, sub.link)) return false;
+  if (route.subMatch !== "longest") return true;
+  return !(route.subs ?? []).some((other) => other.link.length > sub.link.length && isOnPath(pathname, other.link));
+}
 
 /**
  * เมนูกลุ่ม (Article / Studio / Setting) บนจอใหญ่: เมนูย่อยลอยออกทางขวาของ sidebar
@@ -103,7 +116,7 @@ function FlyoutNavItem({ route, collapsed }: { route: Route; collapsed: boolean 
         <p className="px-3 pb-1.5 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-gray-400">{route.title}</p>
         <div className="space-y-0.5">
           {route.subs!.map((sub) => {
-            const subActive = isOnPath(pathname, sub.link);
+            const subActive = isSubActive(pathname, sub, route);
             return (
               <Link
                 key={sub.title}
@@ -208,9 +221,7 @@ function NavItem({ route }: { route: Route }) {
             >
               <div className="ml-5 mt-0.5 space-y-0.5 border-l border-gray-200/80 pl-2.5 pb-1">
                 {route.subs!.map((sub) => {
-                  const subActive =
-                    sub.link !== "#" &&
-                    (pathname === sub.link || pathname.startsWith(sub.link + "/"));
+                  const subActive = isSubActive(pathname, sub, route);
                   return (
                     <Link
                       key={sub.title}

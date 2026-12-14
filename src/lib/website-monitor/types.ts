@@ -51,6 +51,9 @@ export interface SlackChannelDto {
   name: string;
 }
 
+/** Most Slack channels one site can have per kind (Website Monitor alerts, Site Audit report). */
+export const MAX_CHANNELS_PER_KIND = 20;
+
 /** One channel in the picker (GET /api/website-monitor/slack/channels). */
 export interface SlackChannelOption {
   id: string;
@@ -99,8 +102,12 @@ export interface MonitorDto {
   createdAt: string;
   /** People tagged in Slack alerts of this monitor; empty when none or while the owner tables are not created. */
   owners: OwnerDto[];
-  /** The Slack channel this monitor's alerts go to; null = the default channel (or the webhook). Null while the channel table is not created. */
+  /** The first Website Monitor channel (kept for old callers); null = the default channel (or the webhook). Null while the channel table is not created. */
   slackChannel: SlackChannelDto | null;
+  /** Every Website Monitor channel; alerts other than the Site Audit report go to all of them. Empty = the default channel (or the webhook). */
+  slackChannels: SlackChannelDto[];
+  /** Channels of the Site Audit / broken-link report. Empty = the Website Monitor channels. */
+  auditChannels: SlackChannelDto[];
 }
 
 export interface MonitorsSummary {
@@ -231,8 +238,12 @@ export interface CreateMonitorsBody {
   slowThresholdMs?: number | null;
   /** People (wm_people ids) who own every monitor created by this request. */
   ownerIds?: string[];
-  /** Slack channel for every monitor created by this request; absent = the default. */
+  /** Slack channel for every monitor created by this request; absent = the default. Old single-channel form, used when slackChannels is absent. */
   slackChannel?: SlackChannelDto | null;
+  /** Website Monitor channels for every monitor created by this request; absent or empty = the default. */
+  slackChannels?: SlackChannelDto[];
+  /** Site Audit channels for every monitor created by this request; absent or empty = the Website Monitor channels. */
+  auditChannels?: SlackChannelDto[];
 }
 
 export interface CreateMonitorsResponse {
@@ -254,13 +265,21 @@ export interface UpdateMonitorBody {
   paused?: boolean;
   /** When present, replaces the owners of the monitor; when absent they stay as they are. */
   ownerIds?: string[];
-  /** undefined = leave as it is, null = back to the default, an object = send this monitor's alerts to that channel. */
+  /** undefined = leave as it is, null = back to the default, an object = send this monitor's alerts to that channel. Used when slackChannels is absent. */
   slackChannel?: SlackChannelDto | null;
+  /** undefined = leave as it is, [] = back to the default, a list = send this monitor's alerts to all of them. */
+  slackChannels?: SlackChannelDto[];
+  /** undefined = leave as it is, [] = back to the Website Monitor channels, a list = send the Site Audit report to all of them. */
+  auditChannels?: SlackChannelDto[];
 }
 
 export interface BulkActionBody {
   ids: string[];
-  action: "pause" | "resume" | "delete" | "channel";
-  /** For action "channel": null = back to the default, an object = that channel. */
+  action: "pause" | "resume" | "delete" | "channel" | "audit-channel";
+  /** For action "channel" (old single form, used when slackChannels is absent): null = back to the default, an object = that channel. */
   slackChannel?: SlackChannelDto | null;
+  /** For action "channel": [] = back to the default, a list = the Website Monitor channels. */
+  slackChannels?: SlackChannelDto[];
+  /** For action "audit-channel": [] = back to the Website Monitor channels, a list = the Site Audit channels. */
+  auditChannels?: SlackChannelDto[];
 }

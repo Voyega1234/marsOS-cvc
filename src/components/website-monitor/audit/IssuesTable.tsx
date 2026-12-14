@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { EmptyState, Panel, Segmented, UnderlineTabs } from "@/components/ds";
 import { AUDIT_RULE_BY_ID, type AuditLevel, type AuditRuleRow } from "@/lib/website-monitor/links/audit-types";
@@ -19,10 +19,24 @@ function NumCell({ n }: { n: number }) {
 }
 
 /** The issues table: "what's new" in this audit and all issues, with the URL list of a rule opening under its row. */
-export default function IssuesTable({ monitorId, rules }: { monitorId: string; rules: AuditRuleRow[] }) {
+export default function IssuesTable({ monitorId, rules, scanId = null, openRule: openRuleProp, onOpenRuleChange }: {
+  monitorId: string;
+  rules: AuditRuleRow[];
+  /** An earlier round to list URLs for; null / absent = the latest round. */
+  scanId?: string | null;
+  /** Optional control from the parent: the rule whose URL list is open. Without it the table keeps its own state. */
+  openRule?: string | null;
+  onOpenRuleChange?: (rule: string | null) => void;
+}) {
   const [tab, setTab] = useState<Tab>("new");
   const [level, setLevel] = useState<LevelFilter>("all");
-  const [openRule, setOpenRule] = useState<string | null>(null);
+  const [ownOpenRule, setOwnOpenRule] = useState<string | null>(null);
+  const controlled = openRuleProp !== undefined;
+  const openRule = controlled ? openRuleProp : ownOpenRule;
+  function setOpenRule(rule: string | null) {
+    if (!controlled) setOwnOpenRule(rule);
+    onOpenRuleChange?.(rule);
+  }
 
   const newRows = useMemo(
     () => rules.filter(isChanged).sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || b.fresh + b.added - (a.fresh + a.added) || b.crawled - a.crawled),
@@ -41,6 +55,16 @@ export default function IssuesTable({ monitorId, rules }: { monitorId: string; r
     notice: base.filter((r) => r.level === "notice").length,
   }), [base]);
   const rows = level === "all" ? base : base.filter((r) => r.level === level);
+
+  // A rule opened from outside (Top issues) may be hidden by the tab / level filter: show everything then.
+  useEffect(() => {
+    if (!controlled || !openRuleProp) return;
+    if (!rows.some((r) => r.rule === openRuleProp)) {
+      setTab("all");
+      setLevel("all");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRuleProp]);
 
   return (
     <Panel
@@ -124,7 +148,7 @@ export default function IssuesTable({ monitorId, rules }: { monitorId: string; r
                     {open ? (
                       <tr>
                         <td colSpan={8} className="bg-brand-mist/30">
-                          <IssueDetail key={r.rule} monitorId={monitorId} rule={r.rule} />
+                          <IssueDetail key={`${r.rule}:${scanId ?? ""}`} monitorId={monitorId} rule={r.rule} scanId={scanId} />
                         </td>
                       </tr>
                     ) : null}

@@ -15,6 +15,7 @@ import {
 } from "@/lib/website-monitor/links/types";
 import { API, LoadError, LoadingBlock, api, errMsg, fmtDateTime, selectCls, useApiData } from "./shared";
 import ScanProgress from "./ScanProgress";
+import RoundPicker from "./audit/RoundPicker";
 
 type Tab = "open" | "fixed";
 
@@ -32,7 +33,7 @@ export function issuesAsText(siteName: string, issues: BrokenTargetDto[]): strin
   return lines.join("\n");
 }
 
-function StatusLine({ scan, config }: { scan: LinkScanDto | null; config: LinkConfigDto }) {
+function StatusLine({ scan, config, earlier = false }: { scan: LinkScanDto | null; config: LinkConfigDto; earlier?: boolean }) {
   if (!scan) {
     return <p className="text-sm text-gray-500">ยังไม่เคยสแกนเว็บนี้{config.enabled && config.nextRunAt ? ` · รอบถัดไป ${fmtDateTime(config.nextRunAt)}` : ""}</p>;
   }
@@ -50,7 +51,7 @@ function StatusLine({ scan, config }: { scan: LinkScanDto | null; config: LinkCo
   return (
     <div className="grid gap-1 text-sm text-gray-600">
       <p>
-        สแกนล่าสุด {fmtDateTime(scan.finishedAt)} · ตรวจ {scan.pagesCrawled} หน้า, {scan.urlsChecked} URL · พบลิงก์เสีย {scan.brokenTargets} ลิงก์
+        {earlier ? "สแกนรอบ" : "สแกนล่าสุด"} {fmtDateTime(scan.finishedAt)} · ตรวจ {scan.pagesCrawled} หน้า, {scan.urlsChecked} URL · พบลิงก์เสีย {scan.brokenTargets} ลิงก์
         {scan.newBroken > 0 ? ` (ใหม่ ${scan.newBroken})` : ""}
         {scan.fixedCount > 0 ? ` · แก้แล้ว ${scan.fixedCount}` : ""}
       </p>
@@ -61,16 +62,44 @@ function StatusLine({ scan, config }: { scan: LinkScanDto | null; config: LinkCo
             : `เว็บมี URL มากกว่าเพดานของระบบ (${MAX_SCAN_URLS.toLocaleString()} URL ต่อการสแกน 1 รอบ) จึงตรวจไม่ครบทุกหน้า`}
         </p>
       ) : null}
-      {config.enabled && config.nextRunAt ? <p className="text-gray-500">รอบถัดไป {fmtDateTime(config.nextRunAt)}</p> : null}
+      {!earlier && config.enabled && config.nextRunAt ? <p className="text-gray-500">รอบถัดไป {fmtDateTime(config.nextRunAt)}</p> : null}
     </div>
   );
 }
 
-export default function LinksPanel({ monitorId }: { monitorId: string }) {
+/**
+ * Broken-link settings, status and lists. Optional `scanId` / `onScanChange`: when `scanId` is passed (even as null) the
+ * parent chooses the round and the panel shows no picker; when it is not passed the panel keeps its own round and shows a picker.
+ */
+export default function LinksPanel({ monitorId, scanId: scanIdProp, onScanChange }: {
+  monitorId: string;
+  scanId?: string | null;
+  onScanChange?: (scanId: string | null) => void;
+}) {
   const [tab, setTab] = useState<Tab>("open");
   const [polling, setPolling] = useState(false);
-  const links = useApiData<LinksMonitorResponse>(`${API}/links/${monitorId}?state=${tab}`, polling ? 5000 : undefined);
+  const controlled = scanIdProp !== undefined;
+  const [ownScanId, setOwnScanId] = useState<string | null>(null);
+  const scanId = controlled ? scanIdProp : ownScanId;
+  const links = useApiData<LinksMonitorResponse>(
+    `${API}/links/${monitorId}?state=${tab}${scanId ? `&scanId=${encodeURIComponent(scanId)}` : ""}`,
+    polling ? 5000 : undefined,
+  );
   const data = links.data;
+  const earlier = !!data && !data.isLatest;
+
+  function changeScan(id: string | null) {
+    if (!controlled) setOwnScanId(id);
+    onScanChange?.(id);
+  }
+  // The answer is the live state although a round was asked (the newest round, or one that is gone): back to the latest.
+  // Stale live data of the moment before a new round arrives still lists the chosen round, so it does not trigger this.
+  const isEarlierRound = !!data && !!scanId && data.scans.some((sc) => sc.id === scanId) && data.scans[0]?.id !== scanId;
+  const resetToLatest = !!data && !!scanId && data.isLatest && !isEarlierRound;
+  useEffect(() => {
+    if (resetToLatest) changeScan(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetToLatest]);
 
   const [draft, setDraft] = useState<LinkConfigDto | null>(null);
   const [saving, setSaving] = useState(false);
@@ -172,10 +201,15 @@ export default function LinksPanel({ monitorId }: { monitorId: string }) {
       title={title}
       subtitle="ไล่ตรวจทั้งเว็บหาลิงก์ที่เปิดไม่ได้ (404/410 หรือเชื่อมต่อไม่ได้) แล้วบอกว่าหน้าไหนลิงก์ไป"
       actions={
-        <Button type="button" size="sm" onClick={() => void scanNow()} disabled={scanning || isRunning}>
-          {scanning || isRunning ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <ScanSearch className="mr-1.5 h-4 w-4" />}
-          สแกนตอนนี้
-        </Button>
+        <>
+          {controlled ? null : (
+            <RoundPicker rounds={data.scans.map((sc) => ({ id: sc.id, at: sc.finishedAt }))} value={scanId} onChange={changeScan} />
+          )}
+          <Button type="button" size="sm" onClick={() => void scanNow()} disabled={scanning || isRunning}>
+            {scanning || isRunning ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <ScanSearch className="mr-1.5 h-4 w-4" />}
+            สแกนตอนนี้
+          </Button>
+        </>
       }
     >
       <div className="grid gap-4">
@@ -239,15 +273,26 @@ export default function LinksPanel({ monitorId }: { monitorId: string }) {
           </p>
         </div>
 
-        <StatusLine scan={data.running ?? data.latestScan} config={data.config} />
+        {earlier ? (
+          <>
+            {data.viewScan ? (
+              <StatusLine scan={data.viewScan} config={data.config} earlier />
+            ) : (
+              <p className="text-sm text-gray-600">รอบสแกน {fmtDateTime(data.viewAt)}</p>
+            )}
+            {data.running ? <StatusLine scan={data.running} config={data.config} /> : null}
+          </>
+        ) : (
+          <StatusLine scan={data.running ?? data.latestScan} config={data.config} />
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <UnderlineTabs<Tab>
             value={tab}
             onChange={setTab}
             tabs={[
-              { id: "open", label: "ลิงก์เสียที่เปิดอยู่", count: data.openCount },
-              { id: "fixed", label: "แก้แล้ว (30 วัน)", count: data.fixedCount },
+              { id: "open", label: earlier ? "ลิงก์เสีย ณ รอบนี้" : "ลิงก์เสียที่เปิดอยู่", count: data.openCount },
+              { id: "fixed", label: earlier ? "แก้แล้ว (30 วันก่อนรอบนี้)" : "แก้แล้ว (30 วัน)", count: data.fixedCount },
             ]}
           />
           <Button type="button" size="sm" variant="outline" disabled={!data.issues.length} onClick={() => void copyText()}>
@@ -258,7 +303,11 @@ export default function LinksPanel({ monitorId }: { monitorId: string }) {
 
         {data.issues.length === 0 ? (
           <EmptyState
-            title={tab === "open" ? (data.latestScan?.status === "DONE" ? "ไม่พบลิงก์เสีย" : "ยังไม่มีผลสแกน") : "ยังไม่มีลิงก์ที่แก้แล้วใน 30 วันที่ผ่านมา"}
+            title={
+              earlier
+                ? (tab === "open" ? "ไม่พบลิงก์เสียในรอบนี้" : "ไม่มีลิงก์ที่แก้แล้วใน 30 วันก่อนรอบนี้")
+                : tab === "open" ? (data.latestScan?.status === "DONE" ? "ไม่พบลิงก์เสีย" : "ยังไม่มีผลสแกน") : "ยังไม่มีลิงก์ที่แก้แล้วใน 30 วันที่ผ่านมา"
+            }
             description={tab === "open" && !data.latestScan ? "กด สแกนตอนนี้ หรือเปิดสแกนอัตโนมัติด้านบน" : undefined}
           />
         ) : (

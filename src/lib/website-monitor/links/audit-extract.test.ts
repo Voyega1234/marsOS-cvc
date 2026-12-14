@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MAX_FACT_TEXT, MAX_HREFLANG, MAX_IMAGES_NO_ALT_LISTED, MAX_MIXED_LISTED, MAX_RESOURCES_PER_PAGE } from "./audit-model";
-import { extractPageFacts } from "./audit-extract";
+import { countWords, extractPageFacts } from "./audit-extract";
+import { IMG_HAS_ALT, IMG_HAS_DIMENSIONS, IMG_HAS_SRCSET, OG_ALL, OG_DESCRIPTION, OG_IMAGE, OG_TITLE, OG_URL, TW_ALL, TW_CARD, TW_DESCRIPTION, TW_IMAGE, TW_TITLE } from "./crawler-types";
 
 const PAGE = "https://example.com/blog/post/";
 
@@ -172,4 +173,144 @@ test("never throws and gives empty facts for broken input", () => {
     assert.deepEqual(f.resources, []);
   }
   assert.doesNotThrow(() => extractPageFacts("<img src='x'>", "not a url", null));
+});
+
+// ---------------------------------------------------------------------------
+// Crawler facts
+// ---------------------------------------------------------------------------
+
+test("words: English is counted exactly and script, style and noscript text is left out", () => {
+  const f = extractPageFacts(
+    `<html><head><title>Ignored title</title><style>.a{color:red}</style></head>
+     <body><script>var x = "one two three";</script><noscript>no script text</noscript><svg><text>svg words</text></svg>
+     <p>One two three</p><div>four &amp; five</div></body></html>`,
+    PAGE,
+    null,
+  );
+  // "four & five": the entity is decoded, the "&" alone is not a word.
+  assert.equal(f.crawl?.words, 5);
+});
+
+test("words: a Thai paragraph is segmented, not counted by spaces and not by characters", () => {
+  const text = "ฉันกินข้าวที่บ้านกับเพื่อนทุกวันเพราะอาหารอร่อยมากและราคาไม่แพงเลยสักนิด";
+  const f = extractPageFacts(`<body><p>${text}</p></body>`, PAGE, null);
+  const words = f.crawl?.words ?? 0;
+  assert.ok(words > 5, `expected several words, got ${words}`);
+  assert.ok(words < text.length / 2, `expected far fewer words than characters, got ${words}`);
+});
+
+test("countWords: empty text is zero and mixed text counts both scripts", () => {
+  assert.equal(countWords(""), 0);
+  assert.ok(countWords("hello world ทดสอบการนับคำ") >= 4);
+});
+
+test("textRatio is visible text over HTML size, 3 decimals, never above 1", () => {
+  const html = `<body><script>${"x".repeat(900)}</script><p>${"a".repeat(100)}</p></body>`;
+  const f = extractPageFacts(html, PAGE, null);
+  const expected = Math.round((100 / html.length) * 1000) / 1000;
+  assert.equal(f.crawl?.textRatio, expected);
+  assert.ok((f.crawl?.textRatio ?? 2) <= 1);
+  assert.equal(extractPageFacts("", PAGE, null).crawl?.textRatio, 0);
+  assert.equal(extractPageFacts("a", PAGE, null).crawl?.textRatio, 1);
+});
+
+test("headings: h2 count, empty headings and level jumps", () => {
+  const f = extractPageFacts(
+    `<body><h1>Title</h1><h2>A</h2><h4>Skips one</h4><h2></h2><h3> </h3>
+     <h2><img src="/a.png" alt="Logo"></h2><h2><img src="/b.png" alt=""></h2><h6>Deep</h6></body>`,
+    PAGE,
+    null,
+  );
+  assert.equal(f.crawl?.h2Count, 4);
+  // Empty: the second h2, the blank h3 and the h2 with an image without alt text.
+  assert.equal(f.crawl?.emptyHeadings, 3);
+  // h2 -> h4 and h2 -> h6 (after the h2 with the empty-alt image); h4 -> h2 and the rest go up or stay within one level.
+  assert.equal(f.crawl?.headingJumps, 2);
+  const none = extractPageFacts(`<body><h2>First heading may be any level</h2><h3>x</h3></body>`, PAGE, null);
+  assert.equal(none.crawl?.headingJumps, 0);
+});
+
+test("schemaTypes: JSON-LD with @graph, a broken JSON fallback, and microdata", () => {
+  const f = extractPageFacts(
+    `<head>
+       <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite"},{"@type":["Article","BlogPosting"]},{"@type":"Person"}]}</script>
+       <script type="application/ld+json">{"@type":"Organization",}</script>
+       <script type="text/javascript">{"@type":"NotSchema"}</script>
+     </head>
+     <body><div itemscope itemtype="https://schema.org/Product"></div><div itemtype="http://schema.org/Thing/Offer"></div></body>`,
+    PAGE,
+    null,
+  );
+  const types = f.crawl?.schemaTypes ?? [];
+  for (const t of ["WebSite", "Article", "BlogPosting", "Person", "Organization", "Product", "Offer"]) assert.ok(types.includes(t), `missing ${t}`);
+  assert.ok(!types.includes("NotSchema"));
+  assert.equal(new Set(types).size, types.length);
+});
+
+test("schemaTypes is capped at 10 types of 60 characters", () => {
+  const graph = Array.from({ length: 15 }, (_, i) => `{"@type":"T${i}"}`).join(",");
+  const f = extractPageFacts(`<script type="application/ld+json">{"@graph":[${graph}]}</script>`, PAGE, null);
+  assert.equal(f.crawl?.schemaTypes.length, 10);
+  const long = extractPageFacts(`<script type="application/ld+json">{"@type":"${"x".repeat(100)}"}</script>`, PAGE, null);
+  assert.equal(long.crawl?.schemaTypes[0].length, 60);
+  assert.deepEqual(extractPageFacts(`<body></body>`, PAGE, null).crawl?.schemaTypes, []);
+});
+
+test("og and tw bits come from metas with a non-empty content", () => {
+  const f = extractPageFacts(
+    `<head><meta property="og:title" content="T"><meta property="og:description" content="  ">
+       <meta property="og:image" content="https://example.com/i.png"><meta name="og:url" content="https://example.com/">
+       <meta name="twitter:card" content="summary"><meta property="twitter:image" content="https://example.com/i.png"><meta name="twitter:title" content=""></head>`,
+    PAGE,
+    null,
+  );
+  assert.equal(f.crawl?.og, OG_TITLE | OG_IMAGE | OG_URL);
+  assert.equal(f.crawl?.tw, TW_CARD | TW_IMAGE);
+  const none = extractPageFacts(`<head></head>`, PAGE, null);
+  assert.equal(none.crawl?.og, 0);
+  assert.equal(none.crawl?.tw, 0);
+  assert.ok(OG_ALL > 0 && TW_ALL > 0 && OG_DESCRIPTION > 0 && TW_TITLE > 0 && TW_DESCRIPTION > 0);
+});
+
+test("image flags: alt, dimensions and srcset, and the same URL is ANDed", () => {
+  const f = extractPageFacts(
+    `<body>
+       <img src="/full.png" alt="x" width="10" height="10" srcset="/full-2x.png 2x">
+       <img src="/bare.png">
+       <img src="/deco.png" role="presentation">
+       <img src="/one.png" width="1" height="20" alt="">
+       <picture><source srcset="/p.webp"><img src="/pic.png" alt="p"></picture>
+       <img src="/twice.png" alt="x" width="5" height="5" srcset="/t.png 2x"><img src="/twice.png" width="5">
+       <img src="data:image/gif;base64,AAAA"><img src="">
+     </body>`,
+    PAGE,
+    null,
+  );
+  const flags = new Map(f.resources.filter((r) => r.area === "image").map((r) => [r.url, r.flags]));
+  assert.equal(flags.get("https://example.com/full.png"), IMG_HAS_ALT | IMG_HAS_DIMENSIONS | IMG_HAS_SRCSET);
+  assert.equal(flags.get("https://example.com/bare.png"), 0);
+  // Decorative: counted as having alt, exactly like the no-alt count.
+  assert.equal(flags.get("https://example.com/deco.png"), IMG_HAS_ALT);
+  // A one pixel wide image is decorative too, so it counts as having alt.
+  assert.equal(flags.get("https://example.com/one.png"), IMG_HAS_ALT | IMG_HAS_DIMENSIONS);
+  assert.equal(flags.get("https://example.com/pic.png"), IMG_HAS_ALT | IMG_HAS_SRCSET);
+  assert.equal(flags.get("https://example.com/twice.png"), 0);
+  assert.equal(f.crawl?.images, 6);
+  // The no-alt list is unchanged by the flags: the same images are in it.
+  assert.deepEqual(f.imagesNoAlt.slice().sort(), ["https://example.com/bare.png", "https://example.com/twice.png"]);
+  // Other resources carry no flags.
+  assert.ok(f.resources.filter((r) => r.area !== "image").every((r) => r.flags === undefined));
+});
+
+test("the same image with and without alt is missing its alt flag when any occurrence lacks it", () => {
+  const f = extractPageFacts(`<img src="/a.png" alt="ok"><img src="/a.png" alt="">`, PAGE, null);
+  assert.equal(f.imagesNoAltCount, 1);
+  assert.equal((f.resources[0].flags ?? 0) & IMG_HAS_ALT, 0);
+});
+
+test("garbage input never throws and still gives crawl facts or empty facts", () => {
+  for (const html of ["", "<<<>>>", "<div", "\u0000\u0000", "<h1><h2><img <script>", "<script type=application/ld+json>{{{</script>", "x".repeat(100_000)]) {
+    const f = extractPageFacts(html, PAGE, null);
+    assert.equal(typeof f.h1Count, "number");
+  }
 });

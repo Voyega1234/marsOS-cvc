@@ -75,6 +75,8 @@ export const AUDIT_RULES: AuditRuleDef[] = [
   { id: "noindex_page", level: "warning", group: "indexability", title: "หน้า noindex", fix: "ถ้าต้องการให้ติด Google ให้เอา noindex ออก ถ้าตั้งใจแล้วไม่ต้องแก้" },
   { id: "nofollow_page", level: "warning", group: "indexability", title: "หน้า nofollow", fix: "ถ้าไม่ได้ตั้งใจ ให้เอา nofollow ออกจาก meta robots" },
   { id: "slow_page", level: "warning", group: "performance", title: "หน้าตอบช้า (เกิน 1 วินาที)", fix: "ตรวจ cache / โฮสติ้ง / ปลั๊กอินที่ทำให้หน้านี้ช้า" },
+  { id: "h1_duplicate", level: "warning", group: "content", title: "H1 ซ้ำกับหน้าอื่น", fix: "เขียน H1 ให้ต่างกันในแต่ละหน้า" },
+  { id: "thin_content", level: "warning", group: "content", title: "เนื้อหาบาง (น้อยกว่า 200 คำ)", fix: "เพิ่มเนื้อหาที่เป็นประโยชน์ให้หน้านี้ หรือรวมกับหน้าอื่นที่เรื่องเดียวกัน" },
 
   // Notices: for information.
   { id: "redirect_3xx", level: "notice", group: "redirects", title: "URL ที่ redirect (3XX)", fix: "ไม่ต้องแก้ถ้าตั้งใจ ตรวจว่าปลายทางถูกต้อง" },
@@ -82,6 +84,10 @@ export const AUDIT_RULES: AuditRuleDef[] = [
   { id: "h1_multiple", level: "notice", group: "content", title: "มี H1 มากกว่า 1 อัน", fix: "เหลือ H1 หลักอันเดียว" },
   { id: "noindex_follow", level: "notice", group: "indexability", title: "หน้า noindex, follow", fix: "ไม่ต้องแก้ถ้าตั้งใจ" },
   { id: "noindex_nofollow", level: "notice", group: "indexability", title: "หน้า noindex และ nofollow", fix: "ไม่ต้องแก้ถ้าตั้งใจ" },
+  { id: "title_too_short", level: "notice", group: "content", title: "title สั้นกว่า 30 ตัวอักษร", fix: "ขยาย title ให้บอกเรื่องของหน้าและคำค้นหลักได้ครบขึ้น" },
+  { id: "description_too_short", level: "notice", group: "content", title: "meta description สั้นกว่า 70 ตัวอักษร", fix: "ขยาย meta description ให้บอกประโยชน์ของหน้าและชวนให้กดเข้ามา" },
+  { id: "canonical_missing", level: "notice", group: "indexability", title: "ไม่มี canonical", fix: "ใส่ canonical ที่ชี้มาหน้าตัวเอง" },
+  { id: "og_tags_missing", level: "notice", group: "indexability", title: "ไม่มีแท็ก Open Graph", fix: "ใส่แท็ก og:title, og:description และ og:image ให้หน้านี้" },
 ];
 
 export const AUDIT_RULE_BY_ID: Record<string, AuditRuleDef> = Object.fromEntries(AUDIT_RULES.map((r) => [r.id, r]));
@@ -180,6 +186,23 @@ export interface AuditSummary {
   indexable: { indexable: number; notIndexable: number };
   /** True when the page limit of the site stopped the crawl before every page was read. */
   truncated: boolean;
+  /** Figures of the SEO Health block. Absent on a run stored before the block existed. */
+  seo?: AuditSeoFigures;
+}
+
+export interface AuditSeoFigures {
+  /** HTML pages the crawl read. */
+  pages: number;
+  /**
+   * Live HTML pages (answered 200 without a redirect) that were not live in the previous crawl / were live in it and are
+   * gone or no longer answer 200; null when there is no previous crawl.
+   */
+  pagesAdded: number | null;
+  pagesRemoved: number | null;
+  /** Deepest click depth of a crawled HTML page; null when nothing was reached by links. */
+  maxDepth: number | null;
+  /** Average time to first byte of the HTML pages that answered 200, in milliseconds; null when there is none. */
+  avgTtfbMs: number | null;
 }
 
 export interface AuditRunDto {
@@ -201,9 +224,13 @@ export interface AuditReportResponse {
   storageReady: boolean;
   run: AuditRunDto | null;
   previous: AuditRunDto | null;
-  /** Up to the last 12 crawls, oldest first, for the health score chart. */
+  /** Up to 12 crawls ending at `run`, oldest first, for the health score chart. */
   history: { finishedAt: string; healthScore: number }[];
   summary: AuditSummary | null;
+  /** Every kept round (up to 60), newest first: the choices of the round picker. */
+  runs: AuditRunDto[];
+  /** True when `run` is the newest round. False when an earlier round was asked with `scanId`. */
+  isLatest: boolean;
 }
 
 export interface AuditIssueUrlDto {

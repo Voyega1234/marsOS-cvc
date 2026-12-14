@@ -10,6 +10,7 @@ import { Chip, EmptyState, PageHeader, Panel } from "@/components/ds";
 import { WM_SAMPLES } from "@/lib/website-monitor/samples";
 import type { MaintenanceDto, MonitorsResponse, PersonDto, SettingsDto, SlackChannelDto, SlackStatusDto } from "@/lib/website-monitor/types";
 import { ChannelPicker, SLACK_INVITE_COMMAND } from "./ChannelPicker";
+import AuditNotifyButton from "./AuditNotifyButton";
 import CostSection from "./CostSection";
 import { IntervalSelect, TimeoutSelect } from "./MonitorFormDialogs";
 import {
@@ -213,86 +214,139 @@ export default function SettingsClient({ isAdmin = false }: { isAdmin?: boolean 
     <div>
       {header}
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <div className="grid min-w-0 content-start gap-4">
-        <Panel title="Slack" subtitle="แจ้งเตือนเมื่อเว็บล่ม กลับมาปกติ หรือ SSL / โดเมนใกล้หมดอายุ">
-          <div className="mt-3 grid gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <Chip tone={s.slackWebhookConfigured ? "ok" : "muted"} dot>{s.slackWebhookConfigured ? "Webhook saved" : "No webhook saved"}</Chip>
-              {s.slackWebhookHint ? <span className="text-xs text-gray-500">{s.slackWebhookHint}</span> : null}
-            </div>
-            <Field label="Slack webhook URL" htmlFor="wm-set-hook" hint="วาง URL ใหม่เพื่อแทนที่ของเดิม เว้นว่างไว้ถ้าจะใช้ของเดิม">
-              <Input
-                id="wm-set-hook"
-                type="password"
-                autoComplete="off"
-                value={webhook}
-                onChange={(e) => setWebhook(e.target.value)}
-                placeholder="https://hooks.slack.com/services/…"
-              />
-            </Field>
-            <div className="flex flex-wrap gap-2">
-              <Button disabled={busy} onClick={saveAll}>
-                {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}Save
-              </Button>
-              <Button variant="outline" disabled={busy || !s.slackWebhookConfigured} onClick={() => setConfirmRemove(true)}>Remove</Button>
-              <Button variant="outline" disabled={busy} onClick={testSlack}>Test notification</Button>
-            </div>
-            <div className="grid gap-2 rounded-2xl bg-brand-mist/60 px-3 py-2.5">
-              <div className="text-sm text-brand-navy">ทดสอบการแจ้งเตือนทั้งชุด</div>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" disabled={busy || !s.slackConfigured} onClick={askSamples}>ส่งตัวอย่างทุกรูปแบบ ({WM_SAMPLES.length})</Button>
-                <Button variant="outline" disabled={busy || !s.slackConfigured} onClick={askProjects}>ส่งทดสอบรายโปรเจกต์ + tag ผู้ดูแล</Button>
-              </div>
-              {progress ? (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>
-                    กำลังส่ง {progress.done}/{progress.total}
-                    {progress.failed ? ` (ไม่สำเร็จ ${progress.failed})` : ""} อย่าปิดหน้านี้จนกว่าจะส่งครบ
-                  </span>
-                  <Button variant="outline" size="sm" onClick={() => { stopRun.current = true; }}>หยุด</Button>
-                </div>
-              ) : runNote ? (
-                <div className="text-xs text-gray-500">{runNote}</div>
-              ) : (
-                <div className="text-xs text-gray-500">ตัวอย่างทุกรูปแบบใช้เว็บสมมติและไม่ tag ใคร ส่วนรายโปรเจกต์จะ tag ผู้ดูแลตัวจริงของแต่ละเว็บ</div>
-              )}
-            </div>
-            <div className="grid gap-2">
-              <Toggle label="แจ้งเมื่อเว็บล่ม" checked={notifyDown} onChange={setNotifyDown} />
-              <Toggle label="แจ้งเมื่อเว็บกลับมาปกติ" checked={notifyUp} onChange={setNotifyUp} />
-              <Toggle label="แจ้งเมื่อ SSL หรือโดเมนใกล้หมดอายุ" checked={notifySsl} onChange={setNotifySsl} />
-            </div>
-          </div>
-        </Panel>
+      <p className="text-sm text-gray-600">
+        หน้านี้แบ่งเป็น 2 ส่วน คือ Website Monitor (แจ้งเตือนเว็บล่ม / SSL / โดเมน) และ Site Audit (รายงานหลังสแกน) แต่ละส่วนมีการตั้งค่า Slack ของตัวเอง
+        {" "}ไปที่{" "}
+        <a href="#wm-part-monitor" className="font-medium text-brand-navy underline">Website Monitor</a>
+        {" "}หรือ{" "}
+        <a href="#wm-part-audit" className="font-medium text-brand-navy underline">Site Audit</a>
+      </p>
 
+      <div className="mt-4">
         <SlackBotSection onChanged={settings.reload} />
-        </div>
-
-        <Panel title="Defaults for new monitors" subtitle="ใช้เป็นค่าเริ่มต้นตอนเพิ่ม monitor ใหม่">
-          <div className="mt-3 grid gap-3">
-            <Field label="ตรวจทุก" htmlFor="wm-set-int"><IntervalSelect id="wm-set-int" value={intervalSec} onChange={setIntervalSec} /></Field>
-            <Field label="Timeout" htmlFor="wm-set-to"><TimeoutSelect id="wm-set-to" value={timeoutMs} onChange={setTimeoutMs} /></Field>
-            <Field label="Failed checks before alerting" htmlFor="wm-set-cf" hint="ต้องตรวจพลาดติดกันกี่ครั้งจึงนับว่าเว็บล่มและแจ้งเตือน">
-              <select id="wm-set-cf" className={selectCls} value={confirmFailures} onChange={(e) => setConfirmFailures(Number(e.target.value))}>
-                {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
-              </select>
-            </Field>
-            <div>
-              <Button disabled={busy} onClick={saveAll}>
-                {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}Save
-              </Button>
-            </div>
-          </div>
-        </Panel>
       </div>
 
-      <PeopleSection />
+      <section id="wm-part-monitor" className="mt-8 grid scroll-mt-24 gap-4">
+        <div className="border-b border-brand-mist pb-2">
+          <h2 className="text-lg font-semibold text-brand-navy">Website Monitor</h2>
+          <p className="text-sm text-gray-500">แจ้งเตือนเมื่อเว็บล่ม กลับมาปกติ SSL หรือโดเมนใกล้หมดอายุ</p>
+        </div>
 
-      <MaintenanceSection />
+        <div className="rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-xs text-gray-600">
+          ข้อความของ Website Monitor ส่งเข้า channel ของ Website Monitor ที่เลือกไว้ในแต่ละเว็บ (เลือกได้มากกว่า 1 channel) ถ้าเว็บนั้นยังไม่ได้เลือกจะส่งเข้า channel เริ่มต้น และถ้าไม่มีอีกจะส่งผ่าน webhook
+          ข้อความกลุ่มนี้เป็นกลุ่มเดียวที่ tag ผู้ดูแลของเว็บ
+        </div>
 
-      {isAdmin ? <CostSection /> : null}
+        <div className="grid gap-4 xl:grid-cols-2">
+          <div className="grid min-w-0 content-start gap-4">
+            <Panel title="Webhook และการทดลองส่งแจ้งเตือน Website Monitor" subtitle="Webhook ใช้เป็นทางสำรองเมื่อเว็บยังไม่มี channel ของตัวเอง ปุ่มทดลองส่งด้านล่างส่งเฉพาะข้อความตัวอย่างของ Website Monitor">
+              <div className="mt-3 grid gap-3">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <Chip tone={s.slackWebhookConfigured ? "ok" : "muted"} dot>{s.slackWebhookConfigured ? "Webhook saved" : "No webhook saved"}</Chip>
+                  {s.slackWebhookHint ? <span className="text-xs text-gray-500">{s.slackWebhookHint}</span> : null}
+                </div>
+                <Field label="Slack webhook URL" htmlFor="wm-set-hook" hint="วาง URL ใหม่เพื่อแทนที่ของเดิม เว้นว่างไว้ถ้าจะใช้ของเดิม">
+                  <Input
+                    id="wm-set-hook"
+                    type="password"
+                    autoComplete="off"
+                    value={webhook}
+                    onChange={(e) => setWebhook(e.target.value)}
+                    placeholder="https://hooks.slack.com/services/…"
+                  />
+                </Field>
+                <div className="flex flex-wrap gap-2">
+                  <Button disabled={busy} onClick={saveAll}>
+                    {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}Save
+                  </Button>
+                  <Button variant="outline" disabled={busy || !s.slackWebhookConfigured} onClick={() => setConfirmRemove(true)}>Remove</Button>
+                  <Button variant="outline" disabled={busy} onClick={testSlack}>ทดลองส่งแจ้งเตือน Website Monitor</Button>
+                </div>
+                <p className="text-xs text-gray-500">ปุ่ม Save บันทึกการตั้งค่า Website Monitor ในหน้านี้ทั้งหมด (webhook ประเภทการแจ้งเตือน และค่าเริ่มต้นของ monitor ใหม่)</p>
+                <div className="grid gap-2 rounded-2xl bg-brand-mist/60 px-3 py-2.5">
+                  <div className="text-sm text-brand-navy">ทดสอบการแจ้งเตือน Website Monitor ทั้งชุด</div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" disabled={busy || !s.slackConfigured} onClick={askSamples}>ส่งตัวอย่าง Website Monitor ทุกรูปแบบ ({WM_SAMPLES.length})</Button>
+                    <Button variant="outline" disabled={busy || !s.slackConfigured} onClick={askProjects}>ส่งทดสอบ Website Monitor รายโปรเจกต์ + tag ผู้ดูแล</Button>
+                  </div>
+                  {progress ? (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>
+                        กำลังส่ง {progress.done}/{progress.total}
+                        {progress.failed ? ` (ไม่สำเร็จ ${progress.failed})` : ""} อย่าปิดหน้านี้จนกว่าจะส่งครบ
+                      </span>
+                      <Button variant="outline" size="sm" onClick={() => { stopRun.current = true; }}>หยุด</Button>
+                    </div>
+                  ) : runNote ? (
+                    <div className="text-xs text-gray-500">{runNote}</div>
+                  ) : (
+                    <div className="text-xs text-gray-500">ตัวอย่างทุกรูปแบบใช้เว็บสมมติและไม่ tag ใคร ส่วนรายโปรเจกต์จะส่งเข้า channel ที่เชื่อมไว้ของแต่ละโปรเจกต์และ tag ผู้ดูแลตัวจริงของแต่ละเว็บ</div>
+                  )}
+                  <div className="text-xs text-gray-500">ปุ่มทดลองส่งทั้งหมดนี้ส่งเฉพาะข้อความของ Website Monitor ไม่ส่งรายงาน Site Audit</div>
+                </div>
+              </div>
+            </Panel>
+          </div>
+
+          <div className="grid min-w-0 content-start gap-4">
+            <Panel title="ประเภทการแจ้งเตือน" subtitle="เลือกว่าจะให้ Website Monitor แจ้งเรื่องไหนบ้าง กด Save ที่ส่วน Webhook หรือค่าเริ่มต้นเพื่อบันทึก">
+              <div className="mt-3 grid gap-2">
+                <Toggle label="แจ้งเมื่อเว็บล่ม" checked={notifyDown} onChange={setNotifyDown} />
+                <Toggle label="แจ้งเมื่อเว็บกลับมาปกติ" checked={notifyUp} onChange={setNotifyUp} />
+                <Toggle label="แจ้งเมื่อ SSL หรือโดเมนใกล้หมดอายุ" checked={notifySsl} onChange={setNotifySsl} />
+              </div>
+            </Panel>
+
+            <Panel title="ค่าเริ่มต้นของ monitor ใหม่" subtitle="ใช้เป็นค่าเริ่มต้นตอนเพิ่ม monitor ใหม่ของ Website Monitor">
+              <div className="mt-3 grid gap-3">
+                <Field label="ตรวจทุก" htmlFor="wm-set-int"><IntervalSelect id="wm-set-int" value={intervalSec} onChange={setIntervalSec} /></Field>
+                <Field label="Timeout" htmlFor="wm-set-to"><TimeoutSelect id="wm-set-to" value={timeoutMs} onChange={setTimeoutMs} /></Field>
+                <Field label="Failed checks before alerting" htmlFor="wm-set-cf" hint="ต้องตรวจพลาดติดกันกี่ครั้งจึงนับว่าเว็บล่มและแจ้งเตือน">
+                  <select id="wm-set-cf" className={selectCls} value={confirmFailures} onChange={(e) => setConfirmFailures(Number(e.target.value))}>
+                    {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </Field>
+                <div>
+                  <Button disabled={busy} onClick={saveAll}>
+                    {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}Save
+                  </Button>
+                </div>
+              </div>
+            </Panel>
+          </div>
+        </div>
+
+        <PeopleSection />
+
+        <MaintenanceSection />
+      </section>
+
+      <section id="wm-part-audit" className="mt-8 grid scroll-mt-24 gap-4">
+        <div className="border-b border-brand-mist pb-2">
+          <h2 className="text-lg font-semibold text-brand-navy">Site Audit</h2>
+          <p className="text-sm text-gray-500">รายงานลิงก์เสียและปัญหา SEO ที่ส่งเข้า Slack หลังสแกนแต่ละรอบ</p>
+        </div>
+
+        <Panel title="การส่งรายงาน Site Audit" subtitle="รายงาน Site Audit ไม่ tag ผู้ดูแลหรือใครทั้งสิ้น">
+          <div className="mt-3 grid gap-3">
+            <p className="text-sm text-gray-600">
+              รายงานหลังสแกนส่งเข้า channel ของ Site Audit ที่เลือกไว้ในแต่ละเว็บ ถ้าเว็บนั้นยังไม่ได้เลือกจะตาม channel ของ Website Monitor ของเว็บนั้น
+              ถ้าไม่มีอีกจะส่งเข้า channel เริ่มต้น และถ้าไม่มีอีกจะส่งผ่าน webhook
+              เลือก channel ของแต่ละเว็บได้ที่ปุ่มแก้ไข (Edit) ของเว็บนั้นในหัวข้อ &quot;Site Audit&quot;
+            </p>
+            <div className="grid gap-2 rounded-2xl bg-brand-mist/60 px-3 py-2.5">
+              <div className="text-sm text-brand-navy">ส่งรายงานเอง</div>
+              <div className="text-xs text-gray-500">ส่งรายงาน Site Audit รอบล่าสุดของเว็บที่เลือกเข้า channel ที่เชื่อมไว้ทันที ส่งเฉพาะรายงาน Site Audit ไม่ส่งแจ้งเตือนของ Website Monitor</div>
+              <div>
+                <AuditNotifyButton />
+              </div>
+            </div>
+          </div>
+        </Panel>
+      </section>
+
+      {isAdmin ? <div className="mt-8"><CostSection /></div> : null}
 
       <ConfirmDialog
         open={confirmRemove}
@@ -326,7 +380,7 @@ function Toggle({ label, checked, onChange, disabled }: { label: string; checked
   );
 }
 
-/* ───────── Slack bot: one channel per website ───────── */
+/* ───────── Slack bot: channels per website ───────── */
 
 function SlackBotSection({ onChanged }: { onChanged: () => Promise<void> }) {
   const status = useApiData<SlackStatusDto>(`${API}/slack`);
@@ -366,7 +420,7 @@ function SlackBotSection({ onChanged }: { onChanged: () => Promise<void> }) {
   }
 
   return (
-    <Panel title="Slack channel แยกรายเว็บ" subtitle="ให้แต่ละเว็บส่งแจ้งเตือนเข้า channel ของตัวเอง เลือกจากรายชื่อ channel จริงใน Slack ได้เลย">
+    <Panel title="การเชื่อมต่อ Slack (ใช้ร่วมกัน)" subtitle="ทั้ง Website Monitor และ Site Audit ใช้การเชื่อมต่อนี้ ส่วน channel ของแต่ละเว็บเลือกได้ในหน้าต่าง Add / Edit ของเว็บนั้น (แยกเป็น channel ของ Website Monitor และ channel ของ Site Audit) เลือกจากรายชื่อ channel จริงใน Slack ได้เลย">
       <div className="mt-3 grid gap-3">
         {status.loading && !st ? (
           <LoadingBlock />
@@ -414,12 +468,13 @@ function SlackBotSection({ onChanged }: { onChanged: () => Promise<void> }) {
             </div>
 
             {st.configured ? (
-              <Field label="Channel เริ่มต้น" hint="สำหรับเว็บที่ยังไม่ได้เลือก channel">
+              <Field label="Channel เริ่มต้น" hint="สำหรับเว็บที่ยังไม่ได้เลือก channel ของ Website Monitor (รายงาน Site Audit จะตาม channel ของ Website Monitor ถ้าไม่ได้เลือกแยก)">
                 <ChannelPicker
                   key={`${st.teamName ?? ""}${st.tokenHint ?? ""}`}
                   id="wm-set-default-channel"
-                  value={st.defaultChannel}
-                  onChange={chooseDefault}
+                  value={st.defaultChannel ? [st.defaultChannel] : []}
+                  onChange={(list) => chooseDefault(list[0] ?? null)}
+                  single
                   allowDefault
                   defaultLabel="ไม่ตั้ง (ส่งเข้า webhook)"
                   disabled={busy}
@@ -489,9 +544,8 @@ function PeopleSection() {
 
   return (
     <Panel
-      title="ผู้ดูแล (แท็กใน Slack)"
-      subtitle="เพิ่มคนที่ดูแลเว็บ แล้วเลือกให้แต่ละ monitor ระบบจะแท็กคนนั้นในข้อความแจ้งเตือน หา Member ID ได้ที่ Slack: เปิดโปรไฟล์ของคนนั้น กดปุ่มสามจุด แล้วเลือก Copy member ID (ขึ้นต้นด้วย U) คนที่ถูกแท็กต้องอยู่ใน channel ที่รับแจ้งเตือน"
-      className="mt-4"
+      title="ผู้ดูแล และการแท็กใน Slack"
+      subtitle="แท็กเฉพาะในข้อความของ Website Monitor ส่วนรายงาน Site Audit ไม่แท็กใคร เพิ่มคนที่ดูแลเว็บ แล้วเลือกให้แต่ละ monitor ระบบจะแท็กคนนั้นในข้อความแจ้งเตือน หา Member ID ได้ที่ Slack: เปิดโปรไฟล์ของคนนั้น กดปุ่มสามจุด แล้วเลือก Copy member ID (ขึ้นต้นด้วย U) คนที่ถูกแท็กต้องอยู่ใน channel ที่รับแจ้งเตือน"
     >
       <div className="mt-3 grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <div>
@@ -599,7 +653,7 @@ function MaintenanceSection() {
   const windows = list.data?.windows ?? [];
 
   return (
-    <Panel title="Maintenance windows" subtitle="ระหว่างช่วงนี้ระบบจะไม่ตรวจและไม่ส่งแจ้งเตือน" className="mt-4">
+    <Panel title="Maintenance windows" subtitle="ระหว่างช่วงนี้ระบบจะไม่ตรวจและไม่ส่งแจ้งเตือน">
       <div className="mt-3 grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <div>
           {list.loading && !list.data ? (

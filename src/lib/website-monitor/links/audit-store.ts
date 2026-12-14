@@ -7,10 +7,10 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isMissingStorage, sqlUtc } from "../util";
-import type { AuditLevel } from "./audit-types";
 import { evaluateAudit } from "./audit-rules";
-import { externalUrlInput, groupNewByRule, internalUrlInput, type AuditPageRow, type LinkUrlRow, type PageRecord } from "./audit-map";
-import type { AuditMessageRule, AuditRefInput, AuditUrlInput } from "./audit-model";
+import { externalUrlInput, internalUrlInput, weekReportOf, type AuditPageRow, type LinkUrlRow, type PageRecord, type WeekGroupRow } from "./audit-map";
+import { MAX_RULE_URLS, WEEK_ANCHOR_MS, type AuditRefInput, type AuditUrlInput, type AuditWeekReport } from "./audit-model";
+import { crawlHousekeeping, dropCrawlItemsOfMonitors } from "./crawler-store";
 import { chunk } from "./store";
 import { normalizeUrl, urlHash } from "./url";
 
@@ -215,9 +215,17 @@ export async function runAuditPhase(scan: AuditScanRef, home: string, now: Date 
   });
   const previousRun = await prisma.wmAuditRun.findFirst({ where: { monitorId, scanId: { not: scan.id } }, orderBy: { finishedAt: "desc" }, select: { scanId: true } });
   const crawledHashes = new Set<string>();
+  const crawledPageHashes = new Set<string>();
   if (previousRun) {
-    const rows = await prisma.wmAuditPage.findMany({ where: { monitorId, scanId: previousRun.scanId }, select: { urlHash: true } });
-    for (const r of rows) crawledHashes.add(r.urlHash);
+    const rows = await prisma.wmAuditPage.findMany({
+      where: { monitorId, scanId: previousRun.scanId },
+      select: { urlHash: true, kind: true, httpStatus: true, redirectUrl: true },
+    });
+    for (const r of rows) {
+      crawledHashes.add(r.urlHash);
+      // Live pages only (200, no redirect): the same test evaluateAudit applies to the pages of this crawl.
+      if (r.kind === "page" && r.httpStatus === 200 && r.redirectUrl == null) crawledPageHashes.add(r.urlHash);
+    }
   }
 
   const result = evaluateAudit({
@@ -225,7 +233,7 @@ export async function runAuditPhase(scan: AuditScanRef, home: string, now: Date 
     urls,
     refs,
     truncated: scanRow?.truncated ?? false,
-    previous: { hasPrevious: !!previousRun, openIssues: openRows, crawledHashes },
+    previous: { hasPrevious: !!previousRun, openIssues: openRows, crawledHashes, crawledPageHashes: previousRun ? crawledPageHashes : null },
   });
 
   // Issues: new or reopened rows start now; a row that stays open keeps its first-seen date and newUrl.
@@ -301,8 +309,56 @@ export interface AuditSlackData {
   warnings: number;
   notices: number;
   internalUrls: number;
-  newByRule: AuditMessageRule[];
-  fixedIssues: number;
+  week: AuditWeekReport;
+}
+
+/** No issue was first seen before this, and none was resolved after FAR_FUTURE: the bounds of a first audit. */
+const FAR_PAST = new Date("1970-01-01T00:00:00.000Z");
+const FAR_FUTURE = new Date("9999-01-01T00:00:00.000Z");
+
+/**
+ * Finish time of the audit the weekly report compares with: the newest audit of the site that finished
+ * WEEK_ANCHOR_MS or more before this scan started, else the oldest earlier one. Null on the first audit.
+ */
+async function weekAnchor(scan: AuditScanRef): Promise<Date | null> {
+  const earlier = { monitorId: scan.monitorId, scanId: { not: scan.id } };
+  const weekAgo = await prisma.wmAuditRun.findFirst({
+    where: { ...earlier, finishedAt: { lte: new Date(scan.startedAt.getTime() - WEEK_ANCHOR_MS) } },
+    orderBy: { finishedAt: "desc" },
+    select: { finishedAt: true },
+  });
+  if (weekAgo) return weekAgo.finishedAt;
+  const oldest = await prisma.wmAuditRun.findFirst({
+    where: { ...earlier, finishedAt: { lt: scan.startedAt } },
+    orderBy: { finishedAt: "asc" },
+    select: { finishedAt: true },
+  });
+  return oldest?.finishedAt ?? null;
+}
+
+/**
+ * The issues of the site in the parts of the weekly report, grouped in the database: one row per rule, level and part
+ * with its count and 3 URLs. An audit writes the same time into its run row and into the issues it opens or resolves,
+ * so "after the audit of `since`" is an exact comparison.
+ */
+async function loadWeekReport(scan: AuditScanRef): Promise<AuditWeekReport> {
+  const since = await weekAnchor(scan);
+  const freshAfter = sqlUtc(since ?? FAR_PAST);
+  const resolvedAfter = sqlUtc(since ?? FAR_FUTURE);
+  const rows = await prisma.$queryRaw<WeekGroupRow[]>`
+    SELECT t."rule", t."level", t.part, COUNT(*)::int AS n, (array_agg(t."url" ORDER BY t."url"))[1:${MAX_RULE_URLS}::int] AS urls
+    FROM (
+      SELECT "rule", "level", "url",
+             CASE WHEN "resolvedAt" IS NULL AND "firstSeenAt" > ${freshAfter}::text::timestamp THEN 'fresh'
+                  WHEN "resolvedAt" IS NULL THEN 'open'
+                  WHEN "resolvedHow" = 'fixed' THEN 'fixed'
+                  ELSE 'gone' END AS part
+      FROM "plans_seo_pipeline"."wm_audit_issues"
+      WHERE "monitorId" = ${scan.monitorId}
+        AND ("resolvedAt" IS NULL OR "resolvedAt" > ${resolvedAfter}::text::timestamp)
+    ) t
+    GROUP BY t."rule", t."level", t.part`;
+  return weekReportOf(rows, since);
 }
 
 /** The figures of the audit run of this scan, or null when it has none (tables missing, audit failed). Never throws. */
@@ -311,12 +367,6 @@ export async function loadAuditSlackData(scan: AuditScanRef): Promise<AuditSlack
     const run = await prisma.wmAuditRun.findUnique({ where: { scanId: scan.id } });
     if (!run) return null;
     const previous = await prisma.wmAuditRun.findFirst({ where: { monitorId: scan.monitorId, scanId: { not: scan.id } }, orderBy: { finishedAt: "desc" } });
-    const fresh = await prisma.wmAuditIssue.findMany({
-      where: { monitorId: scan.monitorId, scanId: scan.id, resolvedAt: null, firstSeenAt: { gte: scan.startedAt }, level: { in: ["error", "warning"] satisfies AuditLevel[] } },
-      select: { rule: true, level: true, url: true },
-      orderBy: { url: "asc" },
-      take: READ_PAGE,
-    });
     return {
       healthScore: run.healthScore,
       previousHealthScore: previous?.healthScore ?? null,
@@ -325,8 +375,7 @@ export async function loadAuditSlackData(scan: AuditScanRef): Promise<AuditSlack
       warnings: run.warnings,
       notices: run.notices,
       internalUrls: run.internalUrls,
-      newByRule: groupNewByRule(fresh),
-      fixedIssues: run.fixedIssues,
+      week: await loadWeekReport(scan),
     };
   });
 }
@@ -356,6 +405,8 @@ export async function dropAuditRowsOfMonitors(monitorIds: string[]): Promise<voi
     await prisma.wmAuditIssue.deleteMany({ where: { monitorId: { in: monitorIds } } });
     await prisma.wmAuditRun.deleteMany({ where: { monitorId: { in: monitorIds } } });
   });
+  // Its own guard: the Crawler table and the audit tables can be missing independently.
+  await dropCrawlItemsOfMonitors(monitorIds);
 }
 
 /** Hourly: rows of deleted monitors, leftovers of failed scans, runs beyond the latest 60, issues resolved 90 days ago. */
@@ -377,4 +428,5 @@ export async function auditHousekeeping(now: Date): Promise<void> {
         ) s WHERE s.rn > ${KEEP_RUNS})`;
     await prisma.$executeRaw`DELETE FROM "plans_seo_pipeline"."wm_audit_issues" WHERE "resolvedAt" IS NOT NULL AND "resolvedAt" < ${cut}::text::timestamp`;
   });
+  await crawlHousekeeping();
 }

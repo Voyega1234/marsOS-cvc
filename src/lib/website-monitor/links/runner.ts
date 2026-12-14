@@ -14,6 +14,9 @@ import { sqlUtc } from "../util";
 import { RETRY_CLIENT_STATUSES, classify, isTransient } from "./classify";
 import { auditBestEffort, auditHousekeeping, auditStorageKnownMissing, dropAuditPagesOfScan, dropAuditRowsOfMonitors, dropOlderAuditPages, loadAuditSlackData, runAuditPhase, upsertAuditPage } from "./audit-store";
 import { pageRecordOf } from "./audit-map";
+import { crawlBestEffort, crawlStorageKnownMissing } from "./crawler-storage";
+import { dropCrawlItemsOfScan, dropOlderCrawlItems, storeCrawlItems } from "./crawler-store";
+import { imageFlagsAnchor } from "./crawler-types";
 import { extractPageFacts } from "./audit-extract";
 import { LINK_AREAS, isLinkArea, type PageFacts } from "./audit-model";
 import { auditMessage } from "./audit-message";
@@ -46,6 +49,12 @@ const MAX_SCAN_AGE_MS = MAX_SCAN_AGE_HOURS * 3600_000;
 const BATCH = 16;
 /** The audit phase starts only when the call has at least this much time left. */
 const AUDIT_MIN_MS = 10_000;
+/**
+ * The crawl items (links and images kept for the Crawler page) are written only when the call has at least this much
+ * time left, and the step is cut at the end of the call budget (storeCrawlItems). 30 s covers a scan at the URL cap
+ * (measured: 4 s, up to 15 s in the worst case); a call that has less left leaves the step to the next call.
+ */
+const CRAWL_ITEMS_MIN_MS = 30_000;
 /** Safety cap on the working set of one scan (not in the spec); it also bounds a scan without a page limit. */
 const MAX_URL_ROWS = MAX_SCAN_URLS;
 const MAX_SOURCES_PER_TARGET = 50;
@@ -77,7 +86,7 @@ const defaultDeps: LinkRunnerDeps = {
   async sendSlack(orgId, monitorId, text, tiers) {
     // Loaded on use: the channel module is created by another change of the same feature.
     const { sendToMonitor } = await import("@/lib/website-monitor/slack-channels");
-    return sendToMonitor(orgId, monitorId, text, tiers ?? []);
+    return sendToMonitor(orgId, monitorId, text, tiers ?? [], "audit");
   },
   appUrl: () => process.env.VERCEL_PROJECT_PRODUCTION_URL || null,
   verifyGapMs: VERIFY_GAP_MS,
@@ -145,6 +154,7 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
     await prisma.wmLinkScan.update({ where: { id: scanId }, data: { status: "FAILED", finishedAt: now, error: reason, claimToken: null, heartbeatAt: now } });
     await deleteWorking(scanId);
     await dropAuditPagesOfScan(scanId);
+    await dropCrawlItemsOfScan(scanId);
     await closeScanCost(scanId);
   }
 
@@ -356,7 +366,8 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
     const present = await addUrls(scan, ctx.siteHost, candidates.map((x) => ({ url: x.url, foundOn: sourceUrl, resource: true })));
     // The unique key of a ref is (scan, source, target): a clickable link written before keeps its area.
     const refs = candidates
-      .map((x) => ({ scanId: scan.id, sourceHash, targetHash: urlHash(x.url), anchor: null, area: x.area }))
+      // An image reference carries the flags of its <img> in the anchor column (crawler-types.ts); nothing reads the anchor of a non-link reference.
+      .map((x) => ({ scanId: scan.id, sourceHash, targetHash: urlHash(x.url), anchor: x.area === "image" && x.flags !== undefined ? imageFlagsAnchor(x.flags) : null, area: x.area }))
       .filter((x) => present.has(x.targetHash));
     for (const part of chunk(refs, 500)) await prisma.wmLinkRef.createMany({ data: part, skipDuplicates: true });
   }
@@ -365,13 +376,24 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
     const wantBody = row.kind === "page";
     const r = await deps.fetch(row.url, { wantBody });
     let facts: PageFacts | null = null;
+    let linkCounts: { internal: number; external: number } | undefined;
     if (wantBody && r.status === 200 && !r.error && r.html && isSameSite(r.finalUrl, ctx.siteHost)) {
       if (r.redirected) {
         // A page that redirected is not read under its own URL: its destination is crawled as a page of its own.
         const dest = normalizeUrl(r.finalUrl, r.finalUrl);
         if (dest && urlHash(dest) !== urlHash(row.url)) await addUrls(ctx.claim.scan, ctx.siteHost, [{ url: dest, foundOn: row.url }]);
       } else {
-        await recordLinks(ctx, row.url, extractLinks(r.html, r.finalUrl));
+        const links = extractLinks(r.html, r.finalUrl);
+        await recordLinks(ctx, row.url, links);
+        // Links of the page to the same site and to other sites, one per target URL (the page itself is not counted).
+        let internal = 0;
+        let external = 0;
+        for (const l of links) {
+          if (l.url === row.url) continue;
+          if (isSameSite(l.url, ctx.siteHost)) internal++;
+          else external++;
+        }
+        linkCounts = { internal, external };
         if (!auditStorageKnownMissing() && kindOf(r.contentType, row.url) === "page") {
           facts = await auditBestEffort("read the page facts", async () => extractPageFacts(r.html as string, r.finalUrl, r.xRobotsTag));
           if (facts && facts.resources.length) await recordResources(ctx, row.url, facts.resources);
@@ -390,7 +412,7 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
     });
     if (row.internal && !auditStorageKnownMissing()) {
       await auditBestEffort("write an audit page", () =>
-        upsertAuditPage({ monitorId: ctx.claim.scan.monitorId, scanId: ctx.claim.scan.id }, pageRecordOf({ url: row.url, foundOn: row.foundOn, result: r, facts })),
+        upsertAuditPage({ monitorId: ctx.claim.scan.monitorId, scanId: ctx.claim.scan.id }, pageRecordOf({ url: row.url, foundOn: row.foundOn, result: r, facts, links: linkCounts })),
       );
     }
   }
@@ -666,6 +688,7 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
     await deleteWorking(scan.id);
     const auditScan = { id: scan.id, monitorId, organizationId: scan.organizationId, startedAt: scan.startedAt };
     await dropOlderAuditPages(monitorId, scan.id);
+    await dropOlderCrawlItems(monitorId, scan.id);
 
     // (i) Slack: one message per finished scan; the site audit one when this scan has an audit run, else the broken links one
     if (!ctx.monitor.notify) return;
@@ -810,6 +833,16 @@ export function createLinkRunner(deps: LinkRunnerDeps = defaultDeps) {
       if (Date.now() >= deadline) {
         await release(ctx);
         return "advanced";
+      }
+      if (phase === "finish" && !crawlStorageKnownMissing()) {
+        if (deadline - Date.now() < CRAWL_ITEMS_MIN_MS) {
+          // Too little time left to copy the links and images out of the working tables: the next call does it.
+          await release(ctx);
+          return "advanced";
+        }
+        // Best effort and safe to repeat: it must run before finishScan deletes the working tables.
+        await crawlBestEffort("store the crawl items", () => storeCrawlItems({ id: scan.id, monitorId: scan.monitorId, organizationId: scan.organizationId }, deadline));
+        if (ctx.lost) return "advanced";
       }
       await finishScan(ctx);
       return "finished";

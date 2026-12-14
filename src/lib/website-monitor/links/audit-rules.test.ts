@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { AuditPrevious, AuditRefInput, AuditUrlInput, EvaluateResult, PageFacts } from "./audit-model";
 import { AUDIT_RULES, SLOW_PAGE_MS, TITLE_MAX_CHARS, DESCRIPTION_MAX_CHARS } from "./audit-types";
+import { DESCRIPTION_MIN_CHARS, THIN_CONTENT_WORDS, TITLE_MIN_CHARS } from "./crawler-types";
 import { computeDepths, computeInlinks, evaluateAudit, kindOf } from "./audit-rules";
 
 const ORIGIN = "https://example.com";
@@ -352,6 +353,24 @@ test("orphan_page: indexable, not home, no inlink", () => {
   assert.deepEqual(ruleUrls(self, "orphan_page"), ["/self"]);
 });
 
+test("orphan_page: a page reached through a link to a redirecting URL is not an orphan", () => {
+  const s = site(page("/src"));
+  const old = url("/old", { status: 200, redirectUrl: `${ORIGIN}/new`, hops: 1 });
+  const viaRedirect = run([...s.urls, old, page("/new")], [...s.refs, ref("/src", "/old")]);
+  assert.deepEqual(ruleUrls(viaRedirect, "orphan_page"), []);
+  assert.ok(ruleUrls(viaRedirect, "links_to_redirect").includes("/src"));
+  // The redirect lands on the same page with a trailing slash.
+  const slash = url("/old", { status: 200, redirectUrl: `${ORIGIN}/new/`, hops: 1 });
+  assert.deepEqual(ruleUrls(run([...s.urls, slash, page("/new")], [...s.refs, ref("/src", "/old")]), "orphan_page"), []);
+  // Nothing links to the redirecting URL: still an orphan.
+  assert.deepEqual(ruleUrls(run([...s.urls, old, page("/new")], s.refs), "orphan_page"), ["/new"]);
+  // Only the page itself links to the URL that redirects back to it: still an orphan.
+  assert.deepEqual(ruleUrls(run([...s.urls, old, page("/new")], [...s.refs, ref("/new", "/old")]), "orphan_page"), ["/new"]);
+  // The redirecting URL is broken at its end: still an orphan.
+  const dead = url("/old", { status: 404, redirectUrl: `${ORIGIN}/new`, hops: 1 });
+  assert.deepEqual(ruleUrls(run([...s.urls, dead, page("/new")], [...s.refs, ref("/src", "/old")]), "orphan_page"), ["/new"]);
+});
+
 test("description_missing, h1_missing, h1_multiple", () => {
   const s = site(page("/a", { description: null }), page("/b", { h1: null, h1Count: 0 }), page("/c", { h1Count: 3 }), page("/d", { description: null, h1: null, noindex: true }));
   const res = run(s.urls, s.refs);
@@ -601,6 +620,201 @@ test("summary.rules is in rule-list order and leaves out rules without a row", (
   assert.deepEqual(ids, [...ids].sort((a, b) => order.indexOf(a) - order.indexOf(b)));
   assert.ok(ids.includes("page_404") && ids.includes("title_missing") && ids.includes("h1_missing"));
   assert.ok(!ids.includes("page_5xx"));
+});
+
+// ---------- rules added for the SEO Health block ----------
+
+/** The Crawler facts of a page that was scanned by the current crawler. */
+function crawlFacts(o: Partial<NonNullable<PageFacts["crawl"]>> = {}): NonNullable<PageFacts["crawl"]> {
+  return { words: 500, textRatio: 0.3, h2Count: 2, emptyHeadings: 0, headingJumps: 0, schemaTypes: [], og: 7, tw: 0, images: 0, ...o };
+}
+
+const NEW_RULES = ["h1_duplicate", "thin_content", "title_too_short", "description_too_short", "canonical_missing", "og_tags_missing"];
+
+test("new rules have the expected level and none is an error", () => {
+  const levels = Object.fromEntries(AUDIT_RULES.filter((r) => NEW_RULES.includes(r.id)).map((r) => [r.id, r.level]));
+  assert.deepEqual(levels, {
+    h1_duplicate: "warning",
+    thin_content: "warning",
+    title_too_short: "notice",
+    description_too_short: "notice",
+    canonical_missing: "notice",
+    og_tags_missing: "notice",
+  });
+});
+
+test("h1_duplicate among indexable pages, same grouping and detail as title_duplicate", () => {
+  const s = site(
+    page("/a", { h1: "Same  Heading" }),
+    page("/b", { h1: "same heading " }),
+    page("/c", { h1: "Same heading" }),
+    page("/d", { h1: "Same heading", noindex: true }),
+    page("/e", { h1: "Unique heading" }),
+    page("/f", { h1: null, h1Count: 0 }),
+  );
+  const res = run(s.urls, s.refs);
+  assert.deepEqual(ruleUrls(res, "h1_duplicate").sort(), ["/a", "/b", "/c"]);
+  assert.equal(detailOf(res, "h1_duplicate", "/a"), `ซ้ำกับอีก 2 หน้า เช่น ${ORIGIN}/b`);
+  assert.equal(res.issues.find((i) => i.rule === "h1_duplicate")?.level, "warning");
+});
+
+test("thin_content fires below THIN_CONTENT_WORDS and not at it", () => {
+  const s = site(
+    page("/thin", { crawl: crawlFacts({ words: THIN_CONTENT_WORDS - 1 }) }),
+    page("/edge", { crawl: crawlFacts({ words: THIN_CONTENT_WORDS }) }),
+    page("/empty", { crawl: crawlFacts({ words: 0 }) }),
+    page("/noidx", { noindex: true, crawl: crawlFacts({ words: 5 }) }),
+  );
+  const res = run(s.urls, s.refs);
+  assert.deepEqual(ruleUrls(res, "thin_content").sort(), ["/empty", "/thin"]);
+  assert.equal(detailOf(res, "thin_content", "/thin"), `มี ${THIN_CONTENT_WORDS - 1} คำ`);
+  assert.equal(res.issues.find((i) => i.rule === "thin_content")?.level, "warning");
+});
+
+test("title_too_short and description_too_short fire below the minimum and not at it", () => {
+  const s = site(
+    page("/short", { title: "t".repeat(TITLE_MIN_CHARS - 1), description: "d".repeat(DESCRIPTION_MIN_CHARS - 1) }),
+    page("/edge", { title: "t".repeat(TITLE_MIN_CHARS), description: "d".repeat(DESCRIPTION_MIN_CHARS) }),
+    page("/none", { title: null, description: null }),
+    page("/noidx", { title: "t", description: "d", noindex: true }),
+  );
+  const res = run(s.urls, s.refs);
+  // The home page of the fixture has a short title and description of its own.
+  assert.deepEqual(ruleUrls(res, "title_too_short").sort(), ["/", "/short"]);
+  assert.deepEqual(ruleUrls(res, "description_too_short").sort(), ["/", "/short"]);
+  assert.equal(detailOf(res, "title_too_short", "/short"), `${TITLE_MIN_CHARS - 1} ตัวอักษร`);
+  assert.equal(detailOf(res, "description_too_short", "/short"), `${DESCRIPTION_MIN_CHARS - 1} ตัวอักษร`);
+  assert.equal(res.issues.find((i) => i.rule === "title_too_short")?.level, "notice");
+});
+
+test("canonical_missing: an indexable page without a canonical; a self canonical or noindex is fine", () => {
+  const s = site(
+    page("/none", { canonical: null }),
+    page("/self", { canonical: `${ORIGIN}/self` }),
+    page("/noidx", { canonical: null, noindex: true }),
+    page("/elsewhere", { canonical: `${ORIGIN}/other` }),
+  );
+  const res = run(s.urls, s.refs);
+  assert.ok(ruleUrls(res, "canonical_missing").includes("/none"));
+  assert.ok(!ruleUrls(res, "canonical_missing").includes("/self"));
+  assert.ok(!ruleUrls(res, "canonical_missing").includes("/noidx"));
+  assert.ok(!ruleUrls(res, "canonical_missing").includes("/elsewhere"));
+  assert.equal(res.issues.find((i) => i.rule === "canonical_missing")?.level, "notice");
+});
+
+test("og_tags_missing fires only when the crawl facts say there is no Open Graph tag", () => {
+  const s = site(
+    page("/none", { crawl: crawlFacts({ og: 0 }) }),
+    page("/some", { crawl: crawlFacts({ og: 1 }) }),
+    page("/noidx", { noindex: true, crawl: crawlFacts({ og: 0 }) }),
+  );
+  const res = run(s.urls, s.refs);
+  assert.deepEqual(ruleUrls(res, "og_tags_missing"), ["/none"]);
+  assert.equal(res.issues.find((i) => i.rule === "og_tags_missing")?.level, "notice");
+});
+
+test("a page without facts.crawl raises neither thin_content nor og_tags_missing", () => {
+  const s = site(page("/old"), page("/older", { title: null }));
+  assert.equal(s.urls.every((u) => u.facts?.crawl === undefined), true);
+  const res = run(s.urls, s.refs);
+  assert.deepEqual(ruleUrls(res, "thin_content"), []);
+  assert.deepEqual(ruleUrls(res, "og_tags_missing"), []);
+});
+
+test("the new rules never change the health score or the error count", () => {
+  const build = (crawl: PageFacts["crawl"]) =>
+    site(url("/gone", { status: 404 }), page("/a", { title: null, crawl }), page("/b", { description: null, crawl }), page("/c", { crawl }, { ttfbMs: 2000 }));
+  const withCrawl = run(build(crawlFacts({ words: 3, og: 0 })).urls, build(undefined).refs);
+  const without = run(build(undefined).urls, build(undefined).refs);
+  for (const res of [withCrawl, without]) {
+    assert.equal(res.healthScore, 40);
+    assert.equal(res.urlsWithErrors, 3);
+    assert.equal(res.errors, res.issues.filter((i) => i.level === "error").length);
+    assert.equal(res.issues.some((i) => NEW_RULES.includes(i.rule) && i.level === "error"), false);
+  }
+  assert.equal(withCrawl.errors, without.errors);
+  assert.ok(withCrawl.issues.some((i) => i.rule === "thin_content"));
+});
+
+test("summary.seo: pages, depth, average ttfb and no change figures on the first crawl", () => {
+  const s = [
+    page("/", {}, { ttfbMs: 100 }),
+    page("/a", {}, { ttfbMs: 201 }),
+    page("/b", {}, { ttfbMs: 300 }),
+    page("/lost", {}, { ttfbMs: 1000 }), // not reached by links: depth -1
+    url("/img.png", { kind: "image", contentType: "image/png" }),
+    url("/dead", { status: 404, ttfbMs: 5000 }), // a page without a 200 answer is counted but not averaged
+    url("/none", { status: null, error: "timeout", ttfbMs: null }), // no answer: not a page of the crawl
+    url("/x", { redirectUrl: `${ORIGIN}/a`, hops: 1, ttfbMs: null }),
+    { ...page("/ext"), internal: false },
+  ];
+  const refs = [ref("/", "/a"), ref("/a", "/b"), ref("/", "/dead"), ref("/", "/none")];
+  const res = run(s, refs);
+  const seo = res.summary.seo;
+  assert.ok(seo);
+  assert.equal(seo.pages, 6); // /, /a, /b, /lost, /dead, /x
+  assert.equal(seo.pagesAdded, null);
+  assert.equal(seo.pagesRemoved, null);
+  assert.equal(seo.maxDepth, 2);
+  assert.equal(seo.avgTtfbMs, Math.round((100 + 201 + 300 + 1000) / 4));
+});
+
+test("summary.seo: nothing reached by links and no ttfb gives null", () => {
+  const res = run([url("/x", { status: 404, ttfbMs: null })]);
+  assert.deepEqual(res.summary.seo, { pages: 1, pagesAdded: null, pagesRemoved: null, maxDepth: null, avgTtfbMs: null });
+  assert.equal(run([]).summary.seo?.pages, 0);
+});
+
+test("summary.seo: pagesAdded and pagesRemoved against the pages of the previous crawl", () => {
+  const s = site(page("/a"), page("/new"), url("/img.png", { kind: "image", contentType: "image/png" }));
+  const previous: AuditPrevious = {
+    hasPrevious: true,
+    openIssues: [],
+    crawledHashes: new Set([h("/"), h("/a"), h("/gone1"), h("/gone2"), h("/img.png")]),
+    crawledPageHashes: new Set([h("/"), h("/a"), h("/gone1"), h("/gone2")]),
+  };
+  const seo = run(s.urls, s.refs, previous).summary.seo;
+  assert.equal(seo?.pages, 3);
+  assert.equal(seo?.pagesAdded, 1); // /new
+  assert.equal(seo?.pagesRemoved, 2); // /gone1, /gone2
+  // The image of the previous crawl is not a page, and a page that turned into an image is removed.
+  const turned = run(s.urls, s.refs, { ...previous, crawledPageHashes: new Set([h("/img.png")]) }).summary.seo;
+  assert.equal(turned?.pagesAdded, 3);
+  assert.equal(turned?.pagesRemoved, 1);
+});
+
+test("summary.seo: a page that now answers 404 or redirects counts as removed, not as a page that is still there", () => {
+  const s = site(
+    page("/a"),
+    url("/deleted", { status: 404 }),
+    url("/moved", { redirectUrl: `${ORIGIN}/a`, hops: 1 }),
+  );
+  const previous: AuditPrevious = {
+    hasPrevious: true,
+    openIssues: [],
+    crawledHashes: new Set([h("/"), h("/a"), h("/deleted"), h("/moved")]),
+    crawledPageHashes: new Set([h("/"), h("/a"), h("/deleted"), h("/moved")]),
+  };
+  const seo = run(s.urls, s.refs, previous).summary.seo;
+  assert.equal(seo?.pages, 4); // every page that answered is still counted as crawled
+  assert.equal(seo?.pagesAdded, 0);
+  assert.equal(seo?.pagesRemoved, 2); // /deleted, /moved
+  // The crawl after that: the previous live set no longer holds them, so nothing is removed twice or added back.
+  const next = run(s.urls, s.refs, { ...previous, crawledPageHashes: new Set([h("/"), h("/a")]) }).summary.seo;
+  assert.equal(next?.pagesAdded, 0);
+  assert.equal(next?.pagesRemoved, 0);
+});
+
+test("summary.seo: the change figures stay null without a previous crawl or without its page set", () => {
+  const s = site(page("/a"));
+  const noPages: AuditPrevious = { hasPrevious: true, openIssues: [], crawledHashes: new Set([h("/")]) };
+  const nullPages: AuditPrevious = { ...noPages, crawledPageHashes: null };
+  const firstCrawl: AuditPrevious = { hasPrevious: false, openIssues: [], crawledHashes: new Set(), crawledPageHashes: new Set([h("/")]) };
+  for (const prev of [noPages, nullPages, firstCrawl]) {
+    const seo = run(s.urls, s.refs, prev).summary.seo;
+    assert.equal(seo?.pagesAdded, null);
+    assert.equal(seo?.pagesRemoved, null);
+  }
 });
 
 test("20000 URLs and 300000 references finish quickly", () => {

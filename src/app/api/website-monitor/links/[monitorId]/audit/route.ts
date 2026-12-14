@@ -7,11 +7,11 @@ export const dynamic = "force-dynamic";
 
 type Params = { params: { monitorId: string } };
 
-export async function GET(_req: Request, { params }: Params) {
+export async function GET(req: Request, { params }: Params) {
   const ctx = await requireWm();
   if (!isCtx(ctx)) return ctx;
   try {
-    return NextResponse.json(await getAuditReport(ctx.orgId, params.monitorId));
+    return NextResponse.json(await getAuditReport(ctx.orgId, params.monitorId, new URL(req.url).searchParams.get("scanId")));
   } catch (e) {
     return linksError(e);
   }

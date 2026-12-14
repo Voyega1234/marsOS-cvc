@@ -5,9 +5,12 @@
  */
 import { prisma } from "@/lib/prisma";
 import {
-  WM_COST_RATES, WM_JOB_SCAN, WM_JOB_UPTIME, estimateFunctionCostUsd, scanCostJobId, splitUsage,
-  uptimeCostJobId, wmJobInput, wmMonitorIdFromJobInput, type WmUsage,
+  WM_COST_RATES, WM_JOB_SCAN, WM_JOB_UPTIME, buildCostHistory, estimateFunctionCostUsd, groupCostSites, historyStart,
+  scanCostJobId, splitUsage, sumCostSites, uptimeCostJobId, wmJobInput,
+  type WmCostMonth, type WmCostSite, type WmUsage,
 } from "./cost";
+
+export type { WmCostMonth, WmCostSite };
 
 const WARN = "[website-monitor] could not record the cost:";
 const msg = (e: unknown) => (e instanceof Error ? e.message.slice(0, 200) : "unknown error");
@@ -179,62 +182,52 @@ export async function closeScanCost(scanId: string): Promise<void> {
   }
 }
 
-export interface WmCostSite {
-  monitorId: string;
-  name: string;
-  url: string;
-  deleted: boolean;
-  uptimeUsd: number;
-  uptimeRuns: number;
-  scanUsd: number;
-  scanCount: number;
-  scanCalls: number;
-  totalUsd: number;
-}
-
 export interface WmCostSummary {
   days: number;
   rates: typeof WM_COST_RATES;
+  /** One row per monitored website, highest total first. */
   sites: WmCostSite[];
   totalUsd: number;
+  /** Totals of each part over the chosen period. */
+  uptimeUsd: number;
+  scanUsd: number;
+  uptimeRuns: number;
+  scanCount: number;
+  /** Last 6 Bangkok calendar months of every website together, oldest first. */
+  history: WmCostMonth[];
+  /** The same 6 months per website (key = monitor id). */
+  historyBySite: Record<string, WmCostMonth[]>;
 }
-
-const num = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
 /** Per-site figures of the last `days` days for one organization. Unlike the recorders it may throw: the route turns that into an error response. */
 export async function loadCostSummary(orgId: string, days: number): Promise<WmCostSummary> {
-  const since = new Date(Date.now() - days * 86400_000);
-  const groups = await prisma.aIJob.groupBy({
-    by: ["input", "jobType"],
-    where: { organizationId: orgId, jobType: { in: [WM_JOB_UPTIME, WM_JOB_SCAN] }, createdAt: { gte: since } },
-    _count: { id: true },
-    _sum: { externalCost: true, externalCalls: true },
-  });
-  const bySite = new Map<string, WmCostSite>();
-  groups.forEach((g) => {
-    const monitorId = wmMonitorIdFromJobInput(g.input);
-    if (!monitorId) return;
-    const site = bySite.get(monitorId) ?? {
-      monitorId, name: "เว็บที่ถูกลบ", url: "", deleted: true,
-      uptimeUsd: 0, uptimeRuns: 0, scanUsd: 0, scanCount: 0, scanCalls: 0, totalUsd: 0,
-    };
-    const usd = num(g._sum.externalCost);
-    const calls = num(g._sum.externalCalls);
-    if (g.jobType === WM_JOB_UPTIME) {
-      site.uptimeUsd += usd;
-      site.uptimeRuns += calls;
-    } else {
-      site.scanUsd += usd;
-      site.scanCount += g._count.id;
-      site.scanCalls += calls;
-    }
-    site.totalUsd = site.uptimeUsd + site.scanUsd;
-    bySite.set(monitorId, site);
-  });
-  const ids = Array.from(bySite.keys());
+  const now = new Date();
+  const since = new Date(now.getTime() - days * 86400_000);
+  const jobTypes = { in: [WM_JOB_UPTIME, WM_JOB_SCAN] };
+  const [groups, rows] = await Promise.all([
+    prisma.aIJob.groupBy({
+      by: ["input", "jobType"],
+      where: { organizationId: orgId, jobType: jobTypes, createdAt: { gte: since } },
+      _count: { id: true },
+      _sum: { externalCost: true, externalCalls: true },
+    }),
+    prisma.aIJob.findMany({
+      where: { organizationId: orgId, jobType: jobTypes, createdAt: { gte: historyStart(now) } },
+      select: { input: true, jobType: true, externalCost: true, createdAt: true },
+    }),
+  ]);
+  const sites = groupCostSites(groups.map((g) => ({
+    input: g.input,
+    jobType: g.jobType,
+    count: g._count.id,
+    costUsd: g._sum.externalCost,
+    calls: g._sum.externalCalls,
+  })));
+  const ids = sites.map((s) => s.monitorId);
   const monitors = ids.length
     ? await prisma.wmMonitor.findMany({ where: { id: { in: ids }, organizationId: orgId }, select: { id: true, name: true, url: true } })
     : [];
+  const bySite = new Map(sites.map((s) => [s.monitorId, s]));
   monitors.forEach((m) => {
     const site = bySite.get(m.id);
     if (site) {
@@ -243,7 +236,23 @@ export async function loadCostSummary(orgId: string, days: number): Promise<WmCo
       site.deleted = false;
     }
   });
-  const sites = Array.from(bySite.values()).sort((a, b) => b.totalUsd - a.totalUsd);
-  return { days, rates: WM_COST_RATES, sites, totalUsd: sites.reduce((s, x) => s + x.totalUsd, 0) };
+  const history = buildCostHistory(rows.map((r) => ({
+    input: r.input,
+    jobType: r.jobType,
+    costUsd: r.externalCost,
+    createdAt: r.createdAt,
+  })), now);
+  const t = sumCostSites(sites);
+  return {
+    days,
+    rates: WM_COST_RATES,
+    sites,
+    totalUsd: t.totalUsd,
+    uptimeUsd: t.uptimeUsd,
+    scanUsd: t.scanUsd,
+    uptimeRuns: t.uptimeRuns,
+    scanCount: t.scanCount,
+    history: history.total,
+    historyBySite: history.bySite,
+  };
 }
-

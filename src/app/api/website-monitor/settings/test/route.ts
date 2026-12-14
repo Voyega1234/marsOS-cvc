@@ -14,8 +14,8 @@ function count(v: unknown): number | null {
 }
 
 /**
- * Sends one test message through the same routing as a real alert: the monitor's own channel, else the default channel,
- * else the saved Slack webhook. The answer says where it went (via, channelName).
+ * Sends one test message through the same routing as a real alert: all of the monitor's Website Monitor channels, else the default
+ * channel, else the saved Slack webhook. The answer says where it went (via, channelName: the names joined with ", #").
  * {}                          the plain test line
  * { sample }                  one sample alert (see samples.ts): a made-up site, no owner tag
  * { monitorId, index, total } the test line for that monitor, with its real owners tagged; index and total are optional

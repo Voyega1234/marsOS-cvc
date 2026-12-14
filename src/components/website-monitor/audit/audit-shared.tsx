@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { ArrowDownRight, ArrowUpRight, Database, Minus } from "lucide-react";
 import { EmptyState, Panel, type ChipTone } from "@/components/ds";
 import { cn } from "@/lib/utils";
-import { type AuditLevel, type HealthBand } from "@/lib/website-monitor/links/audit-types";
+import { AUDIT_RULE_BY_ID, type AuditLevel, type HealthBand } from "@/lib/website-monitor/links/audit-types";
 import { LINKS_SQL_FILE } from "@/lib/website-monitor/links/store";
 
 export const nf = new Intl.NumberFormat("en-US");
@@ -18,6 +18,16 @@ export function fmtShortDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "–";
   return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+/** Thai name of a rule (the same label the issues table shows); falls back to the rule id. */
+export function ruleTitle(rule: string): string {
+  return AUDIT_RULE_BY_ID[rule]?.title ?? rule;
+}
+
+/** "&scanId=<id>" for a url that already has a query string, "" for the latest round. */
+export function scanIdParam(scanId: string | null | undefined): string {
+  return scanId ? `&scanId=${encodeURIComponent(scanId)}` : "";
 }
 
 export const LEVEL_ORDER: Record<AuditLevel, number> = { error: 0, warning: 1, notice: 2 };

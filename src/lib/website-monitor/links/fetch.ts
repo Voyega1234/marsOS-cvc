@@ -9,6 +9,7 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import { botChallenge, isBlockedAddress } from "../check";
+import { SEC_CSP, SEC_HSTS, SEC_X_CONTENT_TYPE_OPTIONS, SEC_X_FRAME_OPTIONS } from "./crawler-types";
 
 export const FETCH_TIMEOUT_MS = 12_000;
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -32,6 +33,23 @@ export interface LinkFetchResult {
   xRobotsTag: string | null;
   /** Redirects followed. */
   hops: number;
+  /** SEC_* bits of crawler-types.ts: the security headers of the final answer. Optional: only a real fetch fills it. */
+  secHeaders?: number;
+}
+
+function headerText(value: string | string[] | undefined): string {
+  return (Array.isArray(value) ? value.join(", ") : value ?? "").trim();
+}
+
+/** SEC_* bits for the headers of a response: HSTS, CSP (not the report-only one), a frame guard, and nosniff. */
+export function secHeaderBits(headers: http.IncomingHttpHeaders): number {
+  let bits = 0;
+  if (headerText(headers["strict-transport-security"])) bits |= SEC_HSTS;
+  const csp = headerText(headers["content-security-policy"]);
+  if (csp) bits |= SEC_CSP;
+  if (headerText(headers["x-frame-options"]) || /(^|;)\s*frame-ancestors\s/i.test(csp)) bits |= SEC_X_FRAME_OPTIONS;
+  if (headerText(headers["x-content-type-options"])) bits |= SEC_X_CONTENT_TYPE_OPTIONS;
+  return bits;
 }
 
 export interface LinkFetchOptions {
@@ -208,6 +226,7 @@ export async function fetchUrl(startUrl: string, options: LinkFetchOptions): Pro
         contentType: type || null,
         xRobotsTag: (Array.isArray(robots) ? robots.join(", ") : robots) || null,
         hops: hopNo,
+        secHeaders: secHeaderBits(hop.headers),
       };
     }
     return { status: null, finalUrl: current.toString(), html: null, error: "too_many_redirects", redirected, ttfbMs: null, contentType: null, xRobotsTag: null, hops: MAX_REDIRECTS };

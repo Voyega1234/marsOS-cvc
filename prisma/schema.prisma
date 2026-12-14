@@ -2869,6 +2869,22 @@ model WmMonitorChannel {
   @@schema("plans_seo_pipeline")
 }
 
+/// More Slack channels of a monitor beyond the one in WmMonitorChannel. kind "monitor" = further Website Monitor channels
+/// (the WmMonitorChannel row stays the first one); kind "audit" = the channels the Site Audit / broken-link report goes to.
+model WmMonitorExtraChannel {
+  id          String @id @default(cuid())
+  monitorId   String
+  kind        String
+  channelId   String
+  channelName String
+  position    Int    @default(0)
+
+  @@unique([monitorId, kind, channelId])
+  @@index([monitorId])
+  @@map("wm_monitor_extra_channels")
+  @@schema("plans_seo_pipeline")
+}
+
 /// Layer 2 schedule of one monitor. No row or enabled = false: the site is never crawled.
 model WmLinkConfig {
   id             String    @id @default(cuid())
@@ -3053,6 +3069,45 @@ model WmAuditPage {
   @@unique([scanId, urlHash])
   @@index([monitorId, scanId])
   @@map("wm_audit_pages")
+  @@schema("plans_seo_pipeline")
+}
+
+/// Website Monitor, Crawler: one row per link target or image the latest finished scan of a monitor found, written
+/// once when the scan ends from the working tables (wm_link_urls + wm_link_refs) before they are deleted.
+/// Rows of an older scan of the monitor are removed when a newer scan ends. No foreign keys.
+model WmCrawlItem {
+  id             String   @id @default(cuid())
+  monitorId      String
+  organizationId String
+  scanId         String
+  /// "link" (a URL pages link to) or "image" (a URL pages show as an image)
+  kind           String
+  /// md5 of url
+  urlHash        String
+  url            String
+  internal       Boolean  @default(false)
+  httpStatus     Int?
+  error          String?
+  /// Where the URL ended after redirects, when it redirected
+  redirectUrl    String?
+  /// False when the URL was found but never fetched (for example a link to another site while those are not checked)
+  checked        Boolean  @default(true)
+  /// Pages that reference the item
+  sourcePages    Int      @default(0)
+  /// Links: references with no anchor text
+  emptyAnchors   Int      @default(0)
+  /// Images: references that carry image flags, and how many of them lack alt / width and height / srcset
+  flagged        Int      @default(0)
+  noAlt          Int      @default(0)
+  noDimensions   Int      @default(0)
+  noSrcset       Int      @default(0)
+  /// Up to 20 pages that reference the item: [{ url, anchor, area }]
+  sources        Json?
+  createdAt      DateTime @default(now())
+
+  @@unique([scanId, kind, urlHash])
+  @@index([monitorId, kind])
+  @@map("wm_crawl_items")
   @@schema("plans_seo_pipeline")
 }
 

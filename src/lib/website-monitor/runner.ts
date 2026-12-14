@@ -12,7 +12,7 @@ import { startCostMeter } from "./cost";
 import { recordUptimeCost } from "./cost-record";
 import { loadMentions } from "./owners";
 import { messageFor, type SlackMention } from "./slack";
-import { destinationKey, loadRouting, resolveDestination, sendToDestination, type Destination } from "./slack-channels";
+import { channelsFor, destinationKey, loadRouting, resolveDestinations, sendToDestination, type Destination } from "./slack-channels";
 import type { MonitorStatus } from "./types";
 import { sqlUtc } from "./util";
 
@@ -290,8 +290,9 @@ const SAME_DESTINATION_PAUSE_MS = 1100;
 const OTHER_DESTINATION_PAUSE_MS = 300;
 
 /**
- * Posts the events of one run. Each event goes to the destination of its monitor (its own channel, the default channel
+ * Posts the events of one run. Each event goes to every destination of its monitor (its Website Monitor channels, the default channel
  * or the webhook, see slack-channels.ts); events that share a destination are combined into messages of up to SLACK_CHUNK.
+ * An incident counts as alerted when at least one message carrying it was delivered.
  */
 async function sendSlack(jobs: SlackJob[], settings: Map<string, SlackToggles>, deadlineMs: number): Promise<void> {
   if (jobs.length === 0) return;
@@ -315,12 +316,17 @@ async function sendSlack(jobs: SlackJob[], settings: Map<string, SlackToggles>, 
     const t = job.event.type;
     const wanted = t === "down" || t === "slow" || t === "blocked" ? (s?.notifyDown ?? true) : t === "up" ? (s?.notifyUp ?? true) : (s?.notifySsl ?? true);
     if (!wanted) continue;
-    const dest = resolveDestination(routing.orgs.get(job.m.organizationId), routing.channels.get(job.m.id));
-    if (dest.via === "none") continue;
-    const key = destinationKey(job.m.organizationId, dest);
-    const group = groups.get(key);
-    if (group) group.list.push(job);
-    else groups.set(key, { dest, list: [job] });
+    const dests = resolveDestinations(routing.orgs.get(job.m.organizationId), channelsFor(routing.channels.get(job.m.id), "monitor"));
+    const seenKeys = new Set<string>();
+    for (const dest of dests) {
+      if (dest.via === "none") continue;
+      const key = destinationKey(job.m.organizationId, dest);
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const group = groups.get(key);
+      if (group) group.list.push(job);
+      else groups.set(key, { dest, list: [job] });
+    }
   }
 
   // Who to tag, per monitor: one lookup for the whole run. Any failure only means the alerts go out without a mention.
