@@ -6,6 +6,7 @@ import { Chip, type ChipTone } from "@/components/ds";
 import { cn } from "@/lib/utils";
 import { brokenStatusText } from "@/lib/website-monitor/links/labels";
 import { CRAWLER_SORTS, crawlerFilterLabel, type CrawlerTab } from "@/lib/website-monitor/links/crawler-types";
+import { HELP_UNDERLINE, HeadHelp } from "../HeadHelp";
 import type { CrawlerQuery } from "./crawler-query";
 
 export const nf = new Intl.NumberFormat("en-US");
@@ -98,7 +99,8 @@ export interface Column {
   /** Id in CRAWLER_SORTS of the tab; no id = not sortable. */
   sort?: string;
   num?: boolean;
-  title?: string;
+  /** Shown when the pointer rests on the heading: what the column is and what its values mean. */
+  help?: string;
   className?: string;
 }
 
@@ -120,24 +122,25 @@ export function TableHead({ tab, columns, query, onSort }: {
             <th
               key={`${i}-${c.label}`}
               scope="col"
-              title={c.title}
               aria-sort={active ? (query.dir === "asc" ? "ascending" : "descending") : undefined}
               className={cn("sticky top-0 z-10 bg-card", c.num && "num", c.className)}
             >
               {sortable && c.sort ? (
-                <button
-                  type="button"
-                  onClick={() => onSort(c.sort as string)}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded hover:text-brand-navy",
-                    active ? "font-semibold text-brand-navy" : "",
-                  )}
-                >
-                  {c.label}
-                  <Icon className={cn("h-3 w-3", active ? "" : "opacity-40")} aria-hidden />
-                </button>
+                <HeadHelp help={c.help} align={c.num ? "end" : "start"} asChild>
+                  <button
+                    type="button"
+                    onClick={() => onSort(c.sort as string)}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded hover:text-brand-navy",
+                      active ? "font-semibold text-brand-navy" : "",
+                    )}
+                  >
+                    <span className={c.help ? HELP_UNDERLINE : undefined}>{c.label}</span>
+                    <Icon className={cn("h-3 w-3", active ? "" : "opacity-40")} aria-hidden />
+                  </button>
+                </HeadHelp>
               ) : (
-                c.label
+                <HeadHelp help={c.help} align={c.num ? "end" : "start"}>{c.label}</HeadHelp>
               )}
             </th>
           );

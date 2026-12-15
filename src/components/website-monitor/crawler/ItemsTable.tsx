@@ -5,27 +5,31 @@ import { ImageOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { CrawlerItemRow, CrawlerTab } from "@/lib/website-monitor/links/crawler-types";
+import { WM_HELP } from "../column-help";
 import type { CrawlerQuery } from "./crawler-query";
 import { ExtLink, IssueChips, NumCell, ScopeChip, StatusBadge, TableHead, TableShell, fmtN, splitUrl, type Column } from "./crawler-shared";
 
+const HL = WM_HELP.crawlerLinks;
+const HI = WM_HELP.crawlerImages;
+
 const LINK_COLUMNS: Column[] = [
-  { label: "Target", sort: "url" },
-  { label: "Status", sort: "status" },
-  { label: "Source pages", sort: "sources", num: true, title: "จำนวนหน้าที่มีลิงก์นี้" },
-  { label: "Empty anchors", num: true, title: "จำนวนครั้งที่ลิงก์นี้ไม่มีข้อความ anchor" },
-  { label: "Issues" },
+  { label: "Target", sort: "url", help: HL.target },
+  { label: "Status", sort: "status", help: HL.status },
+  { label: "Source pages", sort: "sources", num: true, help: HL.sources },
+  { label: "Empty anchors", num: true, help: HL.emptyAnchors },
+  { label: "Issues", help: HL.issues },
   { label: "", className: "w-px" },
 ];
 
 const IMAGE_COLUMNS: Column[] = [
   { label: "", className: "w-px" },
-  { label: "Image", sort: "url" },
-  { label: "Status", sort: "status" },
-  { label: "Source pages", sort: "sources", num: true, title: "จำนวนหน้าที่ใช้รูปนี้" },
-  { label: "Alt", title: "จำนวนครั้งที่รูปนี้ไม่มี alt" },
-  { label: "Dimensions", title: "จำนวนครั้งที่ไม่ระบุ width / height" },
-  { label: "Srcset", title: "จำนวนครั้งที่ไม่มี srcset" },
-  { label: "Issues" },
+  { label: "Image", sort: "url", help: HI.image },
+  { label: "Status", sort: "status", help: HI.status },
+  { label: "Source pages", sort: "sources", num: true, help: HI.sources },
+  { label: "Alt", help: HI.alt },
+  { label: "Dimensions", help: HI.dimensions },
+  { label: "Srcset", help: HI.srcset },
+  { label: "Issues", help: HI.issues },
   { label: "", className: "w-px" },
 ];
 

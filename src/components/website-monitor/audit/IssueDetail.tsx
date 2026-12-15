@@ -8,8 +8,12 @@ import { auditCauseOf } from "@/lib/website-monitor/links/audit-cause";
 import { auditGuideOf } from "@/lib/website-monitor/links/audit-guide";
 import { AUDIT_RULE_BY_ID, type AuditIssueListResponse } from "@/lib/website-monitor/links/audit-types";
 import type { IssueTab } from "@/lib/website-monitor/links/issue-tabs";
+import { WM_HELP } from "../column-help";
+import { HeadHelp } from "../HeadHelp";
 import { API, LoadError, LoadingBlock, fmtDate, useApiData } from "../shared";
 import { fmtNum, scanIdParam, ScrollTable } from "./audit-shared";
+
+const H = WM_HELP.issueDetail;
 
 type State = "open" | "resolved";
 
@@ -96,9 +100,9 @@ export default function IssueDetail({ monitorId, rule, scanId = null, view = "al
             <table className="tbl tbl-sm">
               <thead>
                 <tr>
-                  <th>URL</th>
-                  <th>รายละเอียด</th>
-                  <th>{state === "open" ? "พบครั้งแรก" : "แก้เมื่อ"}</th>
+                  <th><HeadHelp help={H.url} align="start">URL</HeadHelp></th>
+                  <th><HeadHelp help={H.detail} align="start">รายละเอียด</HeadHelp></th>
+                  <th><HeadHelp help={state === "open" ? H.firstSeen : H.resolved} align="end">{state === "open" ? "พบครั้งแรก" : "แก้เมื่อ"}</HeadHelp></th>
                 </tr>
               </thead>
               <tbody>

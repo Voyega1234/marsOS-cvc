@@ -7,9 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ds";
 import { areaLabel, brokenAdvice, brokenCause, brokenStatusText } from "@/lib/website-monitor/links/labels";
 import type { BrokenTargetDto } from "@/lib/website-monitor/links/types";
+import { WM_HELP } from "../column-help";
+import { HeadHelp } from "../HeadHelp";
 import { issuesAsText } from "../LinksPanel";
 import { fmtDateTime } from "../shared";
 import { fmtNum, ScrollTable } from "./audit-shared";
+
+const H = WM_HELP.broken;
 
 /**
  * The broken links of one tab of the Issues card, shown under the pinned "Broken Links" row.
@@ -70,11 +74,11 @@ export default function BrokenLinksList({ siteName, items, mode, total, caption 
             <thead>
               <tr>
                 <th className="w-8" aria-label="ขยาย" />
-                <th>Broken Link</th>
-                <th>สถานะ</th>
-                <th className="num">หน้าที่ลิงก์มา</th>
-                <th>พบครั้งแรก</th>
-                <th>{mode === "open" ? "เคยใช้ได้ล่าสุด" : "แก้เมื่อ"}</th>
+                <th><HeadHelp help={H.link} align="start">Broken Link</HeadHelp></th>
+                <th><HeadHelp help={H.status} align="start">สถานะ</HeadHelp></th>
+                <th className="num"><HeadHelp help={H.inlinks} align="end">หน้าที่ลิงก์มา</HeadHelp></th>
+                <th><HeadHelp help={H.firstSeen} align="start">พบครั้งแรก</HeadHelp></th>
+                <th><HeadHelp help={mode === "open" ? H.lastOk : H.resolved} align="end">{mode === "open" ? "เคยใช้ได้ล่าสุด" : "แก้เมื่อ"}</HeadHelp></th>
               </tr>
             </thead>
             <tbody>

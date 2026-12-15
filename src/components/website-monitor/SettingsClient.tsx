@@ -1,21 +1,21 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Trash2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Chip, EmptyState, PageHeader, Panel } from "@/components/ds";
 import { WM_SAMPLES } from "@/lib/website-monitor/samples";
-import type { MaintenanceDto, MonitorsResponse, PersonDto, SettingsDto, SlackChannelDto, SlackStatusDto } from "@/lib/website-monitor/types";
+import type { MonitorsResponse, PersonDto, SettingsDto, SlackChannelDto, SlackStatusDto } from "@/lib/website-monitor/types";
 import { ChannelPicker, SLACK_INVITE_COMMAND } from "./ChannelPicker";
 import AuditNotifyButton from "./AuditNotifyButton";
 import CostSection from "./CostSection";
 import { IntervalSelect, TimeoutSelect } from "./MonitorFormDialogs";
 import {
   API, ConfirmDialog, Field, LoadError, LoadingBlock, StorageMissingNotice,
-  api, errMsg, fmtDateTime, selectCls, useApiData,
+  api, errMsg, selectCls, useApiData,
 } from "./shared";
 
 interface SettingsPut {
@@ -94,7 +94,7 @@ export default function SettingsClient({ isAdmin = false }: { isAdmin?: boolean 
 
   if (settings.storageMissing) return <StorageMissingNotice title="Settings" />;
 
-  const header = <PageHeader eyebrow="Website Monitor" title="Settings" subtitle="ตั้งค่าการแจ้งเตือน Slack ค่าเริ่มต้น และช่วงปิดปรับปรุง" />;
+  const header = <PageHeader eyebrow="Website Monitor" title="Settings" subtitle="ตั้งค่าการแจ้งเตือน Slack และค่าเริ่มต้น" />;
   if (settings.loading && !s) return <div>{header}<LoadingBlock /></div>;
   if (!s) return <div>{header}<LoadError message={settings.error ?? "ไม่พบข้อมูล"} onRetry={settings.reload} /></div>;
 
@@ -318,8 +318,6 @@ export default function SettingsClient({ isAdmin = false }: { isAdmin?: boolean 
         </div>
 
         <PeopleSection />
-
-        <MaintenanceSection />
       </section>
 
       <section id="wm-part-audit" className="mt-8 grid scroll-mt-24 gap-4">
@@ -588,128 +586,6 @@ function PeopleSection() {
         onOpenChange={(v) => { if (!v) setDeleteId(null); }}
         title="ลบผู้ดูแล"
         description="จะเอาคนนี้ออกจากทุก monitor และไม่ถูกแท็กในข้อความแจ้งเตือนอีก"
-        confirmLabel="ลบ"
-        busy={busy}
-        onConfirm={() => deleteId && remove(deleteId)}
-      />
-    </Panel>
-  );
-}
-
-/* ───────── maintenance windows ───────── */
-
-function windowState(w: MaintenanceDto): { label: string; tone: "ok" | "warn" | "muted" } {
-  const now = Date.now();
-  if (new Date(w.endsAt).getTime() < now) return { label: "Ended", tone: "muted" };
-  if (new Date(w.startsAt).getTime() > now) return { label: "Upcoming", tone: "warn" };
-  return { label: "Active", tone: "ok" };
-}
-
-function MaintenanceSection() {
-  const list = useApiData<{ windows: MaintenanceDto[] }>(`${API}/maintenance`);
-  const monitors = useApiData<MonitorsResponse>(`${API}/monitors`);
-  const [title, setTitle] = useState("");
-  const [monitorId, setMonitorId] = useState("");
-  const [startsAt, setStartsAt] = useState("");
-  const [endsAt, setEndsAt] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [deleteId, setDeleteId] = useState<string | null>(null);
-
-  async function add() {
-    if (!title.trim() || !startsAt || !endsAt) { toast.error("กรุณากรอกหัวข้อ เวลาเริ่ม และเวลาสิ้นสุด"); return; }
-    const start = new Date(startsAt);
-    const end = new Date(endsAt);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) { toast.error("เวลาสิ้นสุดต้องหลังเวลาเริ่ม"); return; }
-    setBusy(true);
-    try {
-      await api(`${API}/maintenance`, {
-        method: "POST",
-        json: { title: title.trim(), monitorId: monitorId || null, startsAt: start.toISOString(), endsAt: end.toISOString() },
-      });
-      toast.success("เพิ่มช่วงปิดปรับปรุงแล้ว");
-      setTitle(""); setStartsAt(""); setEndsAt(""); setMonitorId("");
-      await list.reload();
-    } catch (e) {
-      toast.error(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function remove(id: string) {
-    setBusy(true);
-    try {
-      await api(`${API}/maintenance/${id}`, { method: "DELETE" });
-      toast.success("ลบแล้ว");
-      setDeleteId(null);
-      await list.reload();
-    } catch (e) {
-      toast.error(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const windows = list.data?.windows ?? [];
-
-  return (
-    <Panel title="Maintenance windows" subtitle="ระหว่างช่วงนี้ระบบจะไม่ตรวจและไม่ส่งแจ้งเตือน">
-      <div className="mt-3 grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-        <div>
-          {list.loading && !list.data ? (
-            <LoadingBlock />
-          ) : list.error && !list.data ? (
-            <p className="text-sm text-gray-500">{list.error}</p>
-          ) : windows.length === 0 ? (
-            <EmptyState title="ยังไม่มีช่วงปิดปรับปรุง" className="py-6" />
-          ) : (
-            <ul className="grid gap-2">
-              {windows.map((w) => {
-                const st = windowState(w);
-                return (
-                  <li key={w.id} className="flex items-start justify-between gap-3 rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-sm">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-brand-navy">{w.title}</span>
-                        <Chip tone={st.tone}>{st.label}</Chip>
-                      </div>
-                      <div className="text-xs text-gray-500">{w.monitorName ?? "All monitors"}</div>
-                      <div className="text-xs text-gray-500">{fmtDateTime(w.startsAt)} – {fmtDateTime(w.endsAt)}</div>
-                    </div>
-                    <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="Delete" disabled={busy} onClick={() => setDeleteId(w.id)}>
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-
-        <div className="grid content-start gap-3">
-          <Field label="หัวข้อ" htmlFor="wm-mw-title"><Input id="wm-mw-title" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} /></Field>
-          <Field label="Monitor" htmlFor="wm-mw-mon">
-            <select id="wm-mw-mon" className={selectCls} value={monitorId} onChange={(e) => setMonitorId(e.target.value)}>
-              <option value="">All monitors</option>
-              {(monitors.data?.monitors ?? []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-            </select>
-          </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="เริ่ม" htmlFor="wm-mw-start"><Input id="wm-mw-start" type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} /></Field>
-            <Field label="สิ้นสุด" htmlFor="wm-mw-end"><Input id="wm-mw-end" type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></Field>
-          </div>
-          <div>
-            <Button disabled={busy} onClick={add}>
-              {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}เพิ่มช่วงปิดปรับปรุง
-            </Button>
-          </div>
-        </div>
-      </div>
-      <ConfirmDialog
-        open={deleteId !== null}
-        onOpenChange={(v) => { if (!v) setDeleteId(null); }}
-        title="ลบช่วงปิดปรับปรุง"
-        description="ระบบจะกลับมาตรวจและแจ้งเตือนตามปกติ"
         confirmLabel="ลบ"
         busy={busy}
         onConfirm={() => deleteId && remove(deleteId)}

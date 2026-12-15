@@ -1,19 +1,22 @@
 "use client";
 
 import type { CrawlerPageRow } from "@/lib/website-monitor/links/crawler-types";
+import { WM_HELP } from "../column-help";
 import type { CrawlerQuery } from "./crawler-query";
 import { Dash, IssueChips, NumCell, PathCell, StatusBadge, TableHead, TableShell, fmtN, type Column } from "./crawler-shared";
 
+const H = WM_HELP.crawlerPages;
+
 const COLUMNS: Column[] = [
-  { label: "URL", sort: "url" },
-  { label: "Status", sort: "status" },
-  { label: "Response", sort: "ttfb", num: true, title: "เวลาที่เว็บเริ่มตอบ (ms)" },
-  { label: "Words", sort: "words", num: true },
-  { label: "SEO", sort: "issues" },
-  { label: "Links", num: true, title: "ลิงก์ภายในเว็บ / ลิงก์ไปเว็บอื่นที่อยู่ในหน้านี้" },
-  { label: "Images", num: true, title: "รูปทั้งหมด / รูปที่ไม่มี alt" },
-  { label: "Depth", sort: "depth", num: true, title: "จำนวนคลิกจากหน้าแรก" },
-  { label: "Inlinks", sort: "inlinks", num: true, title: "จำนวนหน้าที่ลิงก์มาหน้านี้" },
+  { label: "URL", sort: "url", help: H.url },
+  { label: "Status", sort: "status", help: H.status },
+  { label: "Response", sort: "ttfb", num: true, help: H.response },
+  { label: "Words", sort: "words", num: true, help: H.words },
+  { label: "SEO", sort: "issues", help: H.seo },
+  { label: "Links", num: true, help: H.links },
+  { label: "Images", num: true, help: H.images },
+  { label: "Depth", sort: "depth", num: true, help: H.depth },
+  { label: "Inlinks", sort: "inlinks", num: true, help: H.inlinks },
 ];
 
 export default function PagesTable({ rows, query, busy, onSort }: {

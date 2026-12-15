@@ -5,7 +5,11 @@ import { BarChart, EmptyState, Panel } from "@/components/ds";
 import { fmtCost, fmtInt, fmtPct } from "@/lib/ai-cost-format";
 import type { WmCostMonth } from "@/lib/website-monitor/cost";
 import type { WmCostSummary } from "@/lib/website-monitor/cost-record";
+import { WM_HELP } from "./column-help";
+import { HeadHelp } from "./HeadHelp";
 import { API, LoadError, LoadingBlock, selectCls, useApiData } from "./shared";
+
+const H = WM_HELP.cost;
 
 const DAY_OPTIONS = [7, 30, 90];
 const ALL = "ALL";
@@ -129,11 +133,11 @@ export default function CostSection() {
                 <table className="tbl">
                   <thead>
                     <tr>
-                      <th>โปรเจกต์</th>
-                      <th className="num">Website Monitor</th>
-                      <th className="num">Site Audit</th>
-                      <th className="num">รวม</th>
-                      <th className="num">สัดส่วน</th>
+                      <th><HeadHelp help={H.project} align="start">โปรเจกต์</HeadHelp></th>
+                      <th className="num"><HeadHelp help={H.uptime} align="end">Website Monitor</HeadHelp></th>
+                      <th className="num"><HeadHelp help={H.audit} align="end">Site Audit</HeadHelp></th>
+                      <th className="num"><HeadHelp help={H.total} align="end">รวม</HeadHelp></th>
+                      <th className="num"><HeadHelp help={H.share} align="end">สัดส่วน</HeadHelp></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -182,10 +186,10 @@ export default function CostSection() {
                   <table className="tbl">
                     <thead>
                       <tr>
-                        <th>เดือน</th>
-                        <th className="num">Website Monitor</th>
-                        <th className="num">Site Audit</th>
-                        <th className="num">รวม</th>
+                        <th><HeadHelp help={H.month} align="start">เดือน</HeadHelp></th>
+                        <th className="num"><HeadHelp help={H.uptimeMonth} align="end">Website Monitor</HeadHelp></th>
+                        <th className="num"><HeadHelp help={H.auditMonth} align="end">Site Audit</HeadHelp></th>
+                        <th className="num"><HeadHelp help={H.total} align="end">รวม</HeadHelp></th>
                       </tr>
                     </thead>
                     <tbody>

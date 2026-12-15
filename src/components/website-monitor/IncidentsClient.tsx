@@ -9,7 +9,11 @@ import { Input } from "@/components/ui/input";
 import { Chip, EmptyState, PageHeader, Panel, SearchPill, Segmented, downloadCsv } from "@/components/ds";
 import { formatDuration } from "@/lib/website-monitor/format";
 import type { IncidentDto, IncidentsResponse } from "@/lib/website-monitor/types";
+import { WM_HELP } from "./column-help";
+import { HeadHelp } from "./HeadHelp";
 import { API, LoadError, LoadingBlock, StorageMissingNotice, fmtDateTime, selectCls, useApiData } from "./shared";
+
+const H = WM_HELP.incidents;
 
 type StatusFilter = "all" | "open" | "resolved";
 type SortKey = "newest" | "oldest" | "longest";
@@ -108,7 +112,12 @@ export default function IncidentsClient() {
           ) : (
             <>
               <div className="hidden grid-cols-[110px_minmax(0,1.3fr)_minmax(0,1.5fr)_150px_150px_90px] gap-3 border-b border-gray-100 px-4 py-2 text-xs font-medium text-gray-500 lg:grid">
-                <span>Status</span><span>Monitor</span><span>Root cause</span><span>Started</span><span>Resolved</span><span>Duration</span>
+                <span><HeadHelp help={H.status} align="start">Status</HeadHelp></span>
+                <span><HeadHelp help={H.monitor} align="start">Monitor</HeadHelp></span>
+                <span><HeadHelp help={H.cause} align="start">Root cause</HeadHelp></span>
+                <span><HeadHelp help={H.started} align="start">Started</HeadHelp></span>
+                <span><HeadHelp help={H.resolved} align="start">Resolved</HeadHelp></span>
+                <span><HeadHelp help={H.duration} align="end">Duration</HeadHelp></span>
               </div>
               <ul className="divide-y divide-gray-100">
                 {rows.map((i) => (

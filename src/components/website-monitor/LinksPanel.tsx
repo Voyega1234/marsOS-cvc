@@ -14,8 +14,12 @@ import {
   type BrokenTargetDto, type LinkConfigDto, type LinksMonitorResponse, type LinkScanDto,
 } from "@/lib/website-monitor/links/types";
 import { API, LoadError, LoadingBlock, api, errMsg, fmtDateTime, selectCls, useApiData } from "./shared";
+import { WM_HELP } from "./column-help";
+import { HeadHelp } from "./HeadHelp";
 import ScanProgress from "./ScanProgress";
 import RoundPicker from "./audit/RoundPicker";
+
+const H = WM_HELP.broken;
 
 type Tab = "open" | "fixed";
 
@@ -340,11 +344,11 @@ export default function LinksPanel({ monitorId, scanId: scanIdProp, onScanChange
               <thead className="text-xs text-gray-500">
                 <tr>
                   <th className="w-8 py-2" aria-label="ขยาย" />
-                  <th className="py-2 pr-3 font-medium">Broken Link</th>
-                  <th className="py-2 pr-3 font-medium">สถานะ</th>
-                  <th className="py-2 pr-3 text-right font-medium">หน้าที่ลิงก์มา</th>
-                  <th className="py-2 pr-3 font-medium">{tab === "open" ? "พบครั้งแรก" : "แก้เมื่อ"}</th>
-                  <th className="py-2 font-medium">เคยใช้ได้ล่าสุด</th>
+                  <th className="py-2 pr-3 font-medium"><HeadHelp help={H.link} align="start">Broken Link</HeadHelp></th>
+                  <th className="py-2 pr-3 font-medium"><HeadHelp help={H.status} align="start">สถานะ</HeadHelp></th>
+                  <th className="py-2 pr-3 text-right font-medium"><HeadHelp help={H.inlinks} align="end">หน้าที่ลิงก์มา</HeadHelp></th>
+                  <th className="py-2 pr-3 font-medium"><HeadHelp help={tab === "open" ? H.firstSeen : H.resolved} align="start">{tab === "open" ? "พบครั้งแรก" : "แก้เมื่อ"}</HeadHelp></th>
+                  <th className="py-2 font-medium"><HeadHelp help={H.lastOk} align="end">เคยใช้ได้ล่าสุด</HeadHelp></th>
                 </tr>
               </thead>
               <tbody>

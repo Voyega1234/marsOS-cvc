@@ -11,7 +11,11 @@ import type { LinksOverviewResponse, LinksOverviewRow } from "@/lib/website-moni
 import { AuditStorageNotice, BAND_TONE, Delta, ScrollTable, fmtNum } from "./audit/audit-shared";
 import { API, LoadError, LoadingBlock, fmtDateTime, selectCls, useApiData } from "./shared";
 import AuditNotifyButton from "./AuditNotifyButton";
+import { WM_HELP } from "./column-help";
+import { HeadHelp } from "./HeadHelp";
 import ScanProgress from "./ScanProgress";
+
+const H = WM_HELP.overview;
 
 type Row = LinksOverviewRow & Partial<AuditOverviewFields>;
 type SortKey = "health-asc" | "health-desc" | "errors" | "name";
@@ -118,18 +122,18 @@ export default function LinksOverviewClient() {
                 <table className="tbl">
                   <thead>
                     <tr>
-                      <th>เว็บไซต์</th>
-                      <th>Health score</th>
-                      <th>Audit ล่าสุด</th>
-                      <th>สถานะสแกน</th>
-                      <th className="num">URLs</th>
-                      <th className="num">URLs ที่มี error</th>
-                      <th className="num">Errors</th>
-                      <th className="num">Warnings</th>
-                      <th className="num">Notices</th>
-                      <th className="num">ใหม่</th>
-                      <th className="num">ลิงก์เสีย</th>
-                      <th>ตารางสแกน</th>
+                      <th><HeadHelp help={H.site} align="start">เว็บไซต์</HeadHelp></th>
+                      <th><HeadHelp help={H.health} align="start">Health score</HeadHelp></th>
+                      <th><HeadHelp help={H.lastAudit} align="start">Audit ล่าสุด</HeadHelp></th>
+                      <th><HeadHelp help={H.scanStatus} align="start">สถานะสแกน</HeadHelp></th>
+                      <th className="num"><HeadHelp help={H.urls} align="end">URLs</HeadHelp></th>
+                      <th className="num"><HeadHelp help={H.urlsWithErrors} align="end">URLs ที่มี error</HeadHelp></th>
+                      <th className="num"><HeadHelp help={H.errors} align="end">Errors</HeadHelp></th>
+                      <th className="num"><HeadHelp help={H.warnings} align="end">Warnings</HeadHelp></th>
+                      <th className="num"><HeadHelp help={H.notices} align="end">Notices</HeadHelp></th>
+                      <th className="num"><HeadHelp help={H.newIssues} align="end">ใหม่</HeadHelp></th>
+                      <th className="num"><HeadHelp help={H.broken} align="end">ลิงก์เสีย</HeadHelp></th>
+                      <th><HeadHelp help={H.schedule} align="start">ตารางสแกน</HeadHelp></th>
                     </tr>
                   </thead>
                   <tbody>

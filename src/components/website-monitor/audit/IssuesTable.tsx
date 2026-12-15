@@ -9,6 +9,8 @@ import {
   ISSUE_TABS, ISSUE_TAB_LABEL, brokenOfTab, brokenRoundStart, missingTotal, rowsOfTab, tabCount, type IssueTab,
 } from "@/lib/website-monitor/links/issue-tabs";
 import type { LinksMonitorResponse } from "@/lib/website-monitor/links/types";
+import { WM_HELP } from "../column-help";
+import { HeadHelp } from "../HeadHelp";
 import { API, useApiData } from "../shared";
 import { LevelDot, Delta, ScrollTable, fmtNum, scanIdParam } from "./audit-shared";
 import BrokenLinksList from "./BrokenLinksList";
@@ -21,6 +23,15 @@ const COUNT_HEAD: Record<Exclude<IssueTab, "all">, string> = {
   new: "ใหม่ในรอบนี้",
   existing: "ค้างจากรอบก่อน",
   fixed: "แก้แล้วในรอบนี้",
+};
+
+const H = WM_HELP.issues;
+
+/** Help text of that single count column. */
+const COUNT_HELP: Record<Exclude<IssueTab, "all">, string> = {
+  new: H.countNew,
+  existing: H.countExisting,
+  fixed: H.countFixed,
 };
 
 const EMPTY_TITLE: Record<IssueTab, string> = {
@@ -176,18 +187,18 @@ export default function IssuesTable({ monitorId, rules, scanId = null, openRule:
             <thead>
               <tr>
                 <th className="w-8" aria-label="ระดับ" />
-                <th>Issue</th>
+                <th><HeadHelp help={H.issue} align="start">Issue</HeadHelp></th>
                 {wide ? (
                   <>
-                    <th className="num">Crawled</th>
-                    <th className="num">Change</th>
-                    <th className="num">Added</th>
-                    <th className="num">New</th>
-                    <th className="num">Removed</th>
-                    <th className="num">Missing</th>
+                    <th className="num"><HeadHelp help={H.crawled} align="end">Crawled</HeadHelp></th>
+                    <th className="num"><HeadHelp help={H.change} align="end">Change</HeadHelp></th>
+                    <th className="num"><HeadHelp help={H.added} align="end">Added</HeadHelp></th>
+                    <th className="num"><HeadHelp help={H.fresh} align="end">New</HeadHelp></th>
+                    <th className="num"><HeadHelp help={H.removed} align="end">Removed</HeadHelp></th>
+                    <th className="num"><HeadHelp help={H.missing} align="end">Missing</HeadHelp></th>
                   </>
                 ) : (
-                  <th className="num">{COUNT_HEAD[tab]}</th>
+                  <th className="num"><HeadHelp help={COUNT_HELP[tab]} align="end">{COUNT_HEAD[tab]}</HeadHelp></th>
                 )}
               </tr>
             </thead>

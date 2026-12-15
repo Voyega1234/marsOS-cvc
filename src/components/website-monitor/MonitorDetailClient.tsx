@@ -303,11 +303,9 @@ export default function MonitorDetailClient({ id }: { id: string }) {
               </>
             )}
           </Panel>
-          <Panel
-            title="Next maintenance"
-            actions={<Link href="/website-monitor/settings" className={buttonVariants({ variant: "outline", size: "sm" })}>ตั้งค่า</Link>}
-          >
-            {nextMaintenance ? (
+          {/* The Settings panel that adds a window is gone (not used); a window saved earlier is still shown here. */}
+          {nextMaintenance ? (
+            <Panel title="Next maintenance">
               <dl className="mt-3 grid gap-2 text-sm">
                 <Row label="Title" value={nextMaintenance.title} />
                 <Row label="Starts" value={fmtDateTime(nextMaintenance.startsAt)} />
@@ -315,10 +313,8 @@ export default function MonitorDetailClient({ id }: { id: string }) {
                 <Row label="Scope" value={nextMaintenance.monitorId ? "This monitor" : "All monitors"} />
                 {maintenanceRunning ? <Row label="Status" value={<Chip tone="warn">In progress</Chip>} /> : null}
               </dl>
-            ) : (
-              <p className="mt-3 text-sm text-gray-500">ยังไม่มี maintenance ที่ตั้งไว้</p>
-            )}
-          </Panel>
+            </Panel>
+          ) : null}
         </div>
       </div>
 
