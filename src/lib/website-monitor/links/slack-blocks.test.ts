@@ -1,36 +1,31 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { SlackBlock } from "../slack";
-import { MAX_HEALTH_HISTORY } from "./audit-model";
-import type { AuditMessageHealth, AuditMessageInput, AuditMessageRule, AuditWeekReport } from "./audit-model";
+import type { AuditMessageInput, AuditMessageRule, AuditWeekReport } from "./audit-model";
 import { AUDIT_RULES, AUDIT_RULE_BY_ID } from "./audit-types";
 import { auditCauseOf } from "./audit-cause";
-import { MAX_URLS_PER_RULE } from "./audit-message";
-import { healthHistoryPoints, isHealthy } from "./audit-report";
 import { brokenAdvice, brokenCause } from "./labels";
 import { auditBlockTiers, brokenLinksBlockTiers } from "./slack-blocks";
-import type { BrokenLinksReport, MessageTarget } from "./message";
+import { esc, type BrokenLinksReport, type MessageTarget } from "./message";
 
 const monitor = { id: "m1", name: "Shop <A&B>", url: "https://example.com" };
 const SINCE = new Date("2026-12-06T18:30:00Z");
 
-const CAPTION = {
-  fresh: "ปัญหาใหม่",
-  open: "ปัญหาเดิม",
-  fixed: "ปัญหาที่ได้รับการแก้ไขแล้ว",
-  matrix: "ปัญหาทั้งหมด แยกตามประเภทปัญหา",
-  broken: "Broken Links (ต้องแก้ที่หน้าไหน)",
-  watch: "ข้อควรระวัง",
-};
-const HEADINGS = ["*1. ปัญหาทั้งหมด*", "*2. ปัญหาใหม่*", "*3. ปัญหาเดิม*", "*4. ปัญหาที่ได้รับการแก้ไขแล้ว*"];
 const APP = "https://mars.example.com";
 const REPORT = `${APP}/website-monitor/links/m1`;
-const tab = (name: string) => `<${REPORT}?issues=${name}|เปิดดูใน Mars>`;
 const SINCE_LINE = "ปัญหาใหม่ / ปัญหาเดิม / แก้แล้ว = เทียบกับการสแกนวันที่ 2026-12-07";
-const MATRIX_HEADER = ["ปัญหา", "ระดับ", "ทั้งหมด", "ใหม่", "เดิม", "แก้แล้ว", "สาเหตุ", "แนะนำให้ทำ"];
 const BROKEN_HEADER = ["Broken Link", "สถานะ", "อยู่ในหน้า", "ใหม่", "สาเหตุ", "แนะนำให้ทำ"];
-const WATCH_HEADER = ["ข้อควรระวัง", "ระดับ", "จำนวน URL", "ใหม่", "สาเหตุ", "แนะนำให้ทำ", "URL ที่พบ"];
-const VERDICT_HEALTHY = ":white_check_mark: *เว็บปกติ ไม่มีปัญหาที่ต้องแก้*";
+const AUDIT_HEADER = ["กลุ่ม", "ปัญหา / ลิงก์", "ระดับ / จำนวน", "URL ที่พบ / อยู่ในหน้า"];
+const AUDIT_CAPTION = "Broken Links และปัญหาแยกตามประเภทปัญหา";
+const GROUP = { broken: "Broken Links", fresh: "ปัญหาใหม่", open: "ปัญหาเดิม", fixed: "ปัญหาที่ได้รับการแก้ไขแล้ว", all: "ปัญหาทั้งหมด" };
+const GROUP_ORDER = [GROUP.broken, GROUP.fresh, GROUP.open, GROUP.fixed, GROUP.all];
+const HEALTHY_LINE = ":white_check_mark: *เว็บปกติ ไม่มีปัญหาที่ต้องแก้*";
+const NO_ROWS_TEXT = "ไม่พบ Broken Links และไม่พบปัญหา";
+const SEE_BROKEN = "ดูแถวกลุ่ม Broken Links";
+const TAG_MARKS = ["<@", "<!subteam", "<!channel", "<!here", "<!everyone"];
+const AUDIT_TAG_MARKS = [...TAG_MARKS, "@channel", "@here"];
+const WATCH_TITLE = "*ข้อควรระวัง: สาเหตุและแนะนำให้ทำ*";
+const FORBIDDEN_BLOCKS = ["layout", "card", "data_visualization", "divider", "image", "actions"];
 
 function rule(over: Partial<AuditMessageRule> = {}): AuditMessageRule {
   return {
@@ -73,10 +68,7 @@ function week(over: Partial<AuditWeekReport> = {}): AuditWeekReport {
 
 const emptyWeek = (since: Date | null = SINCE): AuditWeekReport => ({ since, open: [], fixed: [], fresh: [], gone: 0 });
 
-/**
- * Nothing to fix. To watch: description_missing 7 (2 new + 5 already there, warning) and redirect_3xx 4 (notice);
- * 2 new, 2 fixed.
- */
+/** Nothing to fix: warnings and notices only. */
 function healthyWeek(over: Partial<AuditWeekReport> = {}): AuditWeekReport {
   return {
     since: SINCE,
@@ -89,12 +81,6 @@ function healthyWeek(over: Partial<AuditWeekReport> = {}): AuditWeekReport {
     gone: 0,
     ...over,
   };
-}
-
-const round = (iso: string, score: number) => ({ at: new Date(iso), score });
-
-function health(over: Partial<AuditMessageHealth> = {}): AuditMessageHealth {
-  return { pages: 480, pagesAdded: 12, pagesRemoved: 3, maxDepth: 6, avgTtfbMs: 1234, history: [], ...over };
 }
 
 function input(over: Partial<AuditMessageInput> = {}): AuditMessageInput {
@@ -119,6 +105,16 @@ function healthyInput(over: Partial<AuditMessageInput> = {}): AuditMessageInput 
   return input({ errors: 0, previousErrors: 0, warnings: 9, notices: 4, broken: null, week: healthyWeek(), ...over });
 }
 
+/** A site with nothing at all to list: no broken link, an empty week. */
+function emptyInput(over: Partial<AuditMessageInput> = {}): AuditMessageInput {
+  return input({ errors: 0, warnings: 0, notices: 0, broken: null, week: emptyWeek(), ...over });
+}
+
+/** Every URL of every row is loaded: one rule open with its 3 URLs, one broken link with its one page. */
+function quietInput(over: Partial<AuditMessageInput> = {}): AuditMessageInput {
+  return input({ week: week({ open: [rule()], fixed: [], fresh: [] }), ...over });
+}
+
 const long = (i: number) => `https://example.com/${"x".repeat(120)}-${i}`;
 /** A URL of exactly 390 characters, different for every k. */
 const u390 = (k: number) => (`https://example.com/${String(k).padStart(5, "0")}` + "y".repeat(400)).slice(0, 390);
@@ -131,11 +127,7 @@ function tables(blocks: SlackBlock[], type: "data_table" | "table"): SlackBlock[
   return find(blocks, type).map((b) => b.rows as SlackBlock[][]);
 }
 
-function tableByCaption(blocks: SlackBlock[], caption: string): SlackBlock[][] | null {
-  const b = find(blocks, "data_table").find((x) => x.caption === caption);
-  return b ? (b.rows as SlackBlock[][]) : null;
-}
-
+/** Characters of a cell, measured like the code does: the text, plus the URL of a link. */
 function cellChars(c: SlackBlock): number {
   if (c.type === "rich_text") {
     let n = 0;
@@ -176,35 +168,10 @@ function checkTable(rows: SlackBlock[][], legacy: boolean): void {
   }
 }
 
-function checkDataTableBlocks(blocks: SlackBlock[]): void {
-  for (const b of find(blocks, "data_table")) {
-    assert.equal(typeof b.caption, "string");
-    assert.ok(String(b.caption).length > 0);
-    assert.equal(typeof b.page_size, "number");
-    checkTable(b.rows as SlackBlock[][], false);
-  }
-}
-
-/** The text of every section that has a text, joined. */
-function mrkdwn(blocks: SlackBlock[]): string {
-  return blocks
-    .filter((b) => b.type === "section" && b.text)
-    .map((b) => (b.text as { text: string }).text)
-    .join("\n");
-}
-
-function sectionTexts(blocks: SlackBlock[]): string[] {
-  return blocks.filter((b) => b.type === "section" && b.text).map((b) => (b.text as { text: string }).text);
-}
-
-function fieldsOf(blocks: SlackBlock[]): string[] {
-  const s = blocks.find((b) => b.type === "section" && b.fields);
-  return ((s?.fields as { text: string }[] | undefined) ?? []).map((f) => f.text);
-}
-
-/** The fields of every fields section, one list per section. */
-function fieldSections(blocks: SlackBlock[]): string[][] {
-  return blocks.filter((b) => b.type === "section" && b.fields).map((b) => (b.fields as { text: string }[]).map((f) => f.text));
+function contextTexts(blocks: SlackBlock[]): string[] {
+  const last = blocks[blocks.length - 1];
+  assert.equal(last.type, "context");
+  return (last.elements as { text: string }[]).map((e) => e.text);
 }
 
 type Layout = {
@@ -214,1480 +181,987 @@ type Layout = {
   fallback: SlackBlock[];
 };
 const layoutOf = (blocks: SlackBlock[]) => find(blocks, "layout")[0] as unknown as Layout;
-/** [label, value] of every card, row by row. */
-const cardsOf = (l: Layout) => l.rows.map((r) => r.items.map((i) => [i.block.subtitle.text, i.block.title.text]));
-
-/** The verdict: the section right under the header. */
-function verdictOf(blocks: SlackBlock[]): string {
-  assert.equal(blocks[0].type, "header");
-  assert.equal(blocks[1].type, "section");
-  return (blocks[1].text as { text: string }).text;
-}
-
-function contextTexts(blocks: SlackBlock[]): string[] {
-  const last = blocks[blocks.length - 1];
-  assert.equal(last.type, "context");
-  return (last.elements as { text: string }[]).map((e) => e.text);
-}
-
-function assertHeadingsInOrder(text: string): void {
-  let from = -1;
-  for (const h of HEADINGS) {
-    const at = text.indexOf(h);
-    assert.ok(at > from, `heading missing or out of order: ${h}`);
-    from = at;
-  }
-}
-
-function assertNoNumberedHeading(text: string): void {
-  for (const h of HEADINGS) assert.ok(!text.includes(h), `numbered heading in the short update: ${h}`);
-  assert.ok(!/\*\d\. /.test(text), text);
-}
-
-type Chart = {
-  type: string;
-  series?: { name: string; data: { label: string; value: number }[] }[];
-  axis_config?: { categories: string[]; y_label?: string };
-  segments?: { label: string; value: number }[];
-};
-function charts(blocks: SlackBlock[]): { title: string; chart: Chart }[] {
-  return find(blocks, "data_visualization") as unknown as { title: string; chart: Chart }[];
-}
 
 const elementsOf = (cell: SlackBlock) => (cell.elements as { elements: { type: string; url?: string; text: string }[] }[])[0].elements;
 const all = (tiers: SlackBlock[][]) => JSON.stringify(tiers);
 
-// ---------- site audit: structure ----------
+// ---------- helpers of the site audit tests ----------
 
-test("both builders return three tiers when no cell has more than 3 URLs; no tier has more than 50 blocks", () => {
-  for (const tiers of [
-    auditBlockTiers(input(), APP),
-    auditBlockTiers(healthyInput(), APP),
-    brokenLinksBlockTiers(report([target()]), APP),
-  ]) {
-    assert.equal(tiers.length, 3);
-    for (const t of tiers) assert.ok(t.length <= 50);
-  }
-});
+/** The text of a cell: the text of a plain cell, the text of every element of a rich text cell. */
+function cellText(c: SlackBlock): string {
+  if (c.type === "rich_text") return elementsOf(c).map((e) => e.text).join("");
+  return String(c.text);
+}
 
-test("audit tier 1: header, verdict, SEO Health cards with fallback, bar and pie chart, tables, context", () => {
-  const [t1] = auditBlockTiers(input(), APP);
-  assert.deepEqual(
-    t1.map((b) => b.type),
-    [
-      "header", "section", "layout",
-      "divider", "section", "data_visualization", "data_visualization", "data_table", "data_table",
-      "divider", "section", "data_table",
-      "divider", "section", "data_table",
-      "divider", "section", "data_table",
-      "context",
-    ],
+/** The data rows (without the header) of the one data table of a tier. */
+function auditRows(tier: SlackBlock[]): SlackBlock[][] {
+  const dts = tables(tier, "data_table");
+  assert.equal(dts.length, 1, "exactly one data table");
+  return dts[0].slice(1);
+}
+
+/** The data rows of the legacy table of a tier. */
+function legacyRows(tier: SlackBlock[]): SlackBlock[][] {
+  const ts = tables(tier, "table");
+  assert.equal(ts.length, 1, "exactly one legacy table");
+  return ts[0].slice(1);
+}
+
+const inGroup = (rows: SlackBlock[][], group: string) => rows.filter((r) => cellText(r[0]) === group);
+const groupsOf = (rows: SlackBlock[][]) => rows.map((r) => cellText(r[0])).filter((g, i, a) => i === 0 || a[i - 1] !== g);
+const linkUrls = (cell: SlackBlock) => elementsOf(cell).filter((e) => e.type === "link").map((e) => e.url);
+/** The summary section of an audit tier (the third block): line 1 in words, line 2 the five totals. */
+const summaryOf = (tier: SlackBlock[]) => (tier[2].text as { text: string }).text;
+const leadOf = (tier: SlackBlock[]) => summaryOf(tier).split("\n")[0];
+const totalsOf = (tier: SlackBlock[]) => summaryOf(tier).split("\n")[1];
+/** The texts of the about line (the second block). */
+const aboutOf = (tier: SlackBlock[]) => (tier[1].elements as { text: string }[]).map((e) => e.text);
+/** The notes under the table: the elements of the second context block; none when there is no such block. */
+function notesOf(tier: SlackBlock[]): string[] {
+  const ctx = find(tier, "context");
+  return ctx.length > 1 ? (ctx[1].elements as { text: string }[]).map((e) => e.text) : [];
+}
+/** The text of the details section (causes and what to do), null when the tier has none. */
+function detailsOf(tier: SlackBlock[]): string | null {
+  const texts = tier.filter((b) => b.type === "section").map((b) => String((b.text as { text: string }).text));
+  return texts.find((x) => x.startsWith("*สาเหตุและแนะนำให้ทำ*") || x.startsWith(WATCH_TITLE)) ?? null;
+}
+const bulletsOf = (text: string | null): string[] => (text ? text.split("\n").filter((l) => l.startsWith("• ")) : []);
+/** The text of the report-link section (the last block), null when the tier has none. */
+function reportLinkOf(tier: SlackBlock[]): string | null {
+  const last = tier[tier.length - 1];
+  const text = last.type === "section" ? String((last.text as { text: string }).text) : "";
+  return text.startsWith("→ ") ? text : null;
+}
+/** The bullet of one kind of broken link in the details section. */
+function brokenBullet(status: string, n: number, httpStatus: number | null, error: string | null): string {
+  return `• *Broken Links ${esc(status)}* (${n} ลิงก์): ${esc(brokenCause(httpStatus, error))} *แนะนำให้ทำ:* ${esc(brokenAdvice(httpStatus, error))}`;
+}
+/** The bullet of one rule that is open now in the details section. */
+function ruleBullet(id: string, level: string, now: number): string {
+  const def = AUDIT_RULE_BY_ID[id];
+  return `• *${esc(def.title)}* (${level} · ${now.toLocaleString("en-US")} URL): ${esc(auditCauseOf(id) ?? "")} *แนะนำให้ทำ:* ${esc(def.fix ?? "")}`;
+}
+const tab = (name?: string) => (name ? `${REPORT}?issues=${name}` : REPORT);
+
+/** Every kind of site the audit message is built for, with and without an app URL. */
+function everyKind(): SlackBlock[][][] {
+  const kinds = [input(), healthyInput(), emptyInput(), input({ week: emptyWeek(null), broken: null }), input({ truncated: true, week: week({ gone: 4 }) })];
+  return kinds.flatMap((k) => [auditBlockTiers(k, APP), auditBlockTiers(k, null)]);
+}
+
+/** Every rule of the audit open once, with no broken link: far more bullets than the details section can list. */
+function allRulesInput(over: Partial<AuditMessageInput> = {}): AuditMessageInput {
+  const rules = AUDIT_RULES.map((def) => rule({ rule: def.id, level: def.level, count: 1, urls: ["https://example.com/a"] }));
+  return input({ broken: null, week: week({ open: rules, fixed: [], fresh: [] }), ...over });
+}
+
+/** 120 broken links with 40 source pages each; 43 rules in open with 900 URLs each, 20 in fresh, 25 in fixed. */
+function heavyInput(): AuditMessageInput {
+  const levels = ["error", "warning", "notice"] as const;
+  const rules = (part: string, n: number, base: number) =>
+    Array.from({ length: n }, (_, i) =>
+      rule({ rule: `${part}_rule_${i}`, level: levels[i % 3], count: 2000 - i, urls: Array.from({ length: 100 }, (_, k) => u390(base + i * 100 + k)) }),
+    );
+  const targets = Array.from({ length: 120 }, (_, i) =>
+    target({
+      url: long(i),
+      inlinkCount: 900 - i,
+      sources: Array.from({ length: 40 }, (_, k) => ({ url: u390(50000 + i * 40 + k), anchor: "a", area: "content" })),
+    }),
   );
-  assert.equal((t1[0].text as { text: string }).text, "SITE AUDIT · Shop <A&B>");
-  const layout = layoutOf(t1);
-  assert.equal(t1[2], layout as unknown as SlackBlock);
-  assert.deepEqual(layout.rows.map((r) => r.items.length), [2, 3, 3]);
-  assert.equal(layout.label, "SEO Health");
-  assert.equal(layout.is_label_visible, true);
-  assert.equal(layout.fallback.length, 1);
-  assert.equal(layout.fallback[0].type, "section");
-  const first = layout.rows[0].items[0].block;
-  assert.equal(first.type, "card");
-  assert.equal(first.title.text, "87 / 100 · Good (ขึ้น 2)");
-  assert.equal(first.subtitle.text, "Health score");
-  const parts = layout.rows[2].items.map((i) => i.block.subtitle.text);
-  assert.deepEqual(parts, ["ปัญหาใหม่", "แก้แล้ว", "Broken Links"]);
-  const values = layout.rows[2].items.map((i) => i.block.title.text);
-  assert.deepEqual(values, ["6", "2", "1"]);
-});
+  return input({
+    week: week({ open: rules("open", 43, 0), fresh: rules("fresh", 20, 10000), fixed: rules("fixed", 25, 20000), gone: 9 }),
+    broken: report(targets),
+    truncated: true,
+  });
+}
 
-test("tier 1 has at most two charts, one bar and one pie; tiers 2 and 3 have no layout and no chart", () => {
-  const tiers = auditBlockTiers(input(), null);
-  const c = charts(tiers[0]);
-  assert.equal(c.length, 2);
-  assert.deepEqual(c.map((x) => x.chart.type).sort(), ["bar", "pie"]);
-  for (const t of [tiers[1], tiers[2]]) {
-    const json = JSON.stringify(t);
-    for (const bad of ["layout", "data_visualization", "card"]) assert.ok(!json.includes(`"type":"${bad}"`), bad);
+// ---------- site audit: shape of the message ----------
+
+const BLOCKS_WITH_PROBLEMS = ["header", "context", "section", "data_table", "context", "section", "section"];
+
+test("audit: a site with problems and a gone note has 7 blocks in every tier, in the new order", () => {
+  const tiers = auditBlockTiers(input({ week: week({ gone: 4 }) }), APP);
+  assert.equal(tiers.length, 2);
+  assert.deepEqual(tiers[0].map((b) => b.type), BLOCKS_WITH_PROBLEMS);
+  assert.deepEqual(tiers[1].map((b) => b.type), ["header", "context", "section", "table", "context", "section", "section"]);
+  for (const t of tiers) {
+    assert.ok(notesOf(t)[0].startsWith("อีก 4 รายการหายไป"));
+    assert.ok(detailsOf(t) !== null);
+    assert.equal(reportLinkOf(t), `→ <${REPORT}|เปิดรายงานใน Mars>`);
   }
 });
 
-test("the first block of every tier is a header", () => {
-  for (const t of [...auditBlockTiers(input(), null), ...auditBlockTiers(healthyInput(), null)]) assert.equal(t[0].type, "header");
+test("audit: a healthy site with warnings and no notes has no notes block", () => {
+  const quiet = healthyInput({ week: healthyWeek({ open: [rule({ rule: "redirect_3xx", level: "notice", count: 1, urls: ["https://example.com/r"] })], fixed: [], fresh: [] }) });
+  const tiers = auditBlockTiers(quiet, APP);
+  assert.equal(tiers.length, 2);
+  assert.deepEqual(tiers[0].map((b) => b.type), ["header", "context", "section", "data_table", "section", "section"]);
+  assert.deepEqual(tiers[1].map((b) => b.type), ["header", "context", "section", "table", "section", "section"]);
+  for (const t of tiers) {
+    assert.equal(find(t, "context").length, 1);
+    assert.deepEqual(notesOf(t), []);
+    assert.ok(leadOf(t).includes("Warning 9 · Notice 4"), leadOf(t));
+    assert.ok(detailsOf(t)!.startsWith(WATCH_TITLE));
+  }
 });
 
-test("no tier of the site audit tags anyone", () => {
-  for (const tiers of [
-    auditBlockTiers(input(), APP),
-    auditBlockTiers(input({ week: emptyWeek(null), broken: null }), null),
-    auditBlockTiers(input({ health: health({ history: [round("2026-12-01T03:00:00Z", 80), round("2026-12-08T03:00:00Z", 87)] }) }), APP),
-    auditBlockTiers(healthyInput(), APP),
-    auditBlockTiers(healthyInput({ week: emptyWeek(null), warnings: 0, notices: 0 }), null),
-  ]) {
+test("audit: an empty audit is one tier of header, about line, summary, the nothing-found text and the report link", () => {
+  const tiers = auditBlockTiers(emptyInput(), APP);
+  assert.equal(tiers.length, 1);
+  assert.deepEqual(tiers[0].map((b) => b.type), ["header", "context", "section", "section", "section"]);
+  assert.equal((tiers[0][3].text as { text: string }).text, NO_ROWS_TEXT);
+  assert.equal(reportLinkOf(tiers[0]), `→ <${REPORT}|เปิดรายงานใน Mars>`);
+  assert.equal(detailsOf(tiers[0]), null);
+  // Without an app URL there is no report link either.
+  const bare = auditBlockTiers(emptyInput(), null);
+  assert.equal(bare.length, 1);
+  assert.deepEqual(bare[0].map((b) => b.type), ["header", "context", "section", "section"]);
+});
+
+test("audit: without an app URL there is no report-link section and the names are bold", () => {
+  for (const app of [null, ""]) {
+    const tiers = auditBlockTiers(input(), app);
+    for (const t of tiers) {
+      assert.equal(reportLinkOf(t), null);
+      assert.ok(!all([t]).includes("เปิดรายงานใน Mars"));
+      assert.ok(!all([t]).includes("?issues="));
+      assert.ok(totalsOf(t).startsWith("*Broken Links* 1 · *ปัญหาใหม่* 6"), totalsOf(t));
+    }
+    // header, about, summary, table, notes (the hidden-URLs note has no link), details.
+    assert.deepEqual(tiers[0].map((b) => b.type), ["header", "context", "section", "data_table", "context", "section"]);
+  }
+});
+
+test("audit: every tier has the same header, about line, summary, details and report link", () => {
+  const urls = Array.from({ length: 8 }, (_, i) => `https://example.com/page-${i}`);
+  const tiers = auditBlockTiers(input({ week: week({ open: [rule({ count: 8, urls })] }) }), APP);
+  assert.equal(tiers.length, 3);
+  const detail = (t: SlackBlock[]) => t.find((b) => b.type === "section" && String((b.text as { text: string }).text).startsWith("*สาเหตุ"));
+  for (const t of tiers) {
+    for (const i of [0, 1, 2]) assert.deepEqual(t[i], tiers[0][i]);
+    assert.deepEqual(detail(t), detail(tiers[0]));
+    assert.deepEqual(t[t.length - 1], tiers[0][tiers[0].length - 1]);
+    assert.ok(t.length <= 50);
+  }
+});
+
+test("audit: exactly one table per tier and no layout, card, chart, divider, image or actions block", () => {
+  for (const tiers of [...everyKind(), auditBlockTiers(heavyInput(), APP), auditBlockTiers(allRulesInput(), APP)]) {
     const json = all(tiers);
-    assert.ok(!json.includes("<@"));
+    for (const bad of FORBIDDEN_BLOCKS) assert.ok(!json.includes(`"type":"${bad}"`), bad);
+    assert.ok(!json.includes('"fields"'));
+    const noRows = tiers.length === 1 && tiers[0].every((b) => b.type !== "data_table" && b.type !== "table");
+    for (const t of tiers) {
+      assert.equal(find(t, "data_table").length + find(t, "table").length, noRows ? 0 : 1);
+      assert.deepEqual(t.slice(0, 3).map((b) => b.type), ["header", "context", "section"]);
+      assert.equal(t.filter((b) => b.type === "header").length, 1);
+    }
+  }
+});
+
+test("audit: a site with problems has the data table in the first tiers and the legacy table in the last tier", () => {
+  const tiers = auditBlockTiers(input(), APP);
+  for (const t of tiers.slice(0, -1)) {
+    assert.equal(find(t, "data_table").length, 1);
+    assert.equal(find(t, "table").length, 0);
+  }
+  const last = tiers[tiers.length - 1];
+  assert.equal(find(last, "data_table").length, 0);
+  assert.equal(tables(last, "table").length, 1);
+});
+
+test("audit: the header is plain text SITE AUDIT with the name of the monitor", () => {
+  for (const tiers of everyKind()) {
+    for (const t of tiers) {
+      assert.equal(t[0].type, "header");
+      assert.deepEqual(t[0].text, { type: "plain_text", text: "SITE AUDIT · Shop <A&B>", emoji: true });
+    }
+  }
+});
+
+test("audit: the message never tags anyone", () => {
+  for (const tiers of [...everyKind(), auditBlockTiers(heavyInput(), APP), auditBlockTiers(allRulesInput(), APP), auditBlockTiers(allRulesInput(), null)]) {
+    const json = all(tiers);
+    for (const mark of AUDIT_TAG_MARKS) assert.ok(!json.includes(mark), mark);
     assert.ok(!json.includes("<!"));
   }
 });
 
-test("every tier has the four numbered headings in order", () => {
-  for (const o of [{}, { week: emptyWeek(), broken: null }, { week: emptyWeek(null), broken: null }]) {
-    assert.equal(isHealthy(input(o)), false);
-    for (const t of auditBlockTiers(input(o), null)) assertHeadingsInOrder(mrkdwn(t));
-    for (const t of auditBlockTiers(input(o), APP)) assertHeadingsInOrder(mrkdwn(t));
-  }
-});
+// ---------- site audit: the about line ----------
 
-test("headings: 1 all problems, 2 new, 3 already there, 4 fixed, each with the link to its tab of the report", () => {
-  for (const t of auditBlockTiers(input(), `${APP}/`)) {
-    const text = mrkdwn(t);
-    assertHeadingsInOrder(text);
-    assert.ok(text.includes(`*1. ปัญหาทั้งหมด* · 60 รายการ · ${tab("all")}\nErrors 12 (20%) · Warnings 40 (67%) · Notices 8 (13%)`), text);
-    assert.ok(text.includes(`*2. ปัญหาใหม่* · 6 รายการ · ${tab("new")}\nErrors 1 · Warnings 5 · Notices 0`), text);
-    assert.ok(text.includes(`*3. ปัญหาเดิม* · 7 รายการ · ${tab("existing")}\nErrors 3 · Warnings 0 · Notices 4`), text);
-    assert.ok(text.includes(`*4. ปัญหาที่ได้รับการแก้ไขแล้ว* · 2 รายการ · ${tab("fixed")}\nErrors 0 · Warnings 2 · Notices 0`), text);
-    // One link per heading, each tab once.
-    for (const name of ["all", "new", "existing", "fixed"]) assert.equal(text.split(`?issues=${name}|`).length - 1, 1, name);
-  }
-});
-
-test("headings: part 1 with no open problem keeps its tab link; an empty part has no link", () => {
-  const tiers = auditBlockTiers(input({ errors: 0, warnings: 0, notices: 0, week: week({ fixed: [] }) }), APP);
-  for (const t of tiers) {
-    const text = mrkdwn(t);
-    assert.ok(text.includes(`*1. ปัญหาทั้งหมด* · ${tab("all")}\nไม่พบปัญหาที่เปิดอยู่ตอนนี้`), text);
-    assert.ok(text.includes("*4. ปัญหาที่ได้รับการแก้ไขแล้ว*\nยังไม่มีปัญหาที่ถูกแก้"), text);
-    assert.ok(!text.includes("?issues=fixed"));
-  }
-});
-
-test("headings: no tab link without an app URL, in either variant", () => {
-  for (const tiers of [auditBlockTiers(input(), null), auditBlockTiers(healthyInput(), null), auditBlockTiers(input(), ""), auditBlockTiers(healthyInput(), "")]) {
-    const json = all(tiers);
-    assert.ok(!json.includes("?issues="));
-    assert.ok(!json.includes("เปิดดูใน Mars"));
-    assert.ok(!json.includes("เปิดรายงานใน Mars"));
-  }
-  const text = mrkdwn(auditBlockTiers(input(), null)[0]);
-  assert.ok(text.includes("*1. ปัญหาทั้งหมด* · 60 รายการ\nErrors 12 (20%) · Warnings 40 (67%) · Notices 8 (13%)"), text);
-});
-
-// ---------- verdict ----------
-
-test("verdict: the block under the header of every tier says how many problems must be fixed and how many broken links", () => {
-  const LINES = ":red_circle: *มีปัญหาที่ต้องแก้ 12 รายการ · Broken Links 1 ลิงก์*\nข้อควรระวัง: Warnings 40 · Notices 8";
-  for (const t of auditBlockTiers(input(), null)) assert.equal(verdictOf(t), LINES);
-  for (const t of auditBlockTiers(input(), "mars.example.com/")) assert.equal(verdictOf(t), `${LINES}\n<${REPORT}|เปิดรายงานใน Mars>`);
-});
-
-test("verdict: problems only, broken links only, and the Error rules open now when the error count is lower", () => {
-  const first = (o: Partial<AuditMessageInput>) => verdictOf(auditBlockTiers(input(o), null)[0]).split("\n")[0];
-  assert.equal(first({ broken: null }), ":red_circle: *มีปัญหาที่ต้องแก้ 12 รายการ*");
-  assert.equal(first({ errors: 0, week: emptyWeek() }), ":red_circle: *Broken Links 1 ลิงก์*");
-  // 1 new + 3 already there of the Error level.
-  assert.equal(first({ errors: 0 }), ":red_circle: *มีปัญหาที่ต้องแก้ 4 รายการ · Broken Links 1 ลิงก์*");
-  assert.equal(first({ errors: 1500, broken: report([target(), target({ url: "https://example.com/gone-2" })]) }), ":red_circle: *มีปัญหาที่ต้องแก้ 1,500 รายการ · Broken Links 2 ลิงก์*");
-});
-
-test("verdict of a site with nothing to fix: the check mark and what there is to watch, in every tier", () => {
-  const WATCH = `${VERDICT_HEALTHY}\nมีข้อควรระวัง 11 รายการ (Warnings 7 · Notices 4) ยังไม่ต้องแก้ทันที รายการอยู่ด้านล่าง`;
-  for (const t of auditBlockTiers(healthyInput(), null)) assert.equal(verdictOf(t), WATCH);
-  for (const t of auditBlockTiers(healthyInput(), APP)) assert.equal(verdictOf(t), `${WATCH}\n<${REPORT}|เปิดรายงานใน Mars>`);
-  const none = healthyInput({ week: emptyWeek(), warnings: 0, notices: 0 });
-  for (const t of auditBlockTiers(none, null)) assert.equal(verdictOf(t), `${VERDICT_HEALTHY}\nไม่มีข้อควรระวัง`);
-  for (const t of auditBlockTiers(none, APP)) assert.equal(verdictOf(t), `${VERDICT_HEALTHY}\nไม่มีข้อควรระวัง\n<${REPORT}|เปิดรายงานใน Mars>`);
-  for (const tiers of [auditBlockTiers(healthyInput(), APP), auditBlockTiers(none, APP)]) assert.ok(!all(tiers).includes(":red_circle:"));
-});
-
-// ---------- SEO Health ----------
-
-test("SEO Health: the label is shown; without health figures the cards are score, URLs, the levels and the changes", () => {
-  for (const o of [{}, { health: null }, { health: health({ pages: null, pagesAdded: null, pagesRemoved: null, maxDepth: null, avgTtfbMs: null }) }]) {
-    const layout = layoutOf(auditBlockTiers(input(o), null)[0]);
-    assert.equal(layout.label, "SEO Health");
-    assert.equal(layout.is_label_visible, true);
-    assert.deepEqual(cardsOf(layout), [
-      [["Health score", "87 / 100 · Good (ขึ้น 2)"], ["URL ทั้งหมด", "512"]],
-      [["Critical", "12 (เพิ่ม 3)"], ["Warnings", "40"], ["Notices", "8"]],
-      [["ปัญหาใหม่", "6"], ["แก้แล้ว", "2"], ["Broken Links", "1"]],
-    ]);
-  }
-});
-
-test("SEO Health: pages scanned, pages added and removed, depth and response time only when health carries them", () => {
-  const full = layoutOf(auditBlockTiers(input({ health: health() }), null)[0]);
-  assert.deepEqual(cardsOf(full), [
-    [["Health score", "87 / 100 · Good (ขึ้น 2)"], ["หน้าที่สแกน", "480"], ["URL ทั้งหมด", "512"]],
-    [["Critical", "12 (เพิ่ม 3)"], ["Warnings", "40"], ["Notices", "8"]],
-    [["ปัญหาใหม่", "6"], ["แก้แล้ว", "2"], ["Broken Links", "1"]],
-    [["หน้าเพิ่ม", "12"], ["หน้าที่หายไป", "3"], ["ความลึกสูงสุด", "6 คลิก"]],
-    [["เวลาตอบเฉลี่ย", "1,234 ms"]],
-  ]);
-  const some = layoutOf(auditBlockTiers(input({ health: health({ pages: null, pagesAdded: null, pagesRemoved: 0, avgTtfbMs: null }) }), null)[0]);
-  assert.deepEqual(cardsOf(some).slice(3), [[["หน้าที่หายไป", "0"], ["ความลึกสูงสุด", "6 คลิก"]]]);
-  assert.deepEqual(cardsOf(some)[0].map((c) => c[0]), ["Health score", "URL ทั้งหมด"]);
-  const json = all(auditBlockTiers(input({ health: health({ pages: null, pagesAdded: null, pagesRemoved: null, maxDepth: null, avgTtfbMs: null }) }), null));
-  for (const label of ["หน้าที่สแกน", "หน้าเพิ่ม", "หน้าที่หายไป", "ความลึกสูงสุด", "เวลาตอบเฉลี่ย"]) assert.ok(!json.includes(label), label);
-});
-
-test("SEO Health: never more than 5 rows of 3 cards; the fallback is the fields sections, each with at most 10 fields", () => {
-  for (const make of [input, healthyInput]) {
-    for (const h of [undefined, null, health(), health({ pages: null }), health({ maxDepth: null, avgTtfbMs: null })]) {
-      const tiers = auditBlockTiers(make({ health: h }), APP);
-      const layout = layoutOf(tiers[0]);
-      assert.equal(find(tiers[0], "layout").length, 1);
-      assert.equal(layout.label, "SEO Health");
-      assert.equal(layout.is_label_visible, true);
-      assert.ok(layout.label.length <= 150);
-      assert.ok(layout.rows.length >= 1 && layout.rows.length <= 5, `rows ${layout.rows.length}`);
-      for (const r of layout.rows) {
-        assert.ok(r.items.length >= 1 && r.items.length <= 3, `items ${r.items.length}`);
-        for (const it of r.items) {
-          assert.equal(it.block.type, "card");
-          assert.ok(it.block.title.text.length > 0 && it.block.title.text.length <= 150);
-          assert.ok(it.block.subtitle.text.length > 0 && it.block.subtitle.text.length <= 150);
-        }
-      }
-      // Every card is a field of the fallback, in the same order.
-      const cards = cardsOf(layout).flat().map(([label, value]) => `*${label}*\n${value}`);
-      assert.ok(layout.fallback.length >= 1);
-      for (const b of layout.fallback) assert.equal(b.type, "section");
-      for (const fields of fieldSections(layout.fallback)) assert.ok(fields.length >= 1 && fields.length <= 10, `fields ${fields.length}`);
-      assert.deepEqual(fieldSections(layout.fallback).flat(), cards);
-      // The tiers without cards show the same figures as fields.
-      for (const t of tiers.slice(1)) {
-        assert.deepEqual(fieldSections(t), fieldSections(layout.fallback));
-        assert.deepEqual(find(t, "layout"), []);
-      }
+test("about: one element with the site URL and the compare date", () => {
+  for (const tiers of [auditBlockTiers(input(), APP), auditBlockTiers(input(), null), auditBlockTiers(emptyInput(), APP)]) {
+    for (const t of tiers) {
+      assert.equal(t[1].type, "context");
+      assert.deepEqual(t[1].elements, [{ type: "mrkdwn", text: `https://example.com · ${SINCE_LINE}` }]);
     }
   }
-  // All 13 figures: two sections, 10 and 3.
-  const full = auditBlockTiers(input({ health: health() }), null);
-  assert.deepEqual(fieldSections(layoutOf(full[0]).fallback).map((f) => f.length), [10, 3]);
-  assert.deepEqual(fieldSections(full[1]).map((f) => f.length), [10, 3]);
-  assert.deepEqual(fieldSections(full[1])[1], ["*หน้าที่หายไป*\n3", "*ความลึกสูงสุด*\n6 คลิก", "*เวลาตอบเฉลี่ย*\n1,234 ms"]);
 });
 
-// ---------- charts ----------
-
-test("bar chart: title, categories, unique short series names, one point per category in category order", () => {
-  const bar = charts(auditBlockTiers(input(), null)[0]).find((c) => c.chart.type === "bar")!;
-  assert.equal(bar.title, "ปัญหาแยกตามสถานะ");
-  assert.ok(bar.title.length <= 50);
-  assert.deepEqual(bar.chart.axis_config?.categories, ["ใหม่", "เดิม", "แก้แล้ว"]);
-  const series = bar.chart.series!;
-  assert.deepEqual(series.map((s) => s.name), ["Errors", "Warnings", "Notices"]);
-  assert.equal(new Set(series.map((s) => s.name)).size, series.length);
-  for (const s of series) {
-    assert.ok(s.name.length <= 20);
-    assert.equal(s.data.length, 3);
-    assert.deepEqual(s.data.map((d) => d.label), bar.chart.axis_config!.categories);
+test("about: the first scan of a site says so instead of a compare date", () => {
+  for (const t of auditBlockTiers(input({ week: week({ since: null }) }), null)) {
+    assert.deepEqual(aboutOf(t), ["https://example.com · สแกนครั้งแรกของเว็บนี้ ทุกปัญหานับเป็นปัญหาใหม่"]);
   }
-  // new, already there, fixed
-  assert.deepEqual(series[0].data.map((d) => d.value), [1, 3, 0]);
-  assert.deepEqual(series[1].data.map((d) => d.value), [5, 0, 2]);
-  assert.deepEqual(series[2].data.map((d) => d.value), [0, 4, 0]);
+  assert.deepEqual(aboutOf(auditBlockTiers(emptyInput({ week: emptyWeek(null) }), null)[0]), ["https://example.com · สแกนครั้งแรกของเว็บนี้ ทุกปัญหานับเป็นปัญหาใหม่"]);
 });
 
-test("bar chart: a level that is zero in all three parts has no series; no bar chart when all parts are empty", () => {
-  const onlyErrors = auditBlockTiers(input({ week: week({ open: [rule()], fixed: [], fresh: [] }) }), null)[0];
-  const bar = charts(onlyErrors).find((c) => c.chart.type === "bar")!;
-  assert.deepEqual(bar.chart.series!.map((s) => s.name), ["Errors"]);
-  const none = auditBlockTiers(input({ week: emptyWeek(), broken: null }), null)[0];
-  assert.ok(!charts(none).some((c) => c.chart.type === "bar"));
-  for (const t of auditBlockTiers(input({ week: emptyWeek(), broken: null }), null)) assert.ok(find(t, "data_visualization").every((b) => (b.chart as Chart).type === "pie"));
+test("about: the site URL is escaped", () => {
+  const tiers = auditBlockTiers(quietInput({ monitor: { ...monitor, url: "https://example.com/?a=1&b=<2>" } }), null);
+  for (const t of tiers) assert.deepEqual(aboutOf(t), [`https://example.com/?a=1&amp;b=&lt;2&gt; · ${SINCE_LINE}`]);
 });
 
-test("pie chart needs at least two non-zero levels, has a segment for every value above zero, labels of at most 20 characters", () => {
-  const pies = (o: Partial<AuditMessageInput>) => charts(auditBlockTiers(input(o), null)[0]).filter((c) => c.chart.type === "pie");
-  assert.equal(pies({ errors: 5, warnings: 0, notices: 0 }).length, 0);
-  assert.equal(pies({ errors: 0, warnings: 0, notices: 0 }).length, 0);
-  const some = pies({ errors: 0, warnings: 3, notices: 2 });
-  assert.equal(some.length, 1);
-  assert.deepEqual(some[0].chart.segments!.map((s) => s.label), ["Warnings", "Notices"]);
-  const full = pies({})[0];
-  assert.equal(full.title, "สัดส่วนปัญหาที่เปิดอยู่");
-  assert.deepEqual(full.chart.segments, [
-    { label: "Errors", value: 12 },
-    { label: "Warnings", value: 40 },
-    { label: "Notices", value: 8 },
-  ]);
-  assert.ok(full.title.length <= 50);
-  for (const s of full.chart.segments!) {
-    assert.ok(s.label.length <= 20);
-    assert.ok(s.value > 0);
+// ---------- site audit: the summary ----------
+
+test("summary: line 2 has the five totals in order, each name a link to its tab of the report", () => {
+  // 1 broken link; 6 new; 7 already there; 2 fixed; 12 + 40 + 8 open now.
+  const expected = [
+    `<${tab()}|Broken Links> 1`,
+    `<${tab("new")}|ปัญหาใหม่> 6`,
+    `<${tab("existing")}|ปัญหาเดิม> 7`,
+    `<${tab("fixed")}|ปัญหาที่ได้รับการแก้ไขแล้ว> 2`,
+    `<${tab("all")}|ปัญหาทั้งหมด> 60`,
+  ].join(" · ");
+  for (const t of auditBlockTiers(input(), APP)) assert.equal(totalsOf(t), expected);
+  // The app URL may come with a trailing slash or without the scheme.
+  for (const app of [`${APP}/`, "mars.example.com/"]) for (const t of auditBlockTiers(input(), app)) assert.equal(totalsOf(t), expected);
+});
+
+test("summary: without an app URL the names are bold and there is no link", () => {
+  const expected = "*Broken Links* 1 · *ปัญหาใหม่* 6 · *ปัญหาเดิม* 7 · *ปัญหาที่ได้รับการแก้ไขแล้ว* 2 · *ปัญหาทั้งหมด* 60";
+  for (const app of [null, ""]) {
+    for (const t of auditBlockTiers(input(), app)) {
+      assert.equal(totalsOf(t), expected);
+      assert.ok(!all([t]).includes("?issues="));
+    }
   }
 });
 
-test("Health score chart: with two rounds or more it is the chart under the cards, one bar per round, and the pie is left out", () => {
-  const history = [round("2026-11-24T03:00:00Z", 70), round("2026-12-01T03:00:00Z", 78), round("2026-12-08T03:00:00Z", 87)];
-  const points = [
-    { label: "11-24", value: 70 },
-    { label: "12-01", value: 78 },
-    { label: "12-08", value: 87 },
-  ];
-  assert.deepEqual(healthHistoryPoints(history), points);
-  const tiers = auditBlockTiers(input({ health: health({ history }) }), APP);
-  const t1 = tiers[0];
-  assert.deepEqual(t1.slice(0, 7).map((b) => b.type), ["header", "section", "layout", "data_visualization", "divider", "section", "data_visualization"]);
-  const c = charts(t1);
-  assert.equal(c.length, 2);
-  assert.deepEqual(c.map((x) => x.chart.type), ["bar", "bar"]);
-  assert.deepEqual(c.map((x) => x.title), ["Health score แต่ละรอบสแกน", "ปัญหาแยกตามสถานะ"]);
-  assert.ok(!c.some((x) => x.chart.type === "pie"));
-  const chart = c[0].chart;
-  assert.ok(c[0].title.length <= 50);
-  assert.deepEqual(chart.series, [{ name: "Health score", data: points }]);
-  assert.deepEqual(chart.axis_config, { categories: ["11-24", "12-01", "12-08"], y_label: "Health score" });
-  // The other tiers have no chart.
-  for (const t of tiers.slice(1)) assert.deepEqual(find(t, "data_visualization"), []);
+test("summary: the total of all problems is errors + warnings + notices of the input; thousands are separated", () => {
+  const text = totalsOf(auditBlockTiers(input({ errors: 1000, warnings: 2000, notices: 3, week: week({ open: [rule({ count: 12345 })] }) }), null)[0]);
+  assert.ok(text.endsWith("*ปัญหาทั้งหมด* 3,003"), text);
+  assert.ok(text.includes("*ปัญหาเดิม* 12,345"), text);
+  assert.ok(leadOf(auditBlockTiers(input({ errors: 1000 }), null)[0]).includes("*ปัญหาระดับ Error 1,000 รายการ*"));
 });
 
-test("Health score chart: one point per category, labels unique and at most 20 characters, at most MAX_HEALTH_HISTORY rounds", () => {
-  // Twelve rounds, several on the same day.
-  const history = Array.from({ length: 12 }, (_, i) => round(`2026-12-${String(1 + Math.floor(i / 3)).padStart(2, "0")}T0${i % 3}:30:00Z`, 60 + i));
-  const expected = healthHistoryPoints(history);
-  assert.equal(expected.length, MAX_HEALTH_HISTORY);
-  for (const make of [input, healthyInput]) {
-    const c = charts(auditBlockTiers(make({ health: health({ history }) }), null)[0]);
-    assert.ok(c.length <= 2);
-    const chart = c[0].chart;
-    assert.equal(c[0].title, "Health score แต่ละรอบสแกน");
-    assert.equal(chart.type, "bar");
-    assert.equal(chart.series!.length, 1);
-    const data = chart.series![0].data;
-    assert.deepEqual(data, expected);
-    assert.ok(data.length <= MAX_HEALTH_HISTORY);
-    assert.deepEqual(data.map((d) => d.label), chart.axis_config!.categories);
-    assert.equal(new Set(chart.axis_config!.categories).size, data.length);
-    for (const d of data) assert.ok(d.label.length > 0 && d.label.length <= 20, d.label);
-    assert.ok(chart.series![0].name.length <= 20);
-    // The latest rounds are the ones kept.
-    assert.equal(data[data.length - 1].value, 71);
+test("summary: the Broken Links total is the number of broken links, 0 without any", () => {
+  const two = report([target(), target({ url: "https://example.com/gone-2" })]);
+  assert.ok(totalsOf(auditBlockTiers(input({ broken: two }), null)[0]).startsWith("*Broken Links* 2 · "));
+  assert.ok(totalsOf(auditBlockTiers(input({ broken: null }), null)[0]).startsWith("*Broken Links* 0 · "));
+  assert.ok(totalsOf(auditBlockTiers(input({ broken: report([]) }), null)[0]).startsWith("*Broken Links* 0 · "));
+});
+
+test("summary: a site with a broken link and an Error count says both, then the warnings and notices as something to watch", () => {
+  for (const app of [APP, null]) {
+    for (const t of auditBlockTiers(input(), app)) {
+      assert.equal(leadOf(t), "ตอนนี้พบ *Broken Links 1 ลิงก์* และ *ปัญหาระดับ Error 12 รายการ* ที่ต้องแก้ ส่วน Warning 40 · Notice 8 เป็นข้อควรระวัง");
+      assert.equal(summaryOf(t).split("\n").length, 2);
+    }
   }
+  const two = report([target(), target({ url: "https://example.com/gone-2" })]);
+  assert.ok(leadOf(auditBlockTiers(input({ broken: two }), null)[0]).startsWith("ตอนนี้พบ *Broken Links 2 ลิงก์* และ "));
 });
 
-test("Health score chart: fewer than two rounds or no health gives the bar and the pie as before", () => {
-  for (const h of [undefined, null, health(), health({ history: [round("2026-12-08T03:00:00Z", 87)] })]) {
-    const c = charts(auditBlockTiers(input({ health: h }), null)[0]);
-    assert.deepEqual(c.map((x) => x.chart.type), ["bar", "pie"]);
-    assert.deepEqual(c.map((x) => x.title), ["ปัญหาแยกตามสถานะ", "สัดส่วนปัญหาที่เปิดอยู่"]);
+test("summary: without warnings and notices the line ends after what has to be fixed", () => {
+  const plain = input({ warnings: 0, notices: 0 });
+  for (const t of auditBlockTiers(plain, null)) assert.equal(leadOf(t), "ตอนนี้พบ *Broken Links 1 ลิงก์* และ *ปัญหาระดับ Error 12 รายการ* ที่ต้องแก้");
+  // Only the one that is above 0.
+  assert.ok(leadOf(auditBlockTiers(input({ notices: 0 }), null)[0]).endsWith(" ส่วน Warning 40 เป็นข้อควรระวัง"));
+  assert.ok(leadOf(auditBlockTiers(input({ warnings: 0 }), null)[0]).endsWith(" ส่วน Notice 8 เป็นข้อควรระวัง"));
+});
+
+test("summary: only a broken link, or only Error problems, names only that part", () => {
+  const onlyBroken = input({ errors: 0, warnings: 0, notices: 0 });
+  assert.equal(leadOf(auditBlockTiers(onlyBroken, null)[0]), "ตอนนี้พบ *Broken Links 1 ลิงก์* ที่ต้องแก้");
+  assert.equal(leadOf(auditBlockTiers(input({ errors: 0 }), null)[0]), "ตอนนี้พบ *Broken Links 1 ลิงก์* ที่ต้องแก้ ส่วน Warning 40 · Notice 8 เป็นข้อควรระวัง");
+  const onlyErrors = input({ broken: null, warnings: 0, notices: 0 });
+  assert.equal(leadOf(auditBlockTiers(onlyErrors, null)[0]), "ตอนนี้พบ *ปัญหาระดับ Error 12 รายการ* ที่ต้องแก้");
+  assert.equal(leadOf(auditBlockTiers(input({ broken: null }), null)[0]), "ตอนนี้พบ *ปัญหาระดับ Error 12 รายการ* ที่ต้องแก้ ส่วน Warning 40 · Notice 8 เป็นข้อควรระวัง");
+});
+
+test("summary: neither a broken link nor an Error count, but an Error rule is open: only that something has to be fixed", () => {
+  const w = healthyWeek({ open: [rule({ rule: "title_missing", level: "error", count: 1 })] });
+  const n = healthyInput({ week: w });
+  assert.equal(leadOf(auditBlockTiers(n, null)[0]), "ตอนนี้พบปัญหาที่ต้องแก้ ส่วน Warning 9 · Notice 4 เป็นข้อควรระวัง");
+  assert.equal(leadOf(auditBlockTiers({ ...n, warnings: 0, notices: 0 }, null)[0]), "ตอนนี้พบปัญหาที่ต้องแก้");
+});
+
+test("summary: a healthy site says so, with Warning and Notice as something to watch only when above 0", () => {
+  const lead = (over: Partial<AuditMessageInput>) => leadOf(auditBlockTiers(healthyInput(over), null)[0]);
+  assert.equal(lead({}), `${HEALTHY_LINE} มีข้อควรระวัง Warning 9 · Notice 4`);
+  assert.equal(lead({ notices: 0 }), `${HEALTHY_LINE} มีข้อควรระวัง Warning 9`);
+  assert.equal(lead({ warnings: 0 }), `${HEALTHY_LINE} มีข้อควรระวัง Notice 4`);
+  assert.equal(lead({ warnings: 0, notices: 0 }), HEALTHY_LINE);
+  assert.equal(leadOf(auditBlockTiers(emptyInput(), APP)[0]), HEALTHY_LINE);
+});
+
+test("summary: the healthy line comes first only for a site with no Error problem and no broken link", () => {
+  for (const t of auditBlockTiers(healthyInput(), null)) {
+    const lines = summaryOf(t).split("\n");
+    assert.equal(lines.length, 2);
+    assert.ok(lines[0].startsWith(HEALTHY_LINE));
+    assert.equal(lines[1], "*Broken Links* 0 · *ปัญหาใหม่* 2 · *ปัญหาเดิม* 9 · *ปัญหาที่ได้รับการแก้ไขแล้ว* 2 · *ปัญหาทั้งหมด* 13");
   }
-});
-
-test("charts: never more than two in a message; the Health score chart alone when no part has a problem", () => {
-  const history = [round("2026-12-01T03:00:00Z", 78), round("2026-12-08T03:00:00Z", 87)];
-  const cases: AuditMessageInput[] = [
+  // A broken link, an Error count, or an open Error rule: not healthy.
+  const notHealthy = [
+    healthyInput({ broken: report([target()]) }),
+    healthyInput({ errors: 1 }),
+    healthyInput({ week: healthyWeek({ open: [rule({ rule: "title_missing", level: "error", count: 1 })] }) }),
     input(),
-    input({ health: health({ history }) }),
-    input({ health: health({ history }), week: emptyWeek(), broken: null }),
-    healthyInput(),
-    healthyInput({ health: health({ history }) }),
-    worstCase(),
-    { ...worstCase(), health: health({ history }) },
   ];
-  for (const c of cases) {
-    const tiers = auditBlockTiers(c, APP);
-    assert.ok(charts(tiers[0]).length <= 2, String(charts(tiers[0]).length));
-    for (const x of charts(tiers[0])) assert.ok(x.title.length <= 50);
-    for (const t of tiers.slice(1)) assert.deepEqual(find(t, "data_visualization"), []);
-  }
-  const alone = charts(auditBlockTiers(input({ health: health({ history }), week: emptyWeek(), broken: null }), null)[0]);
-  assert.deepEqual(alone.map((x) => x.title), ["Health score แต่ละรอบสแกน"]);
-});
-
-// ---------- tables of the parts ----------
-
-test("tiers 1 and 2 have the five data tables with their captions: all problems, Broken Links, new, already there, fixed", () => {
-  const tiers = auditBlockTiers(input(), null);
-  for (const t of [tiers[0], tiers[1]]) {
-    assert.deepEqual(
-      find(t, "data_table").map((b) => b.caption),
-      [CAPTION.matrix, CAPTION.broken, CAPTION.fresh, CAPTION.open, CAPTION.fixed],
-    );
-    checkDataTableBlocks(t);
-  }
-});
-
-test("the Broken Links table comes right after the table of all problems, before the heading of part 2", () => {
-  const tiers = auditBlockTiers(input(), APP);
-  for (const t of [tiers[0], tiers[1]]) {
-    const at = t.findIndex((b) => b.type === "data_table" && b.caption === CAPTION.matrix);
-    assert.ok(at > 0);
-    assert.equal(t[at + 1].type, "data_table");
-    assert.equal(t[at + 1].caption, CAPTION.broken);
-    assert.equal(t[at + 2].type, "divider");
-    assert.ok((t[at + 3].text as { text: string }).text.startsWith("*2. ปัญหาใหม่*"));
-    // The heading of part 1 is above both tables.
-    const heading = t.findIndex((b) => b.type === "section" && b.text && (b.text as { text: string }).text.startsWith("*1. ปัญหาทั้งหมด*"));
-    assert.ok(heading > 0 && heading < at);
-    assert.ok(!t.slice(heading + 1, at).some((b) => b.type === "section"));
-  }
-});
-
-test("a part with no rule has no table and its heading shows the empty text", () => {
-  const tiers = auditBlockTiers(input({ week: week({ fixed: [] }) }), null);
-  for (const t of [tiers[0], tiers[1]]) {
-    assert.equal(tableByCaption(t, CAPTION.fixed), null);
-    assert.ok(tableByCaption(t, CAPTION.open));
-    assert.ok(mrkdwn(t).includes("*4. ปัญหาที่ได้รับการแก้ไขแล้ว*\nยังไม่มีปัญหาที่ถูกแก้"));
-  }
-  const first = auditBlockTiers(input({ week: emptyWeek(null), broken: null }), null);
-  for (const t of first) {
-    const text = mrkdwn(t);
-    assert.ok(text.includes("*2. ปัญหาใหม่*\nไม่พบปัญหาใหม่"));
-    assert.ok(text.includes("*3. ปัญหาเดิม*\nสแกนครั้งแรก ยังไม่มีข้อมูลให้เทียบ"));
-    assert.ok(text.includes("*4. ปัญหาที่ได้รับการแก้ไขแล้ว*\nสแกนครั้งแรก ยังไม่มีข้อมูลให้เทียบ"));
-  }
-});
-
-test("a part with rules has the total and the level split in its heading", () => {
-  const text = mrkdwn(auditBlockTiers(input(), null)[0]);
-  assert.ok(text.includes("*2. ปัญหาใหม่* · 6 รายการ\nErrors 1 · Warnings 5 · Notices 0"));
-  assert.ok(text.includes("*3. ปัญหาเดิม* · 7 รายการ\nErrors 3 · Warnings 0 · Notices 4"));
-  assert.ok(text.includes("*4. ปัญหาที่ได้รับการแก้ไขแล้ว* · 2 รายการ\nErrors 0 · Warnings 2 · Notices 0"));
-});
-
-test("column headers: parts, matrix and broken links", () => {
-  const t1 = auditBlockTiers(input(), null)[0];
-  const head = (caption: string) => tableByCaption(t1, caption)![0].map((c) => c.text);
-  const issues = ["ปัญหา", "ระดับ", "จำนวน URL", "URL ที่พบ"];
-  assert.deepEqual(head(CAPTION.open), issues);
-  assert.deepEqual(head(CAPTION.fresh), issues);
-  assert.deepEqual(head(CAPTION.fixed), ["ปัญหา", "ระดับ", "จำนวน URL", "URL ที่แก้แล้ว"]);
-  assert.ok(!all(auditBlockTiers(input(), null)).includes("ตัวอย่าง URL"));
-  assert.deepEqual(head(CAPTION.matrix), MATRIX_HEADER);
-  assert.deepEqual(head(CAPTION.broken), BROKEN_HEADER);
-});
-
-test('the header text "แนะนำให้ทำ" is used and "วิธีแก้" appears nowhere', () => {
-  const json = all([...auditBlockTiers(input(), APP), ...brokenLinksBlockTiers(report([target()]), null)]);
-  assert.ok(json.includes("แนะนำให้ทำ"));
-  assert.ok(!json.includes("วิธีแก้"));
-  const healthy = all(auditBlockTiers(healthyInput(), APP));
-  assert.ok(healthy.includes("แนะนำให้ทำ"));
-  assert.ok(!healthy.includes("วิธีแก้"));
-});
-
-test("issues row: title, level, number and the loaded URLs as links with the rest counted; the advice is in the table of all problems", () => {
-  const t1 = auditBlockTiers(input({ week: week({ open: [rule({ count: 9 })], fixed: [], fresh: [] }), broken: null }), null)[0];
-  const row = tableByCaption(t1, CAPTION.open)![1];
-  assert.equal(row.length, 4);
-  assert.equal(row[0].text, "ไม่มี title หรือ title ว่าง");
-  assert.equal(row[1].text, "Error");
-  assert.equal(row[2].type, "raw_number");
-  assert.equal(row[2].value, 9);
-  assert.equal(row[2].text, "9");
-  const els = elementsOf(row[3]);
-  assert.deepEqual(els.map((e) => e.type), ["link", "text", "link", "text", "link", "text"]);
-  assert.equal(els[0].url, "https://example.com/a");
-  assert.equal(els[0].text, "/a");
-  assert.equal(els[5].text, " และอีก 6");
-  // What to do, and why it happens, are said once per rule: in the row of the rule in part 1.
-  const matrix = tableByCaption(t1, CAPTION.matrix)![1];
-  assert.equal(matrix[0].text, "ไม่มี title หรือ title ว่าง");
-  assert.equal(matrix[7].text, AUDIT_RULE_BY_ID.title_missing.fix);
-  assert.equal(matrix[6].text, auditCauseOf("title_missing"));
-});
-
-test("part 4 rows have no advice column: title, level, number, the URLs that were fixed", () => {
-  const rows = tableByCaption(auditBlockTiers(input(), null)[0], CAPTION.fixed)!;
-  assert.equal(rows[1].length, 4);
-  assert.equal(rows[1][0].text, "ไม่มี H1");
-  assert.equal(rows[1][1].text, "Warning");
-  assert.equal(rows[1][2].value, 2);
-  assert.equal(rows[1][3].type, "rich_text");
-  assert.equal(elementsOf(rows[1][3])[0].url, "https://example.com/h");
-});
-
-test("URLs of a row: every loaded URL is listed; MAX_URLS_PER_RULE of the text message is not the limit here", () => {
-  assert.equal(MAX_URLS_PER_RULE, 2);
-  const urls = ["https://example.com/1", "https://example.com/2", "https://example.com/3", "https://example.com/4"];
-  const tiersOf = (count: number) => auditBlockTiers(input({ week: week({ open: [rule({ urls, count })], fixed: [], fresh: [] }), broken: null }), null);
-  const all4 = elementsOf(tableByCaption(tiersOf(4)[0], CAPTION.open)![1][3]);
-  assert.deepEqual(all4.filter((e) => e.type === "link").map((e) => e.url), urls);
-  assert.ok(!all4.some((e) => e.text.includes("และอีก")));
-  // The rule has more URLs than were loaded: the rest is counted.
-  const more = elementsOf(tableByCaption(tiersOf(10)[0], CAPTION.open)![1][3]);
-  assert.equal(more.filter((e) => e.type === "link").length, 4);
-  assert.equal(more[more.length - 1].text, " และอีก 6");
-});
-
-test("a cell with more than 3 URLs adds a tier with at most 3 URLs in a cell before the legacy tier", () => {
-  const urls = Array.from({ length: 100 }, (_, i) => `https://example.com/p/${String(i).padStart(3, "0")}`);
-  const tiers = auditBlockTiers(input({ week: week({ open: [rule({ urls, count: 100 })], fixed: [], fresh: [] }), broken: null }), APP);
-  assert.equal(tiers.length, 4);
-  for (const t of [tiers[0], tiers[1]]) {
-    const els = elementsOf(tableByCaption(t, CAPTION.open)![1][3]);
-    assert.deepEqual(els.filter((e) => e.type === "link").map((e) => e.url), urls);
-    assert.ok(!els.some((e) => e.text.includes("และอีก")));
-    assert.ok(!all([t]).includes("บางแถวแสดง URL ไม่ครบ"));
-    checkDataTableBlocks(t);
-  }
-  const safe = elementsOf(tableByCaption(tiers[2], CAPTION.open)![1][3]);
-  assert.equal(safe.filter((e) => e.type === "link").length, 3);
-  assert.equal(safe[safe.length - 1].text, " และอีก 97");
-  assert.ok(contextTexts(tiers[2]).some((x) => x.includes("บางแถวแสดง URL ไม่ครบ")));
-  assert.deepEqual(find(tiers[2], "layout"), []);
-  assert.deepEqual(find(tiers[2], "data_visualization"), []);
-  checkDataTableBlocks(tiers[2]);
-  assert.equal(find(tiers[3], "data_table").length, 0);
-  assert.equal(find(tiers[3], "table").length, 1);
-  for (const t of tiers) {
-    assert.ok(t.length <= 50);
-    assertHeadingsInOrder(mrkdwn(t));
-  }
-});
-
-test("a row that cannot list all its URLs: the note says why and links to the CSV files of the report", () => {
-  const LEAD = "บางแถวแสดง URL ไม่ครบ เพราะ Slack จำกัดขนาดตารางต่อ 1 ข้อความ";
-  const EXPORT = "https://mars.example.com/api/website-monitor/links/m1/audit/export?type=";
-  const ISSUES = `<${EXPORT}issues|ไฟล์ทุก URL ที่ยังมีปัญหา (CSV)>`;
-  const BROKEN = `<${EXPORT}broken-links|ไฟล์ Broken Links ทุกหน้า (CSV)>`;
-  const pages = Array.from({ length: 5 }, (_, i) => ({ url: `https://example.com/p${i}`, anchor: "a", area: "content" }));
-  const noteOf = (t: SlackBlock[]) => contextTexts(t).find((x) => x.includes(LEAD));
-  const big = week({ open: [rule({ count: 3803 })], fixed: [], fresh: [] });
-
-  const both = auditBlockTiers(input({ week: big, broken: report([target({ inlinkCount: 9, sources: pages })]) }), "https://mars.example.com/");
-  assert.equal(noteOf(both[0]), `${LEAD} ดูครบทุก URL: ${ISSUES} · ${BROKEN}`);
-  assert.equal(noteOf(both[1]), noteOf(both[0]));
-  // The last tier has no data table, so nothing to explain.
-  assert.ok(!all([both[both.length - 1]]).includes(LEAD));
-
-  const issuesOnly = auditBlockTiers(input({ week: big, broken: report([target({ inlinkCount: 5, sources: pages })]) }), APP);
-  assert.equal(noteOf(issuesOnly[0]), `${LEAD} ดูครบทุก URL: ${ISSUES}`);
-
-  // A new problem is in the same file as one that was already there.
-  const freshOnly = auditBlockTiers(input({ week: week({ open: [], fixed: [], fresh: [rule({ count: 50 })] }), broken: null }), APP);
-  assert.equal(noteOf(freshOnly[0]), `${LEAD} ดูครบทุก URL: ${ISSUES}`);
-
-  // The fixed problems are in no file: the note points to the report.
-  const fixedOnly = auditBlockTiers(input({ week: week({ open: [], fixed: [rule({ count: 50 })], fresh: [] }), broken: null }), APP);
-  assert.equal(noteOf(fixedOnly[0]), `${LEAD} ดูทั้งหมดในรายงาน`);
-
-  const noApp = auditBlockTiers(input({ week: big, broken: null }), null);
-  assert.equal(noteOf(noApp[0]), `${LEAD} ดูทั้งหมดในรายงาน`);
-
-  const brokenTiers = brokenLinksBlockTiers(report([target({ inlinkCount: 9, sources: pages })]), APP);
-  assert.equal(noteOf(brokenTiers[0]), `${LEAD} ดูครบทุก URL: ${BROKEN}`);
-});
-
-test("room is shared: every row starts with 3 URLs, then the rows get one more URL in turns", () => {
-  const pad = (n: number, w: number) => String(n).padStart(w, "0");
-  const rules = (id: string) =>
-    Array.from({ length: 10 }, (_, i) =>
-      rule({ rule: `${id}_${pad(i, 2)}`, count: 100, urls: Array.from({ length: 100 }, (_, k) => `https://example.com/${id}/${pad(i, 2)}-${pad(k, 3)}`) }),
-    );
-  const tiers = auditBlockTiers(input({ week: week({ open: rules("open"), fixed: rules("fixd"), fresh: rules("frsh") }), broken: null }), APP);
-  assert.equal(tiers.length, 4);
-  for (const t of [tiers[0], tiers[1]]) {
-    const counts: number[] = [];
-    let total = 0;
-    for (const rows of tables(t, "data_table")) total += tableChars(rows);
-    for (const caption of [CAPTION.fresh, CAPTION.open, CAPTION.fixed]) {
-      const rows = tableByCaption(t, caption)!;
-      assert.equal(rows.length - 1, 10);
-      for (const r of rows.slice(1)) counts.push(elementsOf(r[r.length - 1]).filter((e) => e.type === "link").length);
+  for (const n of notHealthy) {
+    for (const t of auditBlockTiers(n, null)) {
+      assert.ok(!all([t]).includes("white_check_mark"), summaryOf(t));
+      assert.ok(leadOf(t).startsWith("ตอนนี้พบ"), leadOf(t));
+      assert.equal(summaryOf(t).split("\n").length, 2);
     }
-    // The table of all problems takes its part of the same room: the 20 rules open now.
-    assert.equal(tableByCaption(t, CAPTION.matrix)!.length - 1, 20);
-    assert.ok(total <= 18500, `data table characters ${total}`);
-    assert.ok(total >= 17500, `the room is used: ${total}`);
-    assert.ok(Math.min(...counts) >= 5, `fewest links ${Math.min(...counts)}`);
-    assert.ok(Math.max(...counts) - Math.min(...counts) <= 1, `links per row ${Math.min(...counts)}..${Math.max(...counts)}`);
-    const ctx = contextTexts(t).join("\n");
-    assert.ok(!ctx.includes("จาก 10 รายการ"));
-    assert.ok(!ctx.includes("จาก 20 รายการ"));
-    assert.ok(ctx.includes("บางแถวแสดง URL ไม่ครบ"));
-    checkDataTableBlocks(t);
   }
 });
 
-test("empty example list and a rule this code does not know give '-' and the rule id", () => {
-  const odd = auditBlockTiers(input({ week: week({ open: [rule({ rule: "no_such_rule", urls: [] })], fixed: [], fresh: [] }), broken: null }), null);
-  const rows = tableByCaption(odd[0], CAPTION.open)!;
-  assert.equal(rows[1][0].text, "no_such_rule");
-  assert.equal(rows[1][3].text, "-");
+// ---------- site audit: the table ----------
+
+test("table: caption, page size and the four header cells", () => {
+  const [t1] = auditBlockTiers(input(), APP);
+  const block = find(t1, "data_table")[0];
+  assert.equal(block.caption, AUDIT_CAPTION);
+  assert.equal(block.page_size, 10);
+  const rows = block.rows as SlackBlock[][];
+  assert.deepEqual(rows[0].map((c) => c.text), AUDIT_HEADER);
+  assert.equal(AUDIT_HEADER.length, 4);
+  for (const c of rows[0]) assert.equal(c.type, "raw_text");
   checkTable(rows, false);
-  // No cause and no advice for it in the table of all problems.
-  const matrix = tableByCaption(odd[0], CAPTION.matrix)!;
-  assert.equal(matrix[1][0].text, "no_such_rule");
-  assert.equal(matrix[1][6].text, "-");
-  assert.equal(matrix[1][7].text, "-");
-  checkTable(matrix, false);
+  for (const r of rows) assert.equal(r.length, 4);
 });
 
-test("a URL that is not http(s) becomes plain text, not a link", () => {
-  const rows = tableByCaption(auditBlockTiers(input({ week: week({ open: [rule({ urls: ["ftp://example.com/x"], count: 1 })], fixed: [], fresh: [] }), broken: null }), null)[0], CAPTION.open)!;
-  assert.deepEqual(elementsOf(rows[1][3]).map((e) => e.type), ["text"]);
+test("table: every row of every tier has exactly 4 cells and no cell is a number cell", () => {
+  for (const tiers of [...everyKind(), auditBlockTiers(heavyInput(), APP), auditBlockTiers(allRulesInput(), null)]) {
+    assert.ok(!all(tiers).includes("raw_number"));
+    for (const t of tiers) {
+      for (const type of ["data_table", "table"] as const) {
+        for (const rows of tables(t, type)) for (const r of rows) assert.equal(r.length, 4);
+      }
+    }
+  }
 });
 
-test("a URL longer than 400 characters is written as text; 400 is still a link", () => {
-  const exactly = `https://example.com/${"a".repeat(380)}`;
-  assert.equal(exactly.length, 400);
-  const tooLong = `${exactly}b`;
-  const rows = tableByCaption(
-    auditBlockTiers(input({ week: week({ open: [rule({ urls: [exactly], count: 1 }), rule({ rule: "h1_missing", level: "warning", urls: [tooLong], count: 1 })], fixed: [], fresh: [] }), broken: null }), null)[0],
-    CAPTION.open,
-  )!;
-  assert.deepEqual(elementsOf(rows[1][3]).map((e) => e.type), ["link"]);
-  assert.deepEqual(elementsOf(rows[2][3]).map((e) => e.type), ["text"]);
-  // A broken link cell and its source cell.
-  const brokenRows = tableByCaption(
+test("table: the groups come in the order Broken Links, new, already there, fixed, all problems, each row naming its group", () => {
+  for (const t of auditBlockTiers(input(), null)) {
+    const rows = t.some((b) => b.type === "table") ? legacyRows(t) : auditRows(t);
+    assert.deepEqual(groupsOf(rows), GROUP_ORDER);
+    // Row counts: 1 broken link, 2 new, 2 already there, 1 fixed, one per rule open now (title, description, redirect).
+    assert.deepEqual(GROUP_ORDER.map((g) => inGroup(rows, g).length), [1, 2, 2, 1, 3]);
+  }
+});
+
+test("table: a group with nothing in it has no row; the others keep their order", () => {
+  const rows = auditRows(auditBlockTiers(input({ broken: null, week: week({ fresh: [], fixed: [] }) }), null)[0]);
+  assert.deepEqual(groupsOf(rows), [GROUP.open, GROUP.all]);
+  const brokenOnly = auditRows(auditBlockTiers(input({ errors: 0, warnings: 0, notices: 0, week: emptyWeek() }), null)[0]);
+  assert.deepEqual(groupsOf(brokenOnly), [GROUP.broken]);
+});
+
+test("Broken Links row: link, status with how many pages hold it, and those pages as links", () => {
+  const sources = [
+    { url: "https://example.com/blog/post-1", anchor: "a", area: "content" },
+    { url: "https://example.com/blog/post-2", anchor: "b", area: "content" },
+  ];
+  const rows = auditRows(auditBlockTiers(input({ week: emptyWeek(), broken: report([target({ inlinkCount: 2, sources })]) }), null)[0]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].length, 4);
+  const [group, link, status, pages] = rows[0];
+  assert.equal(cellText(group), GROUP.broken);
+  assert.deepEqual(elementsOf(link), [{ type: "link", url: "https://example.com/gone", text: "/gone" }]);
+  assert.deepEqual(status, { type: "raw_text", text: "404 · 2 หน้า" });
+  assert.deepEqual(linkUrls(pages), sources.map((s) => s.url));
+});
+
+test("Broken Links row: a new link says so after the status; pages not loaded are counted; an external URL shows its host", () => {
+  const rows = auditRows(
     auditBlockTiers(
-      input({ week: emptyWeek(), broken: report([target({ url: `https://example.com/${"b".repeat(500)}`, sources: [{ url: `https://example.com/${"c".repeat(500)}`, anchor: null, area: "content" }] })]) }),
+      input({
+        week: emptyWeek(),
+        broken: report([target({ isNew: true, inlinkCount: 5, url: "https://other.example.org/x", httpStatus: null, error: "timeout" })]),
+      }),
       null,
     )[0],
-    CAPTION.broken,
-  )!;
-  assert.ok(elementsOf(brokenRows[1][0]).every((e) => e.type === "text"));
-  assert.ok(elementsOf(brokenRows[1][2]).every((e) => e.type === "text"));
-  assert.ok(!JSON.stringify(brokenRows).includes('"type":"link"'));
+  );
+  assert.equal(elementsOf(rows[0][1])[0].text, "other.example.org/x");
+  assert.equal(rows[0][2].text, "หมดเวลา · ใหม่ · 5 หน้า");
+  const els = elementsOf(rows[0][3]);
+  assert.equal(els[els.length - 1].text, " และอีก 4 หน้า");
+  const old = auditRows(auditBlockTiers(input({ week: emptyWeek(), broken: report([target({ isNew: false })]) }), null)[0]);
+  assert.equal(old[0][2].text, "404 · 1 หน้า");
+  assert.ok(!String(old[0][2].text).includes("ใหม่"));
+  const fresh = auditRows(auditBlockTiers(input({ week: emptyWeek(), broken: report([target({ isNew: true })]) }), null)[0]);
+  assert.equal(fresh[0][2].text, "404 · ใหม่ · 1 หน้า");
 });
 
-test("links_to_broken stays in the part tables: example cell points to the broken table, or lists the URLs when broken is null", () => {
-  const linking = rule({ rule: "links_to_broken", count: 2, urls: ["https://example.com/p1", "https://example.com/p2"] });
-  const w = week({ open: [linking], fixed: [], fresh: [linking] });
-  const withBroken = auditBlockTiers(input({ week: w }), null)[0];
-  for (const caption of [CAPTION.open, CAPTION.fresh]) {
-    const rows = tableByCaption(withBroken, caption)!;
-    assert.equal(rows[1][0].text, "หน้ามีลิงก์ไปหน้าเสีย");
-    assert.equal(rows[1][2].value, 2);
-    assert.equal(rows[1][3].type, "raw_text");
-    assert.equal(rows[1][3].text, "ดูตาราง Broken Links");
-  }
-  const matrix = tableByCaption(withBroken, CAPTION.matrix)!;
-  assert.equal(matrix[1][0].text, "หน้ามีลิงก์ไปหน้าเสีย");
-  assert.deepEqual(matrix[1].slice(2, 6).map((c) => c.value), [4, 2, 2, 0]);
-  const without = auditBlockTiers(input({ week: w, broken: null }), null)[0];
-  for (const caption of [CAPTION.open, CAPTION.fresh]) {
-    const rows = tableByCaption(without, caption)!;
-    assert.equal(rows[1][3].type, "rich_text");
-    assert.equal(elementsOf(rows[1][3])[0].url, "https://example.com/p1");
-  }
-  // A fixed links_to_broken lists its URLs: those pages are not in the Broken Links table any more.
-  const fixed = tableByCaption(auditBlockTiers(input({ week: week({ open: [], fixed: [linking], fresh: [] }) }), null)[0], CAPTION.fixed)!;
-  assert.equal(fixed[1][3].type, "rich_text");
-});
-
-test("matrix: only the rules open now, each once, ทั้งหมด = ใหม่ + เดิม", () => {
-  const rows = tableByCaption(auditBlockTiers(input(), null)[0], CAPTION.matrix)!;
-  const body = rows.slice(1);
-  assert.equal(body.length, 3);
-  for (const r of body) {
-    assert.equal(r.length, 8);
-    for (const c of r.slice(2, 6)) assert.equal(c.type, "raw_number");
-    assert.equal(r[2].value, (r[3].value as number) + (r[4].value as number));
-    assert.ok((r[2].value as number) > 0);
-  }
-  const by = (title: string) => body.find((r) => r[0].text === title)!.slice(2, 6).map((c) => c.value);
-  // all, new, already there, fixed
-  assert.deepEqual(by("ไม่มี title หรือ title ว่าง"), [4, 1, 3, 0]);
-  assert.deepEqual(by("ไม่มี meta description"), [5, 5, 0, 0]);
-  assert.deepEqual(by("URL ที่ redirect (3XX)"), [4, 0, 4, 0]);
-  // A rule that is fixed everywhere is not open: it is in part 4 only.
-  assert.ok(!body.some((r) => r[0].text === "ไม่มี H1"));
-  assert.equal(new Set(body.map((r) => r[0].text)).size, body.length);
-  // Errors first.
-  assert.equal(body[0][1].text, "Error");
-  assert.deepEqual(body.map((r) => r[1].text), ["Error", "Warning", "Notice"]);
-});
-
-test("matrix: a rule that is open and also has fixed URLs shows its fixed count", () => {
-  const w = week({ open: [rule({ count: 3 })], fresh: [], fixed: [rule({ count: 2, urls: ["https://example.com/f"] })] });
-  const rows = tableByCaption(auditBlockTiers(input({ week: w }), null)[0], CAPTION.matrix)!;
-  assert.equal(rows.length, 2);
-  assert.deepEqual(rows[1].slice(2, 6).map((c) => c.value), [3, 0, 3, 2]);
-});
-
-test("matrix: the cause and what to do of every rule, the last two columns", () => {
-  const rows = tableByCaption(auditBlockTiers(input(), null)[0], CAPTION.matrix)!;
-  assert.deepEqual(rows[0].map((c) => c.text).slice(6), ["สาเหตุ", "แนะนำให้ทำ"]);
-  const ids: Record<string, string> = { "ไม่มี title หรือ title ว่าง": "title_missing", "ไม่มี meta description": "description_missing", "URL ที่ redirect (3XX)": "redirect_3xx" };
-  for (const r of rows.slice(1)) {
-    const id = ids[String(r[0].text)];
-    assert.ok(id, String(r[0].text));
-    assert.equal(r[0].text, AUDIT_RULE_BY_ID[id].title);
-    assert.equal(r[6].type, "raw_text");
-    assert.equal(r[7].type, "raw_text");
-    assert.equal(r[6].text, auditCauseOf(id) ?? "-");
-    assert.equal(r[7].text, AUDIT_RULE_BY_ID[id].fix);
-    assert.ok(String(r[6].text).length > 1, `cause of ${id}`);
-    assert.ok(String(r[7].text).length > 1, `advice of ${id}`);
-  }
-});
-
-test("matrix: every rule of AUDIT_RULES open at once stays inside its room, no row is cut", () => {
-  const all43 = (count: number, url: string) => AUDIT_RULES.map((r, i) => rule({ rule: r.id, level: r.level, count: count + i, urls: [url] }));
-  const w = week({ open: all43(1000, "https://example.com/a"), fresh: all43(100, "https://example.com/new"), fixed: [] });
-  const tiers = auditBlockTiers(input({ week: w }), APP);
-  assert.ok(AUDIT_RULES.length <= 60, `rules ${AUDIT_RULES.length}`);
-  for (const t of tiers.slice(0, -1)) {
-    const rows = tableByCaption(t, CAPTION.matrix)!;
-    assert.equal(rows.length - 1, AUDIT_RULES.length);
-    assert.deepEqual(new Set(rows.slice(1).map((r) => r[0].text)), new Set(AUDIT_RULES.map((r) => r.title)));
-    assert.ok(tableChars(rows) <= 9000, `matrix characters ${tableChars(rows)}`);
-    for (const r of rows.slice(1)) {
-      assert.ok(String(r[6].text).length <= 300);
-      assert.ok(String(r[7].text).length <= 300);
-    }
-    const ctx = contextTexts(t).join("\n");
-    assert.ok(!ctx.includes("ปัญหาทั้งหมด: แสดง"), ctx);
-    let total = 0;
-    for (const x of tables(t, "data_table")) total += tableChars(x);
-    assert.ok(total <= 20000, `data table characters ${total}`);
-    checkDataTableBlocks(t);
-    assert.ok(t.length <= 50);
-  }
-  // Every rule of the list has what to do; the advice of the row is the one of the rule.
-  const rows = tableByCaption(tiers[0], CAPTION.matrix)!;
-  for (const r of rows.slice(1)) {
-    const def = AUDIT_RULES.find((x) => x.title === r[0].text)!;
-    assert.equal(r[7].text, def.fix);
-    assert.equal(r[6].text, auditCauseOf(def.id) ?? "-");
-  }
-});
-
-test("broken table: link, status, pages, new flag, cause, advice; external URLs show the host", () => {
-  const rows = tableByCaption(
-    auditBlockTiers(input({ week: emptyWeek(), broken: report([target({ isNew: true }), target({ url: "https://other.org/x?y=1", httpStatus: 500 })]) }), null)[0],
-    CAPTION.broken,
-  )!;
-  assert.deepEqual(rows[0].map((c) => c.text), BROKEN_HEADER);
-  assert.equal(rows[1][1].text, "404");
-  assert.equal(rows[1][3].text, "ใหม่");
-  assert.equal(rows[2][3].text, "-");
-  assert.equal(elementsOf(rows[1][0])[0].text, "/gone");
-  assert.equal(elementsOf(rows[2][0])[0].text, "other.org/x?y=1");
-  assert.equal(elementsOf(rows[2][0])[0].url, "https://other.org/x?y=1");
-  assert.equal(elementsOf(rows[1][2])[0].text, "/blog/post-1");
-  // Why it is broken, then what to do: each follows the status of the link.
-  assert.equal(rows[1][4].text, brokenCause(404, null));
-  assert.equal(rows[1][5].text, brokenAdvice(404, null));
-  assert.equal(rows[2][4].text, brokenCause(500, null));
-  assert.equal(rows[2][5].text, brokenAdvice(500, null));
-  assert.notEqual(rows[1][4].text, rows[2][4].text);
-  for (const r of rows.slice(1)) {
-    assert.equal(r.length, 6);
-    assert.ok(String(r[4].text).length > 1);
-    assert.ok(String(r[5].text).length > 1);
-  }
-});
-
-test("broken table: every loaded page listed with the rest counted, template wording, no source", () => {
-  const many = Array.from({ length: 5 }, (_, i) => ({ url: `https://example.com/p${i}`, anchor: "a", area: "content" }));
-  const menu = Array.from({ length: 12 }, (_, i) => ({ url: `https://example.com/m${i}`, anchor: "Old", area: i % 2 ? "menu" : "footer" }));
-  const rows = tableByCaption(
+test("Broken Links row: the new ones and the ones on most pages come first", () => {
+  const rows = auditRows(
     auditBlockTiers(
       input({
         week: emptyWeek(),
         broken: report([
-          target({ url: "https://example.com/a", inlinkCount: 7, sources: many }),
-          target({ url: "https://example.com/b", inlinkCount: 12, sources: menu }),
-          target({ url: "https://example.com/c", inlinkCount: 0, sources: [{ url: "", anchor: null, area: "none" }] }),
+          target({ url: "https://example.com/few", inlinkCount: 1 }),
+          target({ url: "https://example.com/many", inlinkCount: 9 }),
+          target({ url: "https://example.com/fresh", inlinkCount: 1, isNew: true }),
         ]),
       }),
       null,
     )[0],
-    CAPTION.broken,
-  )!;
-  const by = (path: string) => rows.slice(1).find((r) => elementsOf(r[0])[0].text === path)!;
-  const els = elementsOf(by("/a")[2]);
-  assert.deepEqual(els.filter((e) => e.type === "link").map((e) => e.url), many.map((m) => m.url));
-  assert.equal(els[els.length - 1].text, " และอีก 2 หน้า");
-  assert.equal(by("/b")[2].type, "raw_text");
-  assert.equal(by("/b")[2].text, "เมนู/ส่วนท้ายของเว็บ (12 หน้า) แก้ที่ template ครั้งเดียว");
-  assert.equal(by("/c")[2].text, "ไม่มีหน้าไหนลิงก์มา (พบจาก sitemap)");
-  const few = tableByCaption(
-    auditBlockTiers(input({ week: emptyWeek(), broken: report([target({ inlinkCount: 9, sources: menu.slice(0, 9) })]) }), null)[0],
-    CAPTION.broken,
-  )!;
-  assert.equal(few[1][2].type, "rich_text");
+  );
+  assert.deepEqual(rows.map((r) => elementsOf(r[1])[0].text), ["/fresh", "/many", "/few"]);
 });
 
-test("no broken table without broken links; no matrix without rules", () => {
-  const t1 = auditBlockTiers(input({ broken: null }), null)[0];
-  assert.equal(tableByCaption(t1, CAPTION.broken), null);
-  assert.ok(tableByCaption(t1, CAPTION.matrix));
-  const t1b = auditBlockTiers(input({ week: emptyWeek(), broken: report([target()]) }), null)[0];
-  assert.equal(tableByCaption(t1b, CAPTION.matrix), null);
-  assert.ok(tableByCaption(t1b, CAPTION.broken));
-  assert.ok(mrkdwn(t1).includes("ไม่พบ Broken Links"));
-  assert.ok(!mrkdwn(t1b).includes("ไม่พบ Broken Links"));
-  // An empty list of broken links is the same as none.
-  const t1c = auditBlockTiers(input({ broken: report([]) }), null)[0];
-  assert.equal(tableByCaption(t1c, CAPTION.broken), null);
-  assert.ok(mrkdwn(t1c).includes("ไม่พบ Broken Links"));
+test("Broken Links row: a link in the menu or footer of many pages is one fix in the template; no source page says so", () => {
+  const menu = Array.from({ length: 12 }, (_, i) => ({ url: `https://example.com/p${i}`, anchor: "a", area: "menu" }));
+  const rows = auditRows(auditBlockTiers(input({ week: emptyWeek(), broken: report([target({ inlinkCount: 12, sources: menu })]) }), null)[0]);
+  assert.equal(rows[0][3].type, "raw_text");
+  assert.equal(rows[0][3].text, "เมนู/ส่วนท้ายของเว็บ (12 หน้า) แก้ที่ template ครั้งเดียว");
+  assert.equal(rows[0][2].text, "404 · 12 หน้า");
+  const none = auditRows(auditBlockTiers(input({ week: emptyWeek(), broken: report([target({ sources: [] })]) }), null)[0]);
+  assert.equal(none[0][3].type, "raw_text");
+  assert.equal(none[0][3].text, "ไม่มีหน้าไหนลิงก์มา (พบจาก sitemap)");
 });
 
-test("part 1 heading: open total with percent per level, or the no-problem text", () => {
-  const text = mrkdwn(auditBlockTiers(input({ errors: 50, warnings: 50, notices: 0 }), null)[0]);
-  assert.ok(text.includes("*1. ปัญหาทั้งหมด* · 100 รายการ\nErrors 50 (50%) · Warnings 50 (50%) · Notices 0 (0%)"), text);
-  const none = mrkdwn(auditBlockTiers(input({ errors: 0, warnings: 0, notices: 0 }), null)[0]);
-  assert.ok(none.includes("*1. ปัญหาทั้งหมด*\nไม่พบปัญหาที่เปิดอยู่ตอนนี้"), none);
-  const noBroken = mrkdwn(auditBlockTiers(input({ broken: null }), null)[0]);
-  assert.ok(noBroken.includes("*1. ปัญหาทั้งหมด* · 60 รายการ\nErrors 12 (20%) · Warnings 40 (67%) · Notices 8 (13%)\nไม่พบ Broken Links"), noBroken);
+test("new and already-there rows: group, title, level and URL count in one cell, URLs with the rest counted", () => {
+  const rows = auditRows(auditBlockTiers(input(), null)[0]);
+  const fresh = inGroup(rows, GROUP.fresh);
+  // Same rule order as the week: description_missing (5, only 3 URLs loaded), then title_missing (1).
+  const [d, t] = fresh;
+  assert.equal(cellText(d[0]), GROUP.fresh);
+  assert.equal(cellText(d[1]), AUDIT_RULE_BY_ID.description_missing.title);
+  assert.deepEqual(d[2], { type: "raw_text", text: "Warning · 5 URL" });
+  assert.deepEqual(linkUrls(d[3]), ["https://example.com/a", "https://example.com/b?x=1", "https://example.com/c"]);
+  assert.equal(elementsOf(d[3]).pop()!.text, " และอีก 2");
+  assert.equal(t[2].text, "Error · 1 URL");
+  // All URLs of the rule are listed: no "และอีก".
+  const open = inGroup(rows, GROUP.open);
+  assert.equal(cellText(open[0][0]), GROUP.open);
+  assert.equal(cellText(open[0][3]), "/a, /b?x=1, /c");
+  assert.equal(open[0][2].text, "Error · 3 URL");
+  assert.equal(open[1][2].text, "Notice · 4 URL");
+  assert.equal(cellText(open[1][3]), "/r และอีก 3");
 });
 
-// ---------- tiers 2 and 3 ----------
-
-test("tier 2 has the fields section, the text bars and no card", () => {
-  const t2 = auditBlockTiers(input(), APP)[1];
-  assert.equal(find(t2, "section").filter((b) => b.fields).length, 1);
-  assert.deepEqual(t2.slice(0, 6).map((b) => b.type), ["header", "section", "section", "section", "divider", "section"]);
-  // verdict, then the bars: new, already there, fixed.
-  const bars = sectionTexts(t2)[1];
-  assert.match(bars, /^█+ ใหม่ 6\n█+ เดิม 7\n█+ แก้แล้ว 2$/);
-  assert.ok(sectionTexts(t2)[2].startsWith("*1. ปัญหาทั้งหมด*"));
+test("fixed rows: group, title, level and count in one cell, and the URLs", () => {
+  const rows = auditRows(auditBlockTiers(input(), null)[0]);
+  const [f] = inGroup(rows, GROUP.fixed);
+  assert.equal(f.length, 4);
+  assert.equal(cellText(f[0]), GROUP.fixed);
+  assert.equal(cellText(f[1]), AUDIT_RULE_BY_ID.h1_missing.title);
+  assert.equal(f[2].text, "Warning · 2 URL");
+  assert.equal(cellText(f[3]), "/h และอีก 1");
 });
 
-test("tier 3: exactly one legacy table (the matrix as raw_text), no data table, broken links as text", () => {
-  const t3 = auditBlockTiers(input(), APP)[2];
-  const json = JSON.stringify(t3);
-  assert.equal(find(t3, "table").length, 1);
-  assert.ok(!json.includes('"type":"data_table"'));
-  assert.ok(!json.includes('"raw_number"'));
-  const [rows] = tables(t3, "table");
-  checkTable(rows, true);
-  assert.deepEqual(rows[0].map((c) => c.text), MATRIX_HEADER);
-  const title = rows.slice(1).find((r) => r[0].text === "ไม่มี title หรือ title ว่าง")!;
-  assert.deepEqual(title.slice(2, 6).map((c) => c.text), ["4", "1", "3", "0"]);
-  assert.equal(title[6].text, auditCauseOf("title_missing"));
-  assert.equal(title[7].text, AUDIT_RULE_BY_ID.title_missing.fix);
-  const broken = sectionTexts(t3).find((s) => s.startsWith("*Broken Links (ต้องแก้ที่หน้าไหน)*"))!;
-  assert.ok(broken, "broken links text section");
-  assert.ok(broken.includes("1. `404` <https://example.com/gone|/gone> · อยู่ในหน้า <https://example.com/blog/post-1|/blog/post-1>"), broken);
-  // The Broken Links text is right under the table, above the heading of part 2.
-  const at = t3.findIndex((b) => b.type === "table");
-  assert.equal((t3[at + 1].text as { text: string }).text, broken);
-  assert.ok((t3[at + 2].text as { text: string }).text.startsWith("*2. ปัญหาใหม่*"));
-  // Parts 2 to 4 are text lists.
-  const texts = sectionTexts(t3);
-  assert.ok(texts.includes("• ไม่มี meta description (Warning): 5 URL\n• ไม่มี title หรือ title ว่าง (Error): 1 URL"), texts.join("\n---\n"));
-  assert.ok(texts.includes("• ไม่มี H1 (Warning): 2 URL"));
+test("the count in a level cell has thousands separators", () => {
+  const w = week({ open: [rule({ count: 12345, urls: ["https://example.com/a"] })], fixed: [], fresh: [] });
+  const rows = auditRows(auditBlockTiers(input({ broken: null, week: w }), null)[0]);
+  assert.equal(inGroup(rows, GROUP.open)[0][2].text, "Error · 12,345 URL");
+  assert.equal(inGroup(rows, GROUP.all)[0][2].text, "Error · 12,345 URL");
+  assert.equal(cellText(inGroup(rows, GROUP.open)[0][3]), "/a และอีก 12,344");
 });
 
-test("tier 3 with rules and no broken links: matrix only, no broken links section", () => {
-  const t3 = auditBlockTiers(input({ broken: null }), null)[2];
-  assert.equal(find(t3, "table").length, 1);
-  assert.ok(!sectionTexts(t3).some((s) => s.startsWith("*Broken Links (")));
+test("a rule the code does not know shows its id and its own level as it is, '-' when no URL was loaded, and has no bullet", () => {
+  const odd = rule({ rule: "no_such_rule", level: "warning", count: 2, urls: [] });
+  const tier = auditBlockTiers(input({ broken: null, week: week({ open: [odd], fixed: [], fresh: [] }) }), null)[0];
+  const rows = auditRows(tier);
+  const [r] = inGroup(rows, GROUP.open);
+  assert.equal(r[1].text, "no_such_rule");
+  assert.equal(r[2].text, "Warning · 2 URL");
+  assert.equal(r[3].text, "-");
+  const [a] = inGroup(rows, GROUP.all);
+  assert.equal(a[1].text, "no_such_rule");
+  assert.equal(a[2].text, "Warning · 2 URL");
+  checkTable(tables(tier, "data_table")[0], false);
+  assert.equal(detailsOf(tier), null);
+  // A level the code does not know shows as it is.
+  const strange = rule({ rule: "no_such_rule", level: "critical" as AuditMessageRule["level"], count: 3, urls: [] });
+  const rows2 = auditRows(auditBlockTiers(input({ broken: null, week: week({ open: [strange], fixed: [], fresh: [] }) }), null)[0]);
+  assert.equal(inGroup(rows2, GROUP.open)[0][2].text, "critical · 3 URL");
+  assert.equal(inGroup(rows2, GROUP.all)[0][2].text, "critical · 3 URL");
 });
 
-test("tier 3 without any rule but with broken links: the one table is the broken links table", () => {
-  const t3 = auditBlockTiers(input({ week: emptyWeek(), broken: report([target()]) }), null)[2];
-  const [rows] = tables(t3, "table");
-  assert.equal(find(t3, "table").length, 1);
-  assert.deepEqual(rows[0].map((c) => c.text), BROKEN_HEADER);
-  assert.equal(rows[1][4].text, brokenCause(404, null));
-  assert.ok(!sectionTexts(t3).some((s) => s.startsWith("*Broken Links (")));
-  checkTable(rows, true);
-});
-
-test("without any rule and any broken link no table is sent in any tier", () => {
-  for (const t of auditBlockTiers(input({ week: emptyWeek(), broken: null }), null)) {
-    assert.equal(find(t, "data_table").length + find(t, "table").length, 0);
+test("links_to_broken: with a broken report its rows say to see the Broken Links rows; without one they list their URLs", () => {
+  const linking = rule({ rule: "links_to_broken", count: 2, urls: ["https://example.com/p1", "https://example.com/p2"] });
+  const w = week({ open: [linking], fixed: [linking], fresh: [linking] });
+  const withBroken = auditRows(auditBlockTiers(input({ week: w }), null)[0]);
+  for (const g of [GROUP.fresh, GROUP.open]) {
+    const [r] = inGroup(withBroken, g);
+    assert.equal(cellText(r[1]), AUDIT_RULE_BY_ID.links_to_broken.title);
+    assert.equal(r[2].text, "Error · 2 URL");
+    assert.equal(r[3].type, "raw_text");
+    assert.equal(r[3].text, SEE_BROKEN);
   }
-  for (const t of auditBlockTiers(healthyInput({ week: emptyWeek(), warnings: 0, notices: 0 }), null)) {
-    assert.equal(find(t, "data_table").length + find(t, "table").length, 0);
+  // A fixed one lists its URLs: those pages are not in the Broken Links rows any more.
+  assert.deepEqual(linkUrls(inGroup(withBroken, GROUP.fixed)[0][3]), ["https://example.com/p1", "https://example.com/p2"]);
+  const without = auditRows(auditBlockTiers(input({ week: w, broken: null }), null)[0]);
+  for (const g of [GROUP.fresh, GROUP.open, GROUP.fixed]) {
+    assert.deepEqual(linkUrls(inGroup(without, g)[0][3]), ["https://example.com/p1", "https://example.com/p2"]);
   }
+  assert.ok(!JSON.stringify(without).includes(SEE_BROKEN));
 });
 
-test("tables: header row of raw_text, equal width, no empty cell, in every tier", () => {
-  for (const tiers of [auditBlockTiers(input(), null), auditBlockTiers(healthyInput(), null), brokenLinksBlockTiers(report([target()]), null)]) {
-    assert.equal(tiers.length, 3);
-    for (const t of tables(tiers[0], "data_table")) checkTable(t, false);
-    for (const t of tables(tiers[1], "data_table")) checkTable(t, false);
-    for (const t of tables(tiers[2], "table")) checkTable(t, true);
-    assert.ok(tables(tiers[0], "data_table").length >= 1);
-    assert.equal(tables(tiers[2], "table").length, 1);
-  }
-});
-
-// ---------- fields, context, lengths ----------
-
-test("figures: the fields of tiers 2 and 3, with the changes", () => {
-  const fields = (o: Partial<AuditMessageInput>) => fieldsOf(auditBlockTiers(input(o), null)[1]);
-  const base = fields({});
-  assert.deepEqual(base, [
-    "*Health score*\n87 / 100 · Good (ขึ้น 2)",
-    "*URL ทั้งหมด*\n512",
-    "*Critical*\n12 (เพิ่ม 3)",
-    "*Warnings*\n40",
-    "*Notices*\n8",
-    "*ปัญหาใหม่*\n6",
-    "*แก้แล้ว*\n2",
-    "*Broken Links*\n1",
+test("all problems rows: one per rule open now, level and count of URLs open now, the split in the last cell", () => {
+  // title_missing: 1 new + 3 already there; description_missing: 5 new; redirect_3xx: 4 already there; h1_missing: only fixed.
+  const rows = auditRows(auditBlockTiers(input(), null)[0]);
+  const all_ = inGroup(rows, GROUP.all);
+  assert.equal(all_.length, 3);
+  for (const r of all_) assert.equal(r.length, 4);
+  assert.deepEqual(all_.map((r) => cellText(r[1])), [
+    AUDIT_RULE_BY_ID.title_missing.title,
+    AUDIT_RULE_BY_ID.description_missing.title,
+    AUDIT_RULE_BY_ID.redirect_3xx.title,
   ]);
-  assert.ok(base.length <= 10);
-  assert.deepEqual(fieldsOf(auditBlockTiers(input(), null)[2]), base);
-  assert.equal(fields({ healthScore: 80, previousHealthScore: 85 })[0], "*Health score*\n80 / 100 · Good (ลง 5)");
-  assert.equal(fields({ healthScore: 85, previousHealthScore: 85 })[0], "*Health score*\n85 / 100 · Good (เท่าเดิม)");
-  assert.equal(fields({ healthScore: 85, previousHealthScore: null })[0], "*Health score*\n85 / 100 · Good");
-  assert.equal(fields({ healthScore: 30, previousHealthScore: null })[0], "*Health score*\n30 / 100 · Weak");
-  assert.equal(fields({ healthScore: 70, previousHealthScore: null })[0], "*Health score*\n70 / 100 · Fair");
-  assert.equal(fields({ healthScore: 91, previousHealthScore: null })[0], "*Health score*\n91 / 100 · Excellent");
-  assert.equal(fields({ errors: 5, previousErrors: 9 })[2], "*Critical*\n5 (ลด 4)");
-  assert.equal(fields({ errors: 1500, previousErrors: 1500 })[2], "*Critical*\n1,500");
-  assert.equal(fields({ broken: null })[7], "*Broken Links*\n0");
-  // With the figures of the crawl the pages scanned come second.
-  assert.deepEqual(fields({ health: health() }).slice(0, 3), ["*Health score*\n87 / 100 · Good (ขึ้น 2)", "*หน้าที่สแกน*\n480", "*URL ทั้งหมด*\n512"]);
-});
-
-test("the layout fallback of tier 1 has the same fields", () => {
-  for (const tiers of [auditBlockTiers(input(), null), auditBlockTiers(input({ health: health() }), null), auditBlockTiers(healthyInput(), null)]) {
-    assert.deepEqual(fieldSections(layoutOf(tiers[0]).fallback), fieldSections(tiers[1]));
-    assert.deepEqual(fieldsOf(layoutOf(tiers[0]).fallback), fieldsOf(tiers[1]));
-    assert.ok(fieldsOf(tiers[1]).length > 0);
-  }
-});
-
-test("context: last block of every tier with the compare date, gone note, truncation, site URL and report link", () => {
-  for (const make of [input, healthyInput]) {
-    const base = make();
-    const tiers = auditBlockTiers(make({ week: { ...base.week, gone: 7 }, truncated: true }), "mars.example.com/");
-    for (const t of tiers) {
-      assert.equal(t[t.length - 1].type, "context");
-      const texts = contextTexts(t);
-      assert.ok(texts.length <= 10);
-      assert.equal(texts[0], SINCE_LINE);
-      assert.ok(texts[1].includes("7") && texts[1].includes("ไม่นับว่าแก้แล้ว"));
-      assert.equal(texts[2], "สแกนไม่ครบทุกหน้า (ถึงจำนวนสูงสุดของการสแกน 1 รอบ)");
-      assert.equal(texts[texts.length - 2], "https://example.com");
-      assert.equal(texts[texts.length - 1], "<https://mars.example.com/website-monitor/links/m1|เปิดรายงานใน Mars>");
-    }
-  }
-});
-
-test("context: no gone note, no truncation note, no report link when there is nothing to say", () => {
-  // Every row lists all its URLs: nothing to explain.
-  const listed = week({ open: [rule({ count: 3 })], fixed: [rule({ rule: "h1_missing", level: "warning", count: 1, urls: ["https://example.com/h"] })], fresh: [] });
-  for (const t of auditBlockTiers(input({ week: listed }), null)) {
-    assert.deepEqual(contextTexts(t), [SINCE_LINE, "https://example.com"]);
-  }
-  for (const t of auditBlockTiers(input({ week: emptyWeek(null) }), null)) {
-    assert.equal(contextTexts(t)[0], "สแกนครั้งแรกของเว็บนี้ ทุกปัญหานับเป็นปัญหาใหม่");
-  }
-  const watchListed = healthyWeek({ open: [rule({ rule: "redirect_3xx", level: "notice", count: 1, urls: ["https://example.com/r"] })], fresh: [], fixed: [] });
-  for (const t of auditBlockTiers(healthyInput({ week: watchListed }), null)) {
-    assert.deepEqual(contextTexts(t), [SINCE_LINE, "https://example.com"]);
-  }
-});
-
-test("context: the site URL is escaped", () => {
-  for (const make of [input, healthyInput]) {
-    const tiers = auditBlockTiers(make({ monitor: { ...monitor, url: "https://example.com/?a=1&b=<2>" } }), null);
-    for (const t of tiers) assert.ok(contextTexts(t).includes("https://example.com/?a=1&amp;b=&lt;2&gt;"));
-  }
-});
-
-test("no report link without appUrl", () => {
-  assert.ok(!all(auditBlockTiers(input(), null)).includes("website-monitor"));
-  assert.ok(!all(auditBlockTiers(healthyInput(), null)).includes("website-monitor"));
-  assert.ok(!all(brokenLinksBlockTiers(report([target()]), null)).includes("website-monitor"));
-  assert.ok(all(auditBlockTiers(input(), APP)).includes("https://mars.example.com/website-monitor/links/m1|"));
-  assert.ok(all(auditBlockTiers(healthyInput(), APP)).includes("https://mars.example.com/website-monitor/links/m1|"));
-});
-
-test("length limits: header, cards, sections, chart titles", () => {
-  const name = "N".repeat(400);
-  const history = [round("2026-12-01T03:00:00Z", 78), round("2026-12-08T03:00:00Z", 87)];
-  for (const tiers of [
-    auditBlockTiers(input({ monitor: { ...monitor, name } }), null),
-    auditBlockTiers(input({ monitor: { ...monitor, name }, health: health({ history }) }), APP),
-    auditBlockTiers(healthyInput({ monitor: { ...monitor, name }, health: health({ history }) }), APP),
-    brokenLinksBlockTiers(report([target()], { monitor: { ...monitor, name } }), null),
-  ]) {
-    for (const t of tiers) {
-      const h = t[0] as { text: { text: string; type: string; emoji: boolean } };
-      assert.equal(h.text.type, "plain_text");
-      assert.equal(h.text.emoji, true);
-      assert.ok(h.text.text.length <= 150);
-      assert.ok(h.text.text.endsWith("…"));
-      for (const s of find(t, "section")) {
-        const fields = (s.fields as { text: string }[] | undefined) ?? [];
-        assert.ok(fields.length <= 10);
-        for (const f of fields) assert.ok(f.text.length <= 2000);
-        if (s.text) assert.ok((s.text as { text: string }).text.length <= 3000);
-      }
-      for (const c of charts(t)) assert.ok(c.title.length <= 50);
-    }
-    const layout = layoutOf(tiers[0]);
-    assert.ok(layout.label.length <= 150);
-    assert.ok(layout.rows.length >= 1 && layout.rows.length <= 5);
-    for (const r of layout.rows) {
-      assert.ok(r.items.length >= 1 && r.items.length <= 3);
-      for (const it of r.items) {
-        assert.ok(it.block.title.text.length <= 150);
-        assert.ok(it.block.subtitle.text.length <= 150);
-      }
-    }
-  }
-  for (const c of charts(auditBlockTiers(input(), null)[0])) assert.ok(c.title.length <= 50);
-});
-
-test("a long cell text is cut to 300 characters", () => {
-  const detail = target({ error: "x".repeat(10), httpStatus: null });
-  const rows = tables(brokenLinksBlockTiers(report([detail]), null)[0], "data_table")[0];
-  for (const c of rows[1]) if (c.type === "raw_text") assert.ok(String(c.text).length <= 300);
-  const longRule = auditBlockTiers(input({ week: week({ open: [rule({ rule: "r".repeat(500) })], fixed: [], fresh: [] }), broken: null }), null);
-  assert.equal(String(tableByCaption(longRule[0], CAPTION.open)![1][0].text).length, 300);
-  assert.equal(String(tableByCaption(longRule[0], CAPTION.matrix)![1][0].text).length, 300);
-  const longWatch = auditBlockTiers(healthyInput({ week: healthyWeek({ open: [rule({ rule: "w".repeat(500), level: "warning" })], fresh: [], fixed: [] }) }), null);
-  assert.equal(String(tableByCaption(longWatch[0], CAPTION.watch)![1][0].text).length, 300);
-});
-
-test("a single row is kept even when it alone is over the budget", () => {
-  const huge = "https://example.com/" + "y".repeat(1990);
-  const rows = tableByCaption(
-    auditBlockTiers(input({ week: week({ open: [rule({ urls: [huge, huge, huge] })], fixed: [], fresh: [] }), broken: null }), null)[0],
-    CAPTION.open,
-  )!;
-  assert.equal(rows.length, 2);
-  checkTable(rows, false);
-});
-
-// ---------- budgets ----------
-
-function worstCase(): AuditMessageInput {
-  const levels = ["error", "warning", "notice"] as const;
-  const rules = (part: string, base: number) =>
-    Array.from({ length: 40 }, (_, i) =>
-      rule({ rule: `${part}_rule_${i}`, level: levels[i % 3], count: 500 - i, urls: [u390(base + i * 3), u390(base + i * 3 + 1), u390(base + i * 3 + 2)] }),
-    );
-  const targets = Array.from({ length: 60 }, (_, i) =>
-    target({
-      url: long(i),
-      inlinkCount: 500 - i,
-      sources: [1, 2, 3].map((n) => ({ url: u390(5000 + n * 100 + i), anchor: "a", area: "content" })),
-    }),
-  );
-  return input({
-    week: week({ open: rules("open", 0), fixed: rules("fixed", 1000), fresh: rules("fresh", 2000), gone: 9 }),
-    broken: report(targets),
-    truncated: true,
-  });
-}
-
-test("worst case: tier 1 and tier 2 data tables stay within 20,000 characters and say what was cut", () => {
-  const tiers = auditBlockTiers(worstCase(), APP);
-  for (const t of [tiers[0], tiers[1]]) {
-    const dts = tables(t, "data_table");
-    assert.equal(dts.length, 5);
-    let total = 0;
-    for (const rows of dts) {
-      total += tableChars(rows);
-      checkTable(rows, false);
-      assert.ok(rows.length - 1 <= 150);
-    }
-    assert.ok(total <= 20000, `data table characters ${total}`);
-    checkDataTableBlocks(t);
-    const ctx = contextTexts(t).join("\n");
-    assert.ok(ctx.includes(`เดิม: แสดง ${tableByCaption(t, CAPTION.open)!.length - 1} จาก 40 รายการ`), ctx);
-    assert.ok(ctx.includes(`แก้แล้ว: แสดง ${tableByCaption(t, CAPTION.fixed)!.length - 1} จาก 40 รายการ`), ctx);
-    assert.ok(ctx.includes(`ใหม่: แสดง ${tableByCaption(t, CAPTION.fresh)!.length - 1} จาก 40 รายการ`), ctx);
-    // 80 rules are open now: the 40 new and the 40 already there.
-    assert.ok(ctx.includes(`ปัญหาทั้งหมด: แสดง ${tableByCaption(t, CAPTION.matrix)!.length - 1} จาก 80 รายการ`), ctx);
-    assert.ok(ctx.includes(`Broken Links: แสดง ${tableByCaption(t, CAPTION.broken)!.length - 1} จาก 60 รายการ`), ctx);
-    assert.ok(tableByCaption(t, CAPTION.open)!.length - 1 < 40);
-    assert.ok(tableByCaption(t, CAPTION.matrix)!.length - 1 <= 60);
-    assert.ok(tableChars(tableByCaption(t, CAPTION.matrix)!) <= 9000);
-    assert.ok(contextTexts(t).length <= 10);
-  }
-});
-
-test("worst case: the legacy table of tier 3 stays within 10,000 characters and the broken links text is cut by whole lines", () => {
-  const t3 = auditBlockTiers(worstCase(), APP)[2];
-  const legacy = tables(t3, "table");
-  assert.equal(legacy.length, 1);
-  assert.ok(tableChars(legacy[0]) <= 10000, String(tableChars(legacy[0])));
-  checkTable(legacy[0], true);
-  assert.deepEqual(legacy[0][0].map((c) => c.text), MATRIX_HEADER);
-  assert.ok(contextTexts(t3).join("\n").includes(`ปัญหาทั้งหมด: แสดง ${legacy[0].length - 1} จาก 80 รายการ`));
-  const text = sectionTexts(t3).find((s) => s.startsWith("*Broken Links ("))!;
-  assert.ok(text.length <= 3000, String(text.length));
-  assert.ok(text.endsWith("… ดูทั้งหมดในรายงาน"));
-  for (const l of text.split("\n")) assert.equal((l.match(/</g) ?? []).length, (l.match(/>/g) ?? []).length);
-  for (const s of sectionTexts(t3)) assert.ok(s.length <= 3000);
-});
-
-test("worst case: block counts, headings and no tags in every tier", () => {
-  const history = Array.from({ length: 12 }, (_, i) => round(`2026-12-${String(i + 1).padStart(2, "0")}T03:00:00Z`, 40 + i));
-  for (const c of [worstCase(), { ...worstCase(), health: health({ history }) }]) {
-    const tiers = auditBlockTiers(c, APP);
-    for (const t of tiers) {
-      assert.ok(t.length <= 50);
-      assertHeadingsInOrder(mrkdwn(t));
-      assert.ok(verdictOf(t).startsWith(":red_circle: *มีปัญหาที่ต้องแก้ "));
-    }
-    assert.ok(charts(tiers[0]).length <= 2);
-    const layout = layoutOf(tiers[0]);
-    assert.ok(layout.rows.length <= 5);
-    for (const r of layout.rows) assert.ok(r.items.length <= 3);
-    const json = all(tiers);
-    assert.ok(!json.includes("<@"));
-    assert.ok(!json.includes("<!"));
-  }
-});
-
-/** 120 rules with 100 long URLs each and 200 broken links with 50 long pages each. */
-function heaviestCase(): AuditMessageInput {
-  const levels = ["error", "warning", "notice"] as const;
-  const rules = (part: string, base: number) =>
-    Array.from({ length: 40 }, (_, i) =>
-      rule({ rule: `${part}_rule_${i}`, level: levels[i % 3], count: 5000 - i, urls: Array.from({ length: 100 }, (_, k) => u390(base + i * 100 + k)) }),
-    );
-  const targets = Array.from({ length: 200 }, (_, i) =>
-    target({
-      url: long(i),
-      inlinkCount: 900 - i,
-      sources: Array.from({ length: 50 }, (_, k) => ({ url: u390(50000 + i * 50 + k), anchor: "a", area: "content" })),
-    }),
-  );
-  return input({
-    week: week({ open: rules("open", 0), fixed: rules("fixed", 10000), fresh: rules("fresh", 20000), gone: 9 }),
-    broken: report(targets),
-    truncated: true,
-  });
-}
-
-test("heaviest case: the data tables of every tier stay within 20,000 characters, each kept row has a URL, the notes say what is missing", () => {
-  const tiers = auditBlockTiers(heaviestCase(), APP);
-  assert.ok(tiers.length === 3 || tiers.length === 4);
-  for (const t of tiers.slice(0, -1)) {
-    const dts = tables(t, "data_table");
-    assert.equal(dts.length, 5);
-    let total = 0;
-    for (const rows of dts) {
-      total += tableChars(rows);
-      assert.ok(rows.length - 1 <= 150);
-    }
-    assert.ok(total <= 20000, `data table characters ${total}`);
-    checkDataTableBlocks(t);
-    for (const caption of [CAPTION.open, CAPTION.fixed, CAPTION.fresh]) {
-      for (const r of tableByCaption(t, caption)!.slice(1)) {
-        assert.ok(elementsOf(r[r.length - 1]).filter((e) => e.type === "link").length >= 3);
-      }
-    }
-    for (const r of tableByCaption(t, CAPTION.broken)!.slice(1)) assert.ok(elementsOf(r[2]).filter((e) => e.type === "link").length >= 3);
-    const ctx = contextTexts(t).join("\n");
-    assert.ok(ctx.includes(`Broken Links: แสดง ${tableByCaption(t, CAPTION.broken)!.length - 1} จาก 200 รายการ`), ctx);
-    assert.ok(ctx.includes("บางแถวแสดง URL ไม่ครบ"));
-    assert.ok(ctx.includes("export?type=issues|"));
-    assert.ok(ctx.includes("export?type=broken-links|"));
-    assert.ok(contextTexts(t).length <= 10);
-    assert.ok(t.length <= 50);
-  }
-  const last = tiers[tiers.length - 1];
-  assert.equal(find(last, "data_table").length, 0);
-  const legacy = tables(last, "table");
-  assert.equal(legacy.length, 1);
-  assert.ok(tableChars(legacy[0]) <= 10000);
-  for (const x of sectionTexts(last)) assert.ok(x.length <= 3000);
-});
-
-// ---------- a site with nothing to fix ----------
-
-test("healthy tier 1: header, verdict, SEO Health cards, the things to watch with their table, the changes, context", () => {
-  assert.equal(isHealthy(healthyInput()), true);
-  const tiers = auditBlockTiers(healthyInput(), APP);
-  assert.equal(tiers.length, 3);
-  assert.deepEqual(tiers[0].map((b) => b.type), ["header", "section", "layout", "divider", "section", "data_table", "section", "context"]);
-  assert.deepEqual(tiers[1].map((b) => b.type), ["header", "section", "section", "divider", "section", "data_table", "section", "context"]);
-  assert.deepEqual(tiers[2].map((b) => b.type), ["header", "section", "section", "divider", "section", "table", "section", "context"]);
-  assert.equal((tiers[0][0].text as { text: string }).text, "SITE AUDIT · Shop <A&B>");
-  assert.deepEqual(cardsOf(layoutOf(tiers[0])), [
-    [["Health score", "87 / 100 · Good (ขึ้น 2)"], ["URL ทั้งหมด", "512"]],
-    [["Critical", "0"], ["Warnings", "9"], ["Notices", "4"]],
-    [["ปัญหาใหม่", "2"], ["แก้แล้ว", "2"], ["Broken Links", "0"]],
+  assert.deepEqual(all_.map((r) => r[2]), [
+    { type: "raw_text", text: "Error · 4 URL" },
+    { type: "raw_text", text: "Warning · 5 URL" },
+    { type: "raw_text", text: "Notice · 4 URL" },
   ]);
-  // The Health score chart is the only chart of the short update, under the cards.
-  const withChart = auditBlockTiers(healthyInput({ health: health({ history: [round("2026-12-01T03:00:00Z", 78), round("2026-12-08T03:00:00Z", 87)] }) }), APP);
-  assert.deepEqual(withChart[0].slice(0, 5).map((b) => b.type), ["header", "section", "layout", "data_visualization", "divider"]);
-  assert.deepEqual(charts(withChart[0]).map((c) => c.title), ["Health score แต่ละรอบสแกน"]);
-  for (const t of withChart.slice(1)) assert.deepEqual(find(t, "data_visualization"), []);
+  assert.deepEqual(all_.map((r) => r[3].text), ["ใหม่ 1 · เดิม 3 · แก้แล้ว 0", "ใหม่ 5 · เดิม 0 · แก้แล้ว 0", "ใหม่ 0 · เดิม 4 · แก้แล้ว 0"]);
+  // A rule that is only in fixed has no row in this group.
+  assert.ok(!all_.some((r) => cellText(r[1]) === AUDIT_RULE_BY_ID.h1_missing.title));
 });
 
-test("healthy: no numbered heading, no text bar, no bar or pie chart and no Broken Links table, in every tier", () => {
-  const cases: AuditMessageInput[] = [
-    healthyInput(),
-    healthyInput({ week: emptyWeek(), warnings: 0, notices: 0 }),
-    healthyInput({ week: emptyWeek(null), warnings: 0, notices: 0 }),
-    healthyInput({ broken: report([]) }),
-    // The third case of the old numbered-headings test: nothing open at all on a first scan.
-    input({ week: emptyWeek(null), broken: null, errors: 0, warnings: 0, notices: 0 }),
-  ];
-  for (const c of cases) {
-    assert.equal(isHealthy(c), true);
-    for (const appUrl of [null, APP]) {
-      const tiers = auditBlockTiers(c, appUrl);
-      for (const t of tiers) {
-        const text = mrkdwn(t);
-        assertNoNumberedHeading(text);
-        assert.ok(!text.includes("█"), text);
-        assert.ok(!text.includes("ไม่พบ Broken Links"));
-        assert.ok(!sectionTexts(t).some((s) => s.startsWith("*Broken Links (")));
-        assert.ok(!find(t, "data_table").some((b) => b.caption !== CAPTION.watch));
-        assert.ok(find(t, "data_table").length + find(t, "table").length <= 1);
-        assert.ok(text.includes("*ข้อควรระวัง*"));
-        assert.ok(t.length <= 50);
-      }
-      assert.deepEqual(charts(tiers[0]), []);
-      const json = all(tiers);
-      for (const bad of [CAPTION.broken, CAPTION.matrix, "ปัญหาแยกตามสถานะ", "สัดส่วนปัญหาที่เปิดอยู่", "Broken Link\"", ":red_circle:"]) assert.ok(!json.includes(bad), bad);
-    }
-  }
+test("all problems rows: a rule that is open and also has fixed URLs shows its fixed count", () => {
+  const w = week({ open: [rule({ rule: "h1_missing", level: "warning", count: 2 })], fixed: [rule({ rule: "h1_missing", level: "warning", count: 6 })], fresh: [] });
+  const [r] = inGroup(auditRows(auditBlockTiers(input({ broken: null, week: w }), null)[0]), GROUP.all);
+  assert.equal(r[2].text, "Warning · 2 URL");
+  assert.equal(r[3].text, "ใหม่ 0 · เดิม 2 · แก้แล้ว 6");
 });
 
-test("healthy: the ข้อควรระวัง heading has the total, the tab link and the level split; the table has its seven columns", () => {
-  const tiers = auditBlockTiers(healthyInput(), APP);
-  for (const t of tiers) {
-    assert.ok(sectionTexts(t).includes(`*ข้อควรระวัง* · 11 รายการ · ${tab("all")}\nWarnings 7 · Notices 4`), mrkdwn(t));
-  }
-  for (const t of auditBlockTiers(healthyInput(), null)) {
-    assert.ok(sectionTexts(t).includes("*ข้อควรระวัง* · 11 รายการ\nWarnings 7 · Notices 4"), mrkdwn(t));
-  }
-  for (const t of [tiers[0], tiers[1]]) {
-    assert.deepEqual(find(t, "data_table").map((b) => b.caption), [CAPTION.watch]);
-    checkDataTableBlocks(t);
-    const rows = tableByCaption(t, CAPTION.watch)!;
-    assert.deepEqual(rows[0].map((c) => c.text), WATCH_HEADER);
-    assert.equal(rows.length, 3);
-    // Warnings first, then notices.
-    const [desc, redirect] = rows.slice(1);
-    assert.equal(desc[0].text, AUDIT_RULE_BY_ID.description_missing.title);
-    assert.equal(desc[1].text, "Warning");
-    assert.equal(desc[2].type, "raw_number");
-    assert.equal(desc[2].value, 7);
-    assert.equal(desc[3].type, "raw_number");
-    assert.equal(desc[3].value, 2);
-    assert.equal(desc[4].text, auditCauseOf("description_missing") ?? "-");
-    assert.equal(desc[5].text, AUDIT_RULE_BY_ID.description_missing.fix);
-    // The new URLs first, then the ones already there, the rest counted.
-    const els = elementsOf(desc[6]);
-    assert.deepEqual(els.filter((e) => e.type === "link").map((e) => e.url), ["https://example.com/new1", "https://example.com/new2", "https://example.com/a"]);
-    assert.equal(els[els.length - 1].text, " และอีก 4");
-    assert.equal(redirect[0].text, AUDIT_RULE_BY_ID.redirect_3xx.title);
-    assert.equal(redirect[1].text, "Notice");
-    assert.equal(redirect[2].value, 4);
-    assert.equal(redirect[3].value, 0);
-    assert.equal(redirect[4].text, auditCauseOf("redirect_3xx") ?? "-");
-    assert.equal(redirect[5].text, AUDIT_RULE_BY_ID.redirect_3xx.fix);
-  }
-  // The legacy tier: the same table as raw_text.
-  const [legacy] = tables(tiers[2], "table");
-  checkTable(legacy, true);
-  assert.deepEqual(legacy[0].map((c) => c.text), WATCH_HEADER);
-  assert.equal(legacy.length, 3);
-  assert.deepEqual(legacy[1].slice(2, 4).map((c) => c.text), ["7", "2"]);
-  assert.ok(!JSON.stringify(tiers[2]).includes('"raw_number"'));
-  assert.ok(!JSON.stringify(tiers[2]).includes('"type":"data_table"'));
+test("all problems rows: every rule of the audit open at once keeps one row each, none cut", () => {
+  const tiers = auditBlockTiers(allRulesInput(), null);
+  const rows = auditRows(tiers[0]);
+  assert.equal(inGroup(rows, GROUP.open).length, AUDIT_RULES.length);
+  assert.equal(inGroup(rows, GROUP.all).length, AUDIT_RULES.length);
+  assert.ok(!notesOf(tiers[0]).join("\n").includes("แสดง"));
 });
 
-test("healthy: a rule this code does not know shows its id, '-' for the cause and the advice, '-' without a URL", () => {
-  const w = healthyWeek({ open: [rule({ rule: "no_such_rule", level: "notice", count: 3, urls: [] })], fresh: [], fixed: [] });
-  const rows = tableByCaption(auditBlockTiers(healthyInput({ week: w }), null)[0], CAPTION.watch)!;
-  assert.deepEqual(rows[1].map((c) => c.text ?? null), ["no_such_rule", "Notice", "3", "0", "-", "-", "-"]);
-  checkTable(rows, false);
+// ---------- site audit: nothing to list ----------
+
+test("no row at all: no table, one tier, a section that says nothing was found", () => {
+  for (const app of [APP, null]) {
+    const tiers = auditBlockTiers(emptyInput(), app);
+    assert.equal(tiers.length, 1);
+    assert.equal((tiers[0][3].text as { text: string }).text, NO_ROWS_TEXT);
+    assert.equal(tiers[0][3].type, "section");
+    assert.ok(!all(tiers).includes('"type":"data_table"'));
+    assert.ok(!all(tiers).includes('"type":"table"'));
+    assert.deepEqual(notesOf(tiers[0]), []);
+  }
+  // The summary is still there: the healthy line and five zeros.
+  assert.equal(summaryOf(auditBlockTiers(emptyInput(), null)[0]), `${HEALTHY_LINE}\n*Broken Links* 0 · *ปัญหาใหม่* 0 · *ปัญหาเดิม* 0 · *ปัญหาที่ได้รับการแก้ไขแล้ว* 0 · *ปัญหาทั้งหมด* 0`);
+  // The first scan of a site, with nothing found, is the same.
+  assert.equal(auditBlockTiers(emptyInput({ week: emptyWeek(null) }), null).length, 1);
+  // A note of the scan still goes under it.
+  const withNotes = auditBlockTiers(emptyInput({ truncated: true, week: { ...emptyWeek(), gone: 2 } }), null)[0];
+  assert.deepEqual(withNotes.map((b) => b.type), ["header", "context", "section", "section", "context"]);
+  assert.equal(notesOf(withNotes).length, 2);
 });
 
-test("healthy: nothing to watch is said in words, without a table, a link or a change line", () => {
-  const none = healthyInput({ week: emptyWeek(), warnings: 0, notices: 0 });
-  for (const appUrl of [null, APP]) {
-    const tiers = auditBlockTiers(none, appUrl);
-    assert.equal(tiers.length, 3);
+// ---------- site audit: a site with nothing to fix ----------
+
+test("healthy site: the healthy line, then the same table with its rows in the other groups", () => {
+  for (const app of [APP, null]) {
+    const tiers = auditBlockTiers(healthyInput(), app);
     for (const t of tiers) {
-      const texts = sectionTexts(t);
-      assert.equal(texts.length, 2);
-      assert.equal(texts[1], "*ข้อควรระวัง*\nไม่มีข้อควรระวัง");
-      assert.ok(!texts.join("\n").includes("?issues="));
-      assert.equal(find(t, "data_table").length + find(t, "table").length, 0);
-      assert.equal(t[t.length - 1].type, "context");
+      assert.ok(leadOf(t).startsWith(HEALTHY_LINE));
+      assert.ok(!all([t]).includes(":red_circle:"));
     }
-    assert.deepEqual(tiers[0].map((b) => b.type), ["header", "section", "layout", "divider", "section", "context"]);
-    assert.deepEqual(tiers[1].map((b) => b.type), ["header", "section", "section", "divider", "section", "context"]);
-  }
-  assert.deepEqual(contextTexts(auditBlockTiers(none, null)[0]), [SINCE_LINE, "https://example.com"]);
-});
-
-test("healthy: the change lines link to the new and the fixed tab, each only when there is a change", () => {
-  const changeOf = (t: SlackBlock[]) => sectionTexts(t).slice(2);
-  for (const t of auditBlockTiers(healthyInput(), APP)) {
-    assert.deepEqual(changeOf(t), [`ปัญหาใหม่ 2 รายการ · ${tab("new")}\nปัญหาที่ได้รับการแก้ไขแล้ว 2 รายการ · ${tab("fixed")}`]);
-    // Under the table, above the context.
-    assert.equal(t[t.length - 2].type, "section");
-    assert.ok(t[t.length - 3].type === "data_table" || t[t.length - 3].type === "table");
-  }
-  for (const t of auditBlockTiers(healthyInput(), null)) {
-    assert.deepEqual(changeOf(t), ["ปัญหาใหม่ 2 รายการ\nปัญหาที่ได้รับการแก้ไขแล้ว 2 รายการ"]);
-  }
-  for (const t of auditBlockTiers(healthyInput({ week: healthyWeek({ fixed: [] }) }), APP)) {
-    assert.deepEqual(changeOf(t), [`ปัญหาใหม่ 2 รายการ · ${tab("new")}`]);
-    assert.ok(!all([t]).includes("?issues=fixed"));
-  }
-  for (const t of auditBlockTiers(healthyInput({ week: healthyWeek({ fresh: [] }) }), APP)) {
-    assert.deepEqual(changeOf(t), [`ปัญหาที่ได้รับการแก้ไขแล้ว 2 รายการ · ${tab("fixed")}`]);
-    assert.ok(!all([t]).includes("?issues=new"));
-  }
-  for (const t of auditBlockTiers(healthyInput({ week: healthyWeek({ fresh: [], fixed: [] }) }), APP)) {
-    assert.deepEqual(changeOf(t), []);
-    assert.ok(!all([t]).includes("?issues=new"));
-    assert.ok(!all([t]).includes("?issues=fixed"));
+    const rows = auditRows(tiers[0]);
+    // No broken link; 1 new, 2 already there, 1 fixed; description_missing 7 (2 + 5) and redirect_3xx 4 open now.
+    assert.deepEqual(groupsOf(rows), [GROUP.fresh, GROUP.open, GROUP.fixed, GROUP.all]);
+    const [desc, redirect] = inGroup(rows, GROUP.all);
+    assert.equal(desc.length, 4);
+    assert.equal(desc[2].text, "Warning · 7 URL");
+    assert.equal(desc[3].text, "ใหม่ 2 · เดิม 5 · แก้แล้ว 0");
+    assert.equal(redirect[2].text, "Notice · 4 URL");
   }
 });
 
-test("healthy: a fixed Error rule and a fixed broken link do not bring the numbered layout back", () => {
-  const w = healthyWeek({ fixed: [rule({ count: 4 })] });
-  const c = healthyInput({ week: w, broken: report([], { fixedCount: 3 }) });
-  assert.equal(isHealthy(c), true);
-  for (const t of auditBlockTiers(c, APP)) {
-    assert.ok(verdictOf(t).startsWith(VERDICT_HEALTHY));
-    assertNoNumberedHeading(mrkdwn(t));
-    assert.ok(sectionTexts(t).some((s) => s.includes(`ปัญหาที่ได้รับการแก้ไขแล้ว 4 รายการ · ${tab("fixed")}`)));
-  }
-  // One Error rule open, or one broken link, and it is the numbered layout again.
-  for (const o of [{ week: healthyWeek({ fresh: [rule({ count: 1 })] }) }, { broken: report([target()]) }, { errors: 1 }]) {
-    for (const t of auditBlockTiers(healthyInput(o), APP)) {
-      assert.ok(verdictOf(t).startsWith(":red_circle: "));
-      assertHeadingsInOrder(mrkdwn(t));
-    }
-  }
+// ---------- site audit: the details section ----------
+
+test("details: the heading is the normal one for a site with something to fix and the watch one for a healthy site", () => {
+  for (const t of auditBlockTiers(input(), APP)) assert.equal(detailsOf(t)!.split("\n")[0], "*สาเหตุและแนะนำให้ทำ*");
+  for (const t of auditBlockTiers(healthyInput(), APP)) assert.equal(detailsOf(t)!.split("\n")[0], "*ข้อควรระวัง: สาเหตุและแนะนำให้ทำ*");
+  // The same with no app URL.
+  assert.equal(detailsOf(auditBlockTiers(input(), null)[0])!.split("\n")[0], "*สาเหตุและแนะนำให้ทำ*");
 });
 
-test("healthy: a watch cell with more than 3 URLs adds a tier with at most 3 URLs in a cell; the note links to the issues file only", () => {
-  const urls = Array.from({ length: 100 }, (_, i) => `https://example.com/p/${String(i).padStart(3, "0")}`);
-  const w = healthyWeek({ open: [rule({ rule: "description_missing", level: "warning", urls, count: 100 })], fresh: [], fixed: [] });
-  const tiers = auditBlockTiers(healthyInput({ week: w }), APP);
-  assert.equal(tiers.length, 4);
-  for (const t of [tiers[0], tiers[1]]) {
-    const els = elementsOf(tableByCaption(t, CAPTION.watch)![1][6]);
-    assert.deepEqual(els.filter((e) => e.type === "link").map((e) => e.url), urls);
-    assert.ok(!all([t]).includes("บางแถวแสดง URL ไม่ครบ"));
-    checkDataTableBlocks(t);
-  }
-  const safe = elementsOf(tableByCaption(tiers[2], CAPTION.watch)![1][6]);
-  assert.equal(safe.filter((e) => e.type === "link").length, 3);
-  assert.equal(safe[safe.length - 1].text, " และอีก 97");
-  const note = contextTexts(tiers[2]).find((x) => x.includes("บางแถวแสดง URL ไม่ครบ"))!;
-  assert.equal(
-    note,
-    "บางแถวแสดง URL ไม่ครบ เพราะ Slack จำกัดขนาดตารางต่อ 1 ข้อความ ดูครบทุก URL: <https://mars.example.com/api/website-monitor/links/m1/audit/export?type=issues|ไฟล์ทุก URL ที่ยังมีปัญหา (CSV)>",
-  );
-  assert.deepEqual(find(tiers[2], "layout"), []);
-  assert.equal(find(tiers[3], "data_table").length, 0);
-  assert.equal(find(tiers[3], "table").length, 1);
-  for (const t of tiers) assertNoNumberedHeading(mrkdwn(t));
+test("details: one Broken Links bullet per kind of failure with the number of links, then one bullet per rule open now in the order of the table", () => {
+  const text = detailsOf(auditBlockTiers(input(), APP)[0])!;
+  assert.deepEqual(text.split("\n"), [
+    "*สาเหตุและแนะนำให้ทำ*",
+    brokenBullet("404", 1, 404, null),
+    ruleBullet("title_missing", "Error", 4),
+    ruleBullet("description_missing", "Warning", 5),
+    ruleBullet("redirect_3xx", "Notice", 4),
+  ]);
 });
 
-/** Nothing to fix, 180 things to watch with 100 long URLs each, 90 fixed rules. */
-function worstWatchCase(): AuditMessageInput {
-  const levels = ["warning", "notice"] as const;
-  const rules = (part: string, base: number) =>
-    Array.from({ length: 90 }, (_, i) =>
-      rule({ rule: `${part}_watch_${i}`, level: levels[i % 2], count: 5000 - i, urls: Array.from({ length: 100 }, (_, k) => u390(base + i * 100 + k)) }),
-    );
-  return input({
-    monitor: { ...monitor, name: "N".repeat(400) },
-    errors: 0,
-    previousErrors: 250,
-    warnings: 400000,
-    notices: 400000,
-    broken: null,
-    week: { since: SINCE, open: rules("open", 0), fresh: rules("fresh", 10000), fixed: rules("fixed", 20000), gone: 9 },
-    truncated: true,
-    health: health({ history: Array.from({ length: 12 }, (_, i) => round(`2026-12-${String(i + 1).padStart(2, "0")}T03:00:00Z`, 80 + i)) }),
+test("details: two broken links with the same cause are one bullet with 2 links; a 404 and a timeout are two bullets", () => {
+  const two = report([target({ url: "https://example.com/g1" }), target({ url: "https://example.com/g2" })]);
+  const same = bulletsOf(detailsOf(auditBlockTiers(input({ week: emptyWeek(), broken: two }), null)[0]));
+  assert.deepEqual(same, [brokenBullet("404", 2, 404, null)]);
+  const mixed = report([
+    target({ url: "https://example.com/g1", inlinkCount: 1 }),
+    target({ url: "https://example.com/g2", inlinkCount: 5, httpStatus: null, error: "timeout" }),
+    target({ url: "https://example.com/g3", inlinkCount: 2 }),
+  ]);
+  const bullets = bulletsOf(detailsOf(auditBlockTiers(input({ week: emptyWeek(), broken: mixed }), null)[0]));
+  // The timeout has the most pages: it comes first.
+  assert.deepEqual(bullets, [brokenBullet("หมดเวลา", 1, null, "timeout"), brokenBullet("404", 2, 404, null)]);
+});
+
+test("details: rule bullets follow the order of the rules (level, then most URLs) with level, count, cause and fix", () => {
+  const w = week({
+    open: [
+      rule({ rule: "redirect_3xx", level: "notice", count: 30 }),
+      rule({ rule: "h1_missing", level: "warning", count: 9 }),
+      rule({ rule: "description_missing", level: "warning", count: 20 }),
+      rule({ rule: "title_missing", level: "error", count: 1 }),
+    ],
+    fixed: [],
+    fresh: [],
   });
-}
-
-test("healthy worst case: the watch table stays within 20,000 characters and 150 rows, each kept row has its URLs, the notes say what is missing", () => {
-  const c = worstWatchCase();
-  assert.equal(isHealthy(c), true);
-  const tiers = auditBlockTiers(c, APP);
-  assert.ok(tiers.length === 3 || tiers.length === 4);
-  for (const t of tiers.slice(0, -1)) {
-    const dts = tables(t, "data_table");
-    assert.equal(dts.length, 1);
-    const rows = tableByCaption(t, CAPTION.watch)!;
-    assert.ok(tableChars(rows) <= 20000, `data table characters ${tableChars(rows)}`);
-    assert.ok(rows.length - 1 <= 150);
-    assert.ok(rows.length - 1 >= 5, String(rows.length - 1));
-    checkDataTableBlocks(t);
-    assert.deepEqual(rows[0].map((x) => x.text), WATCH_HEADER);
-    for (const r of rows.slice(1)) {
-      assert.equal(r.length, 7);
-      assert.ok(elementsOf(r[6]).filter((e) => e.type === "link").length >= 3);
-    }
-    const ctx = contextTexts(t).join("\n");
-    assert.ok(ctx.includes(`ข้อควรระวัง: แสดง ${rows.length - 1} จาก 180 รายการ ดูทั้งหมดในรายงาน`), ctx);
-    assert.ok(ctx.includes("บางแถวแสดง URL ไม่ครบ"));
-    assert.ok(ctx.includes("export?type=issues|"));
-    assert.ok(!ctx.includes("type=broken-links"));
-    assert.ok(contextTexts(t).length <= 10);
+  const bullets = bulletsOf(detailsOf(auditBlockTiers(input({ broken: null, week: w }), null)[0]));
+  assert.deepEqual(bullets, [
+    ruleBullet("title_missing", "Error", 1),
+    ruleBullet("description_missing", "Warning", 20),
+    ruleBullet("h1_missing", "Warning", 9),
+    ruleBullet("redirect_3xx", "Notice", 30),
+  ]);
+  for (const b of bullets) {
+    assert.ok(b.includes("*แนะนำให้ทำ:* "));
   }
-  const last = tiers[tiers.length - 1];
-  assert.equal(find(last, "data_table").length, 0);
-  const legacy = tables(last, "table");
-  assert.equal(legacy.length, 1);
-  assert.ok(tableChars(legacy[0]) <= 10000, String(tableChars(legacy[0])));
-  assert.ok(legacy[0].length - 1 <= 100);
-  checkTable(legacy[0], true);
-  assert.ok(contextTexts(last).join("\n").includes(`ข้อควรระวัง: แสดง ${legacy[0].length - 1} จาก 180 รายการ`));
 });
 
-test("healthy worst case: block counts, cards, charts, section lengths, no numbered heading and no tags in every tier", () => {
-  const tiers = auditBlockTiers(worstWatchCase(), APP);
+test("details: the new and the already-there URLs of a rule count together in its bullet", () => {
+  const w = week({ open: [rule({ rule: "h1_missing", level: "warning", count: 2 })], fixed: [], fresh: [rule({ rule: "h1_missing", level: "warning", count: 3 })] });
+  assert.deepEqual(bulletsOf(detailsOf(auditBlockTiers(input({ broken: null, week: w }), null)[0])), [ruleBullet("h1_missing", "Warning", 5)]);
+});
+
+test("details: a rule that is only fixed has no bullet", () => {
+  // h1_missing is only in fixed in the default week.
+  for (const t of auditBlockTiers(input(), APP)) {
+    const text = detailsOf(t)!;
+    assert.ok(!text.includes(AUDIT_RULE_BY_ID.h1_missing.title));
+    assert.equal(bulletsOf(text).length, 4);
+  }
+  const onlyFixed = input({ broken: null, errors: 0, warnings: 0, notices: 0, week: week({ open: [], fresh: [], fixed: [rule({ rule: "h1_missing", level: "warning", count: 2 })] }) });
+  for (const t of auditBlockTiers(onlyFixed, APP)) {
+    assert.equal(detailsOf(t), null);
+    assert.ok(!all([t]).includes(AUDIT_RULE_BY_ID.h1_missing.fix ?? "no fix"));
+  }
+});
+
+test("details: a healthy site lists what to watch, the warnings before the notices", () => {
+  const text = detailsOf(auditBlockTiers(healthyInput(), APP)[0])!;
+  assert.deepEqual(text.split("\n"), [
+    "*ข้อควรระวัง: สาเหตุและแนะนำให้ทำ*",
+    ruleBullet("description_missing", "Warning", 7),
+    ruleBullet("redirect_3xx", "Notice", 4),
+  ]);
+});
+
+test("details: there is no details section when nothing is open", () => {
+  for (const app of [APP, null]) {
+    for (const t of auditBlockTiers(emptyInput(), app)) assert.equal(detailsOf(t), null);
+    const fixedOnly = input({ broken: null, errors: 0, warnings: 0, notices: 0, week: week({ open: [], fresh: [], fixed: [rule({ rule: "h1_missing", level: "warning", count: 2 })] }) });
+    for (const t of auditBlockTiers(fixedOnly, app)) assert.equal(detailsOf(t), null);
+  }
+});
+
+test("details: at most 8 bullets, whole bullets only, and a last line that counts the rest with a link to all problems", () => {
+  const sixKinds = report([404, 410, 401, 403, 429, 500].map((s) => target({ url: `https://example.com/s${s}`, httpStatus: s })));
+  const tiers = auditBlockTiers(allRulesInput({ broken: sixKinds }), APP);
   for (const t of tiers) {
-    assert.ok(t.length <= 50);
-    assert.equal(t[t.length - 1].type, "context");
-    assert.ok(verdictOf(t).startsWith(`${VERDICT_HEALTHY}\nมีข้อควรระวัง `));
-    assertNoNumberedHeading(mrkdwn(t));
-    const h = t[0] as { text: { text: string } };
-    assert.ok(h.text.text.length <= 150);
-    for (const s of find(t, "section")) {
-      const fields = (s.fields as { text: string }[] | undefined) ?? [];
-      assert.ok(fields.length <= 10);
-      for (const f of fields) assert.ok(f.text.length <= 2000);
-      if (s.text) assert.ok((s.text as { text: string }).text.length <= 3000);
-    }
-    assert.ok(sectionTexts(t).some((s) => s.includes(`· ${tab("new")}`)));
-    assert.ok(sectionTexts(t).some((s) => s.includes(`· ${tab("fixed")}`)));
+    const lines = detailsOf(t)!.split("\n");
+    // Heading, 8 bullets, the line with the rest: 6 kinds of broken link + 43 rules = 49 items, 41 left out.
+    assert.equal(lines.length, 10);
+    assert.equal(bulletsOf(lines.join("\n")).length, 8);
+    assert.equal(lines[9], `และอีก ${AUDIT_RULES.length + 6 - 8} ข้อ ดูสาเหตุครบทุกข้อใน <${tab("all")}|ปัญหาทั้งหมด>`);
+    assert.equal(lines[9], "และอีก 41 ข้อ ดูสาเหตุครบทุกข้อใน <" + tab("all") + "|ปัญหาทั้งหมด>");
+    // The 6 kinds of broken link first, then the first rules of the table.
+    for (const l of lines.slice(1, 7)) assert.ok(l.startsWith("• *Broken Links "), l);
+    assert.equal(lines[7], ruleBullet("broken_css_js", "Error", 1));
+    for (const l of lines.slice(1, 9)) assert.ok(l.includes(" *แนะนำให้ทำ:* ") && l.length > 40, l);
   }
-  const c = charts(tiers[0]);
-  assert.equal(c.length, 1);
-  assert.ok(c[0].title.length <= 50);
-  assert.equal(c[0].chart.series![0].data.length, MAX_HEALTH_HISTORY);
-  for (const d of c[0].chart.series![0].data) assert.ok(d.label.length <= 20);
-  assert.equal(new Set(c[0].chart.axis_config!.categories).size, MAX_HEALTH_HISTORY);
-  const layout = layoutOf(tiers[0]);
-  assert.ok(layout.rows.length <= 5);
-  for (const r of layout.rows) {
-    assert.ok(r.items.length <= 3);
-    for (const it of r.items) {
-      assert.ok(it.block.title.text.length <= 150);
-      assert.ok(it.block.subtitle.text.length <= 150);
-    }
-  }
-  for (const fields of fieldSections(layout.fallback)) assert.ok(fields.length <= 10);
-  const json = all(tiers);
-  assert.ok(!json.includes("<@"));
-  assert.ok(!json.includes("<!"));
 });
 
-test("healthy: many short things to watch fill the room, never more than 150 data rows", () => {
-  const short = Array.from({ length: 200 }, (_, i) => rule({ rule: `watch_${String(i).padStart(3, "0")}`, level: "notice", count: 1, urls: [`https://example.com/w${i}`] }));
-  const tiers = auditBlockTiers(healthyInput({ week: healthyWeek({ open: short, fresh: [], fixed: [] }) }), null);
-  assert.equal(tiers.length, 3);
-  for (const t of [tiers[0], tiers[1]]) {
-    const rows = tableByCaption(t, CAPTION.watch)!;
-    assert.equal(rows.length - 1, 150);
-    assert.ok(tableChars(rows) <= 18500);
-    checkDataTableBlocks(t);
-    assert.ok(contextTexts(t).join("\n").includes("ข้อควรระวัง: แสดง 150 จาก 200 รายการ ดูทั้งหมดในรายงาน"));
+test("details: the line with the rest has no link without an app URL", () => {
+  for (const t of auditBlockTiers(allRulesInput(), null)) {
+    const lines = detailsOf(t)!.split("\n");
+    assert.equal(bulletsOf(lines.join("\n")).length, 8);
+    assert.equal(lines[lines.length - 1], `และอีก ${AUDIT_RULES.length - 8} ข้อ ดูสาเหตุครบทุกข้อในรายงาน`);
+    assert.ok(!lines.join("\n").includes("<http"));
   }
-  const [legacy] = tables(tiers[2], "table");
-  assert.ok(legacy.length - 1 <= 30);
-  assert.ok(tableChars(legacy) <= 9000);
+});
+
+test("details: with 8 items or fewer there is no line with the rest", () => {
+  const w = week({ open: AUDIT_RULES.slice(0, 7).map((d) => rule({ rule: d.id, level: d.level, count: 1 })), fixed: [], fresh: [] });
+  const text = detailsOf(auditBlockTiers(input({ broken: report([target()]), week: w }), APP)[0])!;
+  assert.equal(bulletsOf(text).length, 8);
+  assert.ok(!text.includes("และอีก"));
+});
+
+test("details: the section never has more than 3,000 characters, bullets never more than 2,800", () => {
+  const kinds = report([404, 410, 401, 403, 429, 500, 418].map((s) => target({ url: `https://example.com/s${s}`, httpStatus: s })));
+  const inputs = [heavyInput(), allRulesInput(), allRulesInput({ broken: kinds }), input(), healthyInput()];
+  for (const n of inputs) {
+    for (const app of [APP, null]) {
+      for (const t of auditBlockTiers(n, app)) {
+        const text = detailsOf(t);
+        if (text === null) continue;
+        assert.ok(text.length <= 3000, `section ${text.length}`);
+        const lines = text.split("\n");
+        const body = lines.filter((l, i) => i === 0 || l.startsWith("• ")).join("\n");
+        assert.ok(body.length <= 2800, `bullets ${body.length}`);
+        assert.ok(bulletsOf(text).length <= 8);
+        for (const b of find(t, "section")) assert.ok(String((b.text as { text: string }).text).length <= 3000);
+      }
+    }
+  }
+});
+
+// ---------- site audit: the notes ----------
+
+test("notes: no context block after the table when there is nothing to say", () => {
+  for (const t of auditBlockTiers(quietInput(), APP)) {
+    assert.equal(find(t, "context").length, 1);
+    assert.deepEqual(notesOf(t), []);
+    assert.equal(t[1].type, "context");
+  }
+  assert.deepEqual(auditBlockTiers(quietInput(), APP)[0].map((b) => b.type), ["header", "context", "section", "data_table", "section", "section"]);
+});
+
+test("notes: the gone line, the truncation note and the notes of the table, in that order", () => {
+  const tiers = auditBlockTiers(input({ truncated: true, week: week({ gone: 4 }) }), APP);
+  for (const t of tiers) {
+    const notes = notesOf(t);
+    assert.equal(notes[0], "อีก 4 รายการหายไปเพราะ URL ไม่ถูกสแกนอีก (ไม่นับว่าแก้แล้ว)");
+    assert.equal(notes[1], "สแกนไม่ครบทุกหน้า (ถึงจำนวนสูงสุดของการสแกน 1 รอบ)");
+    // Every tier, the legacy table too, says that some rows list fewer URLs than they stand for.
+    assert.equal(notes.length, 3);
+    assert.ok(notes[2].includes("บางแถวแสดง URL ไม่ครบ"), notes[2]);
+    // The block after the table is the notes; the one in front of the table is the about line.
+    assert.equal(find(t, "context").length, 2);
+    const types = t.map((b) => b.type);
+    assert.ok(types.lastIndexOf("context") > types.findIndex((x) => x === "data_table" || x === "table"));
+  }
+});
+
+test("notes: only the gone line, only the truncation note", () => {
+  for (const t of auditBlockTiers(quietInput({ week: week({ open: [rule()], fixed: [], fresh: [], gone: 4 }) }), APP)) {
+    assert.deepEqual(notesOf(t), ["อีก 4 รายการหายไปเพราะ URL ไม่ถูกสแกนอีก (ไม่นับว่าแก้แล้ว)"]);
+  }
+  for (const t of auditBlockTiers(quietInput({ truncated: true }), APP)) {
+    assert.deepEqual(notesOf(t), ["สแกนไม่ครบทุกหน้า (ถึงจำนวนสูงสุดของการสแกน 1 รอบ)"]);
+  }
+});
+
+test("notes: the compare date, the site URL and the report link are not in the notes", () => {
+  for (const t of auditBlockTiers(quietInput({ truncated: true, week: week({ open: [rule()], fixed: [], fresh: [], gone: 4 }) }), APP)) {
+    const text = notesOf(t).join("\n");
+    assert.ok(!text.includes(SINCE_LINE));
+    assert.ok(!text.includes("https://example.com"));
+    assert.ok(!text.includes("เปิดรายงานใน Mars"));
+  }
+});
+
+test("notes: a note with the issues file when a rule stands for more URLs than were loaded; with the Broken Links file when a link has more pages", () => {
+  // Rules: description_missing says 5 URLs and has 3. The broken link is on 1 page and the 1 page is loaded.
+  const issues = notesOf(auditBlockTiers(input(), APP)[0]).join("\n");
+  assert.ok(issues.includes("บางแถวแสดง URL ไม่ครบ"), issues);
+  assert.ok(issues.includes("/audit/export?type=issues|"), issues);
+  assert.ok(!issues.includes("type=broken-links"), issues);
+  // Broken link on 30 pages, 1 loaded; every rule has all its URLs.
+  const pages = notesOf(auditBlockTiers(quietInput({ broken: report([target({ inlinkCount: 30 })]) }), APP)[0]).join("\n");
+  assert.ok(pages.includes("/audit/export?type=broken-links|"), pages);
+  assert.ok(!pages.includes("type=issues"), pages);
+  // Without an app URL the note has no link.
+  const bare = notesOf(auditBlockTiers(input(), null)[0]).join("\n");
+  assert.ok(bare.includes("บางแถวแสดง URL ไม่ครบ"));
+  assert.ok(!bare.includes("export?type"));
+  // Everything listed: no note.
+  assert.ok(!all(auditBlockTiers(quietInput(), APP)).includes("บางแถวแสดง URL ไม่ครบ"));
+});
+
+// ---------- site audit: the report link ----------
+
+test("report link: the last section is a link to the report, only with an app URL", () => {
+  for (const app of [APP, `${APP}/`, "mars.example.com/"]) {
+    for (const t of auditBlockTiers(input(), app)) {
+      const last = t[t.length - 1];
+      assert.equal(last.type, "section");
+      assert.deepEqual(last.text, { type: "mrkdwn", text: `→ <${REPORT}|เปิดรายงานใน Mars>` });
+    }
+  }
+  for (const app of [null, ""]) {
+    for (const t of auditBlockTiers(input(), app)) assert.equal(reportLinkOf(t), null);
+  }
+});
+
+// ---------- site audit: tiers ----------
+
+test("tiers: with at most 3 URLs in every cell there are two tiers, the table and the legacy table", () => {
+  const tiers = auditBlockTiers(input(), APP);
+  assert.equal(tiers.length, 2);
+  assert.equal(find(tiers[0], "data_table").length, 1);
+  assert.equal(find(tiers[1], "table").length, 1);
+});
+
+test("tiers: a cell with more than 3 URLs adds a tier with at most 3 URLs in a cell and the rest counted", () => {
+  const urls = Array.from({ length: 12 }, (_, i) => `https://example.com/page-${i}`);
+  const pages = Array.from({ length: 9 }, (_, i) => ({ url: `https://example.com/src-${i}`, anchor: "a", area: "content" }));
+  const tiers = auditBlockTiers(input({ week: week({ open: [rule({ count: 40, urls })], fixed: [], fresh: [] }), broken: report([target({ inlinkCount: 20, sources: pages })]) }), APP);
+  assert.equal(tiers.length, 3);
+  assert.deepEqual(tiers.map((t) => t[3].type), ["data_table", "data_table", "table"]);
+  const full = auditRows(tiers[0]);
+  assert.deepEqual(linkUrls(inGroup(full, GROUP.open)[0][3]), urls);
+  assert.equal(elementsOf(inGroup(full, GROUP.open)[0][3]).pop()!.text, " และอีก 28");
+  assert.deepEqual(linkUrls(inGroup(full, GROUP.broken)[0][3]), pages.map((p) => p.url));
+  assert.equal(elementsOf(inGroup(full, GROUP.broken)[0][3]).pop()!.text, " และอีก 11 หน้า");
+  const safe = auditRows(tiers[1]);
+  assert.deepEqual(linkUrls(inGroup(safe, GROUP.open)[0][3]), urls.slice(0, 3));
+  assert.equal(elementsOf(inGroup(safe, GROUP.open)[0][3]).pop()!.text, " และอีก 37");
+  assert.deepEqual(linkUrls(inGroup(safe, GROUP.broken)[0][3]), pages.slice(0, 3).map((p) => p.url));
+  assert.equal(elementsOf(inGroup(safe, GROUP.broken)[0][3]).pop()!.text, " และอีก 17 หน้า");
+  // Same groups, same header, same caption in every tier.
+  for (const t of tiers.slice(0, 2)) assert.equal(find(t, "data_table")[0].caption, AUDIT_CAPTION);
+  assert.deepEqual(groupsOf(safe), groupsOf(full));
+});
+
+test("legacy table: the same rows as raw text, the same header and group order", () => {
+  const tiers = auditBlockTiers(input(), APP);
+  const last = tiers[tiers.length - 1];
+  const [legacy] = tables(last, "table");
+  assert.deepEqual(legacy[0].map((c) => c.text), AUDIT_HEADER);
   checkTable(legacy, true);
-  assert.ok(contextTexts(tiers[2]).join("\n").includes(`ข้อควรระวัง: แสดง ${legacy.length - 1} จาก 200 รายการ`));
+  const rows = legacy.slice(1);
+  assert.deepEqual(groupsOf(rows), GROUP_ORDER);
+  const data = auditRows(tiers[0]);
+  assert.equal(rows.length, data.length);
+  for (const r of rows) assert.equal(r.length, 4);
+  assert.deepEqual(inGroup(rows, GROUP.broken)[0][2], { type: "raw_text", text: "404 · ใหม่ · 1 หน้า" });
+  assert.deepEqual(inGroup(rows, GROUP.fresh)[0][2], { type: "raw_text", text: "Warning · 5 URL" });
+  assert.equal(JSON.stringify(last).includes("raw_number"), false);
+  for (let i = 0; i < rows.length; i++) {
+    assert.equal(cellText(rows[i][1]), cellText(data[i][1]));
+    assert.equal(cellText(rows[i][2]), cellText(data[i][2]));
+  }
+});
+
+// ---------- site audit: cells ----------
+
+test("a URL longer than 400 characters is written as text, not as a link; 400 is still a link", () => {
+  const exactly = `https://example.com/${"a".repeat(380)}`;
+  assert.equal(exactly.length, 400);
+  const tooLong = `${exactly}b`;
+  const w = week({ open: [rule({ urls: [exactly], count: 1 }), rule({ rule: "h1_missing", level: "warning", urls: [tooLong], count: 1 })], fixed: [], fresh: [] });
+  const rows = inGroup(auditRows(auditBlockTiers(input({ week: w, broken: null }), null)[0]), GROUP.open);
+  assert.deepEqual(elementsOf(rows[0][3]).map((e) => e.type), ["link"]);
+  assert.deepEqual(elementsOf(rows[1][3]).map((e) => e.type), ["text"]);
+  // A broken link and the page that holds it.
+  const long400 = (c: string) => `https://example.com/${c.repeat(500)}`;
+  const brokenRows = auditRows(
+    auditBlockTiers(input({ week: emptyWeek(), broken: report([target({ url: long400("b"), sources: [{ url: long400("c"), anchor: null, area: "content" }] })]) }), null)[0],
+  );
+  assert.ok(elementsOf(brokenRows[0][1]).every((e) => e.type === "text"));
+  assert.ok(elementsOf(brokenRows[0][3]).every((e) => e.type === "text"));
+  assert.ok(!JSON.stringify(brokenRows).includes('"type":"link"'));
+});
+
+test("a URL that is not http(s) becomes plain text, not a link", () => {
+  const w = week({ open: [rule({ urls: ["ftp://example.com/x"], count: 1 })], fixed: [], fresh: [] });
+  const [row] = inGroup(auditRows(auditBlockTiers(input({ week: w, broken: null }), null)[0]), GROUP.open);
+  assert.deepEqual(elementsOf(row[3]).map((e) => e.type), ["text"]);
+});
+
+test("a long cell text is cut to 300 characters; no cell is empty", () => {
+  const w = week({ open: [rule({ rule: "x".repeat(500), urls: [] })], fixed: [], fresh: [] });
+  const tiers = auditBlockTiers(input({ broken: null, week: w }), null);
+  const rows = auditRows(tiers[0]);
+  assert.equal(String(inGroup(rows, GROUP.open)[0][1].text).length, 300);
+  assert.ok(String(inGroup(rows, GROUP.open)[0][1].text).endsWith("…"));
+  checkTable(tables(tiers[0], "data_table")[0], false);
+  checkTable(tables(tiers[tiers.length - 1], "table")[0], true);
+});
+
+// ---------- site audit: limits ----------
+
+test("a very large audit: at most 150 data rows, 18,500 characters, 300 characters a cell, 50 blocks; every group keeps a row", () => {
+  const big = heavyInput();
+  const tiers = auditBlockTiers(big, APP);
+  assert.ok(tiers.length >= 2);
+  for (const t of tiers.slice(0, -1)) {
+    assert.ok(t.length <= 50);
+    const [rows] = tables(t, "data_table");
+    assert.ok(rows.length - 1 <= 150, `rows ${rows.length - 1}`);
+    assert.ok(tableChars(rows) <= 18500, `characters ${tableChars(rows)}`);
+    checkTable(rows, false);
+    for (const r of rows) assert.equal(r.length, 4);
+    for (const r of rows) for (const c of r) if (c.type !== "rich_text") assert.ok(String(c.text).length <= 300);
+    for (const g of GROUP_ORDER) assert.ok(inGroup(rows.slice(1), g).length >= 1, `group ${g} has no row`);
+    assert.deepEqual(groupsOf(rows.slice(1)), GROUP_ORDER);
+  }
+  for (const t of tiers) assert.ok(t.length <= 7);
+});
+
+test("a very large audit: the notes say how many rows of each group are shown, and where every URL is", () => {
+  const tiers = auditBlockTiers(heavyInput(), APP);
+  const totals: Record<string, number> = { [GROUP.broken]: 120, [GROUP.fresh]: 20, [GROUP.open]: 43, [GROUP.fixed]: 25, [GROUP.all]: 63 };
+  for (const t of tiers.slice(0, -1)) {
+    const rows = auditRows(t);
+    const notes = notesOf(t);
+    // The gone line and the truncation note come first.
+    assert.ok(notes[0].startsWith("อีก 9 รายการหายไป"), notes[0]);
+    assert.ok(notes[1].startsWith("สแกนไม่ครบทุกหน้า"), notes[1]);
+    const ctx = notes.join("\n");
+    let cut = 0;
+    for (const g of GROUP_ORDER) {
+      const shown = inGroup(rows, g).length;
+      if (shown < totals[g]) {
+        cut++;
+        assert.ok(ctx.includes(`${g}: แสดง ${shown} จาก ${totals[g]} รายการ ดูทั้งหมดในรายงาน`), `${g}: ${ctx}`);
+      } else {
+        assert.ok(!ctx.includes(`${g}: แสดง`), g);
+      }
+    }
+    assert.ok(cut > 0, "this input cannot fit");
+    assert.ok(ctx.includes("บางแถวแสดง URL ไม่ครบ"), ctx);
+    assert.ok(ctx.includes("/audit/export?type=issues|"), ctx);
+    assert.ok(ctx.includes("/audit/export?type=broken-links|"), ctx);
+    assert.ok(ctx.includes("/api/website-monitor/links/m1/audit/export"), ctx);
+  }
+});
+
+test("a very large audit: the legacy table has at most 30 data rows, the same header, rows of every group in the group order, and says what was cut", () => {
+  const tiers = auditBlockTiers(heavyInput(), APP);
+  const last = tiers[tiers.length - 1];
+  assert.ok(last.length <= 50);
+  const [legacy] = tables(last, "table");
+  assert.ok(legacy.length - 1 <= 30, `rows ${legacy.length - 1}`);
+  assert.ok(tableChars(legacy) <= 10000, `characters ${tableChars(legacy)}`);
+  assert.deepEqual(legacy[0].map((c) => c.text), AUDIT_HEADER);
+  checkTable(legacy, true);
+  for (const r of legacy) assert.equal(r.length, 4);
+  // A long first group does not leave the groups after it without a row.
+  assert.deepEqual(groupsOf(legacy.slice(1)), GROUP_ORDER);
+  assert.ok(notesOf(last).join("\n").includes(`ตาราง: แสดง ${legacy.length - 1} จาก `));
+});
+
+test("many short rows fill the room but never pass 150 data rows", () => {
+  const targets = Array.from({ length: 400 }, (_, i) => target({ url: `https://example.com/g${i}`, inlinkCount: 1, sources: [{ url: `https://example.com/s${i}`, anchor: "a", area: "content" }] }));
+  const rules = Array.from({ length: 300 }, (_, i) => rule({ rule: `open_rule_${i}`, level: "notice", count: 1, urls: [`https://example.com/o${i}`] }));
+  const tiers = auditBlockTiers(input({ broken: report(targets), week: week({ open: rules, fixed: [], fresh: [] }) }), null);
+  const [rows] = tables(tiers[0], "data_table");
+  assert.ok(rows.length - 1 <= 150);
+  assert.ok(rows.length - 1 >= 100, String(rows.length - 1));
+  assert.ok(tableChars(rows) <= 18500);
+  checkTable(rows, false);
 });
 
 // ---------- broken links builder ----------
@@ -1797,15 +1271,12 @@ test("broken links builder: figures, tiers and the report link", () => {
 
 test("scan messages never tag anyone", () => {
   const mixed = [
-    auditBlockTiers(input(), APP),
-    auditBlockTiers(input({ week: emptyWeek(), broken: null }), null),
-    auditBlockTiers(healthyInput(), APP),
-    auditBlockTiers(worstWatchCase(), APP),
-    auditBlockTiers(heaviestCase(), APP),
+    ...everyKind(),
+    auditBlockTiers(heavyInput(), APP),
     brokenLinksBlockTiers(report([target({ isNew: true })]), APP),
   ];
   for (const tiers of mixed) {
-    assert.ok(!all(tiers).includes("<@"));
+    for (const mark of TAG_MARKS) assert.ok(!all(tiers).includes(mark), mark);
     assert.ok(!all(tiers).includes("<!"));
   }
 });
