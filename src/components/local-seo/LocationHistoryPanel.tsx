@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import type { ScanListItemDTO, ScanStatus } from "@/lib/local-seo/types";
 import { RankDot, fmtDateTime, fmtRank, thb } from "./shared";
 
-const STATUS: Record<ScanStatus, { label: string; tone: ChipTone }> = {
+export const SCAN_STATUS: Record<ScanStatus, { label: string; tone: ChipTone }> = {
   RUNNING: { label: "กำลังสแกน", tone: "info" },
   DONE: { label: "เสร็จแล้ว", tone: "ok" },
   FAILED: { label: "ไม่สำเร็จ", tone: "bad" },
@@ -47,7 +47,7 @@ export default function LocationHistoryPanel({ scans, selectedId, onSelect }: {
                     <span className="block">เฉลี่ย {fmtRank(avg)}</span>
                     <span className="block">{thb(s.costUsd)}</span>
                   </span>
-                  <Chip tone={STATUS[s.status].tone}>{STATUS[s.status].label}</Chip>
+                  <Chip tone={SCAN_STATUS[s.status].tone}>{SCAN_STATUS[s.status].label}</Chip>
                 </button>
               </li>
             );
