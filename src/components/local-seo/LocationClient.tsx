@@ -376,7 +376,7 @@ export default function LocationClient({ id }: { id: string }) {
                 <div
                   className={cn(
                     FLOAT_CARD,
-                    "absolute right-4 z-10 w-[300px] overflow-y-auto p-4",
+                    "absolute right-4 z-10 w-[300px] overflow-y-auto overflow-x-hidden p-4",
                     // Opposite half of the map from the dot, so the card never covers the dot it describes.
                     selectedPoint.lat >= scan.scan.centerLat ? "bottom-24 max-h-[calc(100%-7rem)]" : "top-4 max-h-[calc(100%-2rem)]",
                   )}
@@ -387,7 +387,7 @@ export default function LocationClient({ id }: { id: string }) {
                       <X className="h-4 w-4" />
                     </Button>
                   </div>
-                  <GridPointCard point={selectedPoint} ourPlaceId={scan.scan.placeId} placeTitles={scan.placeTitles} />
+                  <GridPointCard point={selectedPoint} ourPlaceId={scan.scan.placeId} placeTitles={scan.placeTitles} centerLat={scan.scan.centerLat} centerLng={scan.scan.centerLng} />
                 </div>
               ) : null}
             </div>
@@ -401,7 +401,7 @@ export default function LocationClient({ id }: { id: string }) {
 
             {wide ? null : (
               <Panel title="จุดที่เลือก">
-                <GridPointCard point={selectedPoint} ourPlaceId={scan.scan.placeId} placeTitles={scan.placeTitles} />
+                <GridPointCard point={selectedPoint} ourPlaceId={scan.scan.placeId} placeTitles={scan.placeTitles} centerLat={scan.scan.centerLat} centerLng={scan.scan.centerLng} />
               </Panel>
             )}
 
