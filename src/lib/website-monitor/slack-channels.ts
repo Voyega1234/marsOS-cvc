@@ -10,13 +10,18 @@
  * extra table too (scripts/sql/add-website-monitor-extra-channels-table.sql), so every read here answers "no bot token / no
  * channel / no extras" while a table does not exist and every write that needs a missing table says so in Thai.
  *
- * Routing of a message of kind K of monitor M in organization O (a message goes to EVERY destination of the first rule that applies):
- *   1. O has a bot token and M has channels of kind K  -> those channels     (via "channel")
- *      (kind "audit" with no audit channels uses the Website Monitor channels of M)
- *   2. O has a bot token and a default channel          -> the default       (via "default")
- *   3. O has a webhook                                  -> the webhook       (via "webhook")
- *   4. otherwise                                        -> nothing is sent   (via "none")
+ * Routing of a Website Monitor message (kind "monitor") of monitor M in organization O (a message goes to EVERY destination
+ * of the first rule that applies):
+ *   1. O has a bot token and M has Website Monitor channels -> those channels     (via "channel")
+ *   2. O has a bot token and a default channel               -> the default       (via "default")
+ *   3. O has a webhook                                       -> the webhook       (via "webhook")
+ *   4. otherwise                                             -> nothing is sent   (via "none")
  * When a bot post (1 or 2) fails and O has a webhook, the message goes to the webhook with a warning line on top.
+ *
+ * Routing of the Site Audit report (kind "audit"): only the Site Audit channels picked for M, with the bot token. It never
+ * uses the Website Monitor channels of M, the default channel or the webhook (owner's rule, 2026-12-15: the two kinds are
+ * connected separately and the report must not land in the uptime channel). No Site Audit channel = nothing is sent (via
+ * "none") and the report stays in the app; a failed post is reported as failed, it does not go to the webhook.
  * The token and the webhook URL are never logged and never returned to a client.
  */
 import { prisma } from "@/lib/prisma";
@@ -41,7 +46,7 @@ export { MAX_CHANNELS_PER_KIND };
 /** "monitor" = every Website Monitor alert except the scan report; "audit" = the Site Audit / broken-link report. */
 export type ChannelKind = "monitor" | "audit";
 
-/** The channels of one monitor, per kind. Site Audit channels are only the ones picked for it (see channelsFor for the fallback). */
+/** The channels of one monitor, per kind. Each kind holds only the channels picked for it. */
 export interface MonitorChannelSet {
   monitor: SlackChannelDto[];
   audit: SlackChannelDto[];
@@ -69,6 +74,17 @@ export type Destination =
 export const SLACK_STORAGE_MESSAGE =
   "ยังไม่ได้สร้างตารางของ Slack channel ในฐานข้อมูลนี้ (รัน scripts/sql/add-website-monitor-links-channels-tables.sql ก่อน)";
 
+/** What a Website Monitor send answers when the organization has nothing saved for Slack. */
+export const NO_SLACK_MESSAGE = "ยังไม่ได้ตั้งค่า Slack (ไม่มีทั้ง webhook URL และ Bot token)";
+
+/** What a send of the Site Audit report answers when the site has no Site Audit channel. */
+export const AUDIT_NO_CHANNEL_MESSAGE =
+  "เว็บนี้ยังไม่ได้เลือก Slack channel ของ Site Audit จึงไม่ส่งรายงานเข้า Slack (รายงาน Site Audit ไม่ส่งเข้า channel ของ Website Monitor) เลือก channel ได้ที่ปุ่ม Edit ของเว็บ";
+
+/** The same, when the organization has no bot token: a Site Audit channel can only be reached with the bot. */
+export const AUDIT_NO_BOT_MESSAGE =
+  "ยังไม่ได้เชื่อม Slack Bot token จึงส่งรายงาน Site Audit เข้า Slack ไม่ได้ (รายงาน Site Audit ไม่ส่งผ่าน webhook ของ Website Monitor) เชื่อมได้ที่หน้า Settings ของ Website Monitor";
+
 export const EXTRA_CHANNELS_STORAGE_MESSAGE =
   "ยังไม่ได้สร้างตารางสำหรับเลือกหลาย channel ในฐานข้อมูลนี้ (รัน scripts/sql/add-website-monitor-extra-channels-table.sql ก่อน) ตอนนี้เลือก Slack channel ของ Website Monitor ได้ 1 channel และยังเลือก channel ของ Site Audit ไม่ได้";
 
@@ -79,8 +95,14 @@ export const EXTRA_CHANNELS_STORAGE_MESSAGE =
 /**
  * The routing rule above for a list of channels already chosen for the message (see channelsFor).
  * org = null / undefined: the organization has nothing saved. One destination per channel; the other rules give one.
+ * kind "audit": only those channels, with the bot token and without the webhook behind them; anything else is "none".
  */
-export function resolveDestinations(org: OrgSlack | null | undefined, channels: SlackChannelDto[]): Destination[] {
+export function resolveDestinations(org: OrgSlack | null | undefined, channels: SlackChannelDto[], kind: ChannelKind = "monitor"): Destination[] {
+  if (kind === "audit") {
+    const token = org?.botToken;
+    if (token && channels.length) return channels.map((channel) => ({ via: "channel", token, channel, webhookUrl: null }));
+    return [{ via: "none" }];
+  }
   if (org?.botToken) {
     if (channels.length) return channels.map((channel) => ({ via: "channel", token: org.botToken as string, channel, webhookUrl: org.webhookUrl }));
     if (org.defaultChannel) return [{ via: "default", token: org.botToken, channel: org.defaultChannel, webhookUrl: org.webhookUrl }];
@@ -94,11 +116,10 @@ export function resolveDestination(org: OrgSlack | null | undefined, monitorChan
   return resolveDestinations(org, monitorChannel ? [monitorChannel] : [])[0];
 }
 
-/** The channels a message of this kind goes to: Website Monitor channels as they are; Site Audit channels, else the Website Monitor ones. */
+/** The channels a message of this kind goes to: the ones picked for that kind and no others (the Site Audit report never borrows the Website Monitor channels). */
 export function channelsFor(set: MonitorChannelSet | null | undefined, kind: ChannelKind): SlackChannelDto[] {
   if (!set) return [];
-  if (kind === "audit" && set.audit.length) return set.audit;
-  return set.monitor;
+  return kind === "audit" ? set.audit : set.monitor;
 }
 
 /** A stored row of wm_monitor_extra_channels. */
@@ -589,7 +610,7 @@ export async function listWorkspaceChannels(orgId: string, refresh: boolean): Pr
 export async function sendToDestination(dest: Destination, text: string, tiers: SlackBlockTiers = []): Promise<SlackSendResult> {
   try {
     if (dest.via === "none") {
-      return { ok: false, error: "ยังไม่ได้ตั้งค่า Slack (ไม่มีทั้ง webhook URL และ Bot token)", via: "none", channelName: null };
+      return { ok: false, error: NO_SLACK_MESSAGE, via: "none", channelName: null };
     }
     if (dest.via === "webhook") {
       const r = await postSlack(dest.webhookUrl, text, tiers);
@@ -629,7 +650,10 @@ export async function sendToMonitor(
   try {
     const orgs = await loadOrgSlack([orgId]);
     const set = monitorId ? (await loadMonitorChannelSets([monitorId])).get(monitorId) ?? null : null;
-    const dests = resolveDestinations(orgs.get(orgId), channelsFor(set, kind));
+    const dests = resolveDestinations(orgs.get(orgId), channelsFor(set, kind), kind);
+    if (kind === "audit" && dests[0].via === "none") {
+      return { ok: false, error: orgs.get(orgId)?.botToken ? AUDIT_NO_CHANNEL_MESSAGE : AUDIT_NO_BOT_MESSAGE, via: "none", channelName: null };
+    }
     const results: SlackSendResult[] = [];
     for (const d of dests) results.push(await sendToDestination(d, text, tiers));
     return mergeSendResults(results);
@@ -639,21 +663,28 @@ export async function sendToMonitor(
   }
 }
 
-/** Where a message of this kind of the monitor would go right now, without sending anything. Never throws. */
+/**
+ * Where a message of this kind of the monitor would go right now, without sending anything. Never throws.
+ * reason = why nothing would be sent (via "none"), in Thai; null otherwise.
+ */
 export async function previewDestination(
   orgId: string,
   monitorId: string | null,
   kind: ChannelKind,
-): Promise<{ via: "channel" | "default" | "webhook" | "none"; channelNames: string[] }> {
+): Promise<{ via: "channel" | "default" | "webhook" | "none"; channelNames: string[]; reason: string | null }> {
   try {
     const orgs = await loadOrgSlack([orgId]);
     const set = monitorId ? (await loadMonitorChannelSets([monitorId])).get(monitorId) ?? null : null;
-    const dests = resolveDestinations(orgs.get(orgId), channelsFor(set, kind));
+    const dests = resolveDestinations(orgs.get(orgId), channelsFor(set, kind), kind);
     const channelNames: string[] = [];
     for (const d of dests) if (d.via === "channel" || d.via === "default") channelNames.push(d.channel.name);
-    return { via: dests[0].via, channelNames };
+    let reason: string | null = null;
+    if (dests[0].via === "none") {
+      reason = kind !== "audit" ? NO_SLACK_MESSAGE : orgs.get(orgId)?.botToken ? AUDIT_NO_CHANNEL_MESSAGE : AUDIT_NO_BOT_MESSAGE;
+    }
+    return { via: dests[0].via, channelNames, reason };
   } catch (e) {
     console.warn("[website-monitor] could not work out the Slack destination:", e instanceof Error ? e.message : "error");
-    return { via: "none", channelNames: [] };
+    return { via: "none", channelNames: [], reason: null };
   }
 }

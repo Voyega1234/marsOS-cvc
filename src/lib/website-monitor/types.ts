@@ -106,7 +106,7 @@ export interface MonitorDto {
   slackChannel: SlackChannelDto | null;
   /** Every Website Monitor channel; alerts other than the Site Audit report go to all of them. Empty = the default channel (or the webhook). */
   slackChannels: SlackChannelDto[];
-  /** Channels of the Site Audit / broken-link report. Empty = the Website Monitor channels. */
+  /** Channels of the Site Audit / broken-link report. Empty = the report is not sent to Slack (it never uses the Website Monitor channels). */
   auditChannels: SlackChannelDto[];
 }
 
@@ -242,7 +242,7 @@ export interface CreateMonitorsBody {
   slackChannel?: SlackChannelDto | null;
   /** Website Monitor channels for every monitor created by this request; absent or empty = the default. */
   slackChannels?: SlackChannelDto[];
-  /** Site Audit channels for every monitor created by this request; absent or empty = the Website Monitor channels. */
+  /** Site Audit channels for every monitor created by this request; absent or empty = the report is not sent to Slack. */
   auditChannels?: SlackChannelDto[];
 }
 
@@ -269,7 +269,7 @@ export interface UpdateMonitorBody {
   slackChannel?: SlackChannelDto | null;
   /** undefined = leave as it is, [] = back to the default, a list = send this monitor's alerts to all of them. */
   slackChannels?: SlackChannelDto[];
-  /** undefined = leave as it is, [] = back to the Website Monitor channels, a list = send the Site Audit report to all of them. */
+  /** undefined = leave as it is, [] = no Site Audit channel (the report is not sent to Slack), a list = send the Site Audit report to all of them. */
   auditChannels?: SlackChannelDto[];
 }
 
@@ -280,6 +280,6 @@ export interface BulkActionBody {
   slackChannel?: SlackChannelDto | null;
   /** For action "channel": [] = back to the default, a list = the Website Monitor channels. */
   slackChannels?: SlackChannelDto[];
-  /** For action "audit-channel": [] = back to the Website Monitor channels, a list = the Site Audit channels. */
+  /** For action "audit-channel": [] = no Site Audit channel (the report is not sent to Slack), a list = the Site Audit channels. */
   auditChannels?: SlackChannelDto[];
 }

@@ -156,11 +156,11 @@ test("a list of channels of a request: bad shapes and too many channels are a 40
   }
 });
 
-test("channelsFor: Website Monitor channels as they are, Site Audit falls back to them when none is picked", () => {
+test("channelsFor: each kind has only its own channels, Site Audit never borrows the Website Monitor ones", () => {
   const set: MonitorChannelSet = { monitor: [own, second], audit: [auditA] };
   assert.deepEqual(channelsFor(set, "monitor"), [own, second]);
   assert.deepEqual(channelsFor(set, "audit"), [auditA]);
-  assert.deepEqual(channelsFor({ monitor: [own, second], audit: [] }, "audit"), [own, second]);
+  assert.deepEqual(channelsFor({ monitor: [own, second], audit: [] }, "audit"), []);
   assert.deepEqual(channelsFor({ monitor: [], audit: [auditA] }, "monitor"), []);
   assert.deepEqual(channelsFor({ monitor: [], audit: [] }, "audit"), []);
   assert.deepEqual(channelsFor(null, "monitor"), []);
@@ -180,6 +180,22 @@ test("resolveDestinations: one destination per channel with a bot token, else de
   assert.deepEqual(resolveDestinations(org({ defaultChannel: null, webhookUrl: null }), []), [{ via: "none" }]);
   assert.deepEqual(resolveDestinations(null, [own]), [{ via: "none" }]);
   assert.deepEqual(resolveDestinations(undefined, []), [{ via: "none" }]);
+});
+
+test("resolveDestinations for the Site Audit report: its own channels through the bot, never the default channel or the webhook", () => {
+  const picked = resolveDestinations(org(), [auditA, second], "audit");
+  assert.deepEqual(picked.map((d) => d.via === "channel" && d.channel.id), [auditA.id, second.id]);
+  // A failed post of the report does not go to the webhook (the uptime channel).
+  assert.equal(picked.every((d) => d.via === "channel" && d.webhookUrl === null), true);
+  // No Site Audit channel: nothing is sent, although the organization has a default channel and a webhook.
+  assert.deepEqual(resolveDestinations(org(), [], "audit"), [{ via: "none" }]);
+  assert.deepEqual(resolveDestinations(org(), channelsFor({ monitor: [own], audit: [] }, "audit"), "audit"), [{ via: "none" }]);
+  // No bot token: the picked channels cannot be reached, and the webhook is not used in their place.
+  assert.deepEqual(resolveDestinations(org({ botToken: null }), [auditA], "audit"), [{ via: "none" }]);
+  assert.deepEqual(resolveDestinations(null, [auditA], "audit"), [{ via: "none" }]);
+  // The Website Monitor routing is unchanged.
+  assert.equal(resolveDestinations(org(), [], "monitor")[0].via, "default");
+  assert.deepEqual(resolveDestinations(org({ botToken: null }), [own], "monitor"), [{ via: "webhook", webhookUrl: HOOK }]);
 });
 
 test("resolveDestination of one channel gives the same answer as before", () => {

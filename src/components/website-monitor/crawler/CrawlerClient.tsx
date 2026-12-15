@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -14,6 +14,7 @@ import {
   type CrawlerResponse,
   type CrawlerTab,
 } from "@/lib/website-monitor/links/crawler-types";
+import type { AuditReportResponse } from "@/lib/website-monitor/links/audit-types";
 import type { LinksOverviewResponse } from "@/lib/website-monitor/links/types";
 import { AuditStorageNotice } from "../audit/audit-shared";
 import ScanProgress from "../ScanProgress";
@@ -23,6 +24,7 @@ import { CrawlerSkeleton, EmptyResult, MissingState, NoScanState, NoSitesState, 
 import { FilterRail, FilterSelect } from "./FilterRail";
 import ItemsTable from "./ItemsTable";
 import PagesTable from "./PagesTable";
+import SeoHealth from "./SeoHealth";
 import SourcesDialog from "./SourcesDialog";
 import {
   DEFAULT_QUERY,
@@ -40,7 +42,10 @@ import { fmtN } from "./crawler-shared";
 const POLL_MS = 4000;
 const SEARCH_DEBOUNCE_MS = 300;
 
-/** Crawler: every page, link and image the latest Site Audit scan of a site found. State lives in the URL. */
+/**
+ * Crawler: the SEO Health card of the latest Site Audit round of a site, then every page, link and image that scan
+ * found. State lives in the URL.
+ */
 export default function CrawlerClient() {
   const [query, setQuery] = useState<CrawlerQuery>(DEFAULT_QUERY);
   const [ready, setReady] = useState(false);
@@ -61,6 +66,17 @@ export default function CrawlerClient() {
   const data = res.data && res.data.monitor.id === query.site && res.data.tab === query.tab ? res.data : null;
   const running = res.data && res.data.monitor.id === query.site ? res.data.running : null;
   const busy = res.loading && data !== null;
+
+  // SEO Health card: the figures of the latest Site Audit round of the chosen site. The answer of the previous site
+  // stays in the hook while the next one loads, so it is drawn only for the site it was asked for.
+  const auditUrl = ready && query.site ? `${API}/links/${encodeURIComponent(query.site)}/audit` : null;
+  const audit = useApiData<AuditReportResponse>(auditUrl);
+  const [auditSite, setAuditSite] = useState("");
+  useEffect(() => {
+    if (!audit.loading) setAuditSite(query.site);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audit.loading, audit.data]);
+  const auditData = !audit.loading && auditSite === query.site && query.site ? audit.data : null;
 
   // Read the URL once on mount.
   useEffect(() => {
@@ -87,6 +103,15 @@ export default function CrawlerClient() {
   // Poll only while a scan runs.
   useEffect(() => {
     setPolling(running !== null);
+  }, [running]);
+
+  // A scan that was running has ended: the SEO Health card takes the figures of the new round.
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    const now = running !== null;
+    if (wasRunning.current && !now) void audit.reload();
+    wasRunning.current = now;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running]);
 
   // Search box: the query changes 300 ms after the last key.
@@ -247,6 +272,17 @@ export default function CrawlerClient() {
       {header}
       {siteBar}
       {running ? <div className="mb-4"><ScanProgress scan={running} variant="full" /></div> : null}
+      {query.site && auditData?.run && auditData.summary ? (
+        <div className="mb-5">
+          <SeoHealth
+            monitorId={query.site}
+            run={auditData.run}
+            previous={auditData.previous}
+            history={auditData.history}
+            summary={auditData.summary}
+          />
+        </div>
+      ) : null}
       {showTabs ? tabs : null}
       {body}
       <SourcesDialog row={sourcesRow} kind={query.tab === "images" ? "images" : "links"} onClose={() => setSourcesRow(null)} />

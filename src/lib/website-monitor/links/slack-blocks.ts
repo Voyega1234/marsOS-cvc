@@ -9,7 +9,8 @@
  *   4. header + section with fields + one legacy table (+ the rest as text sections)
  * The data tables hide nothing they have room for: every URL of a row is listed until the message reaches Slack's
  * size limit for tables; only then a row says how many more there are, and a note links to the files with all of them.
- * The site audit message is the issues card of the report page in every tier: the verdict, the SEO Health card, then
+ * The site audit message is the issues card of the report page in every tier: the verdict, the SEO Health card (the
+ * one of the Crawler page), then
  * all problems (with the cause of each and the Broken Links), the new ones, the ones already there and the fixed ones,
  * each heading with a link to its tab in Mars. A site with nothing to fix gets a short update with what to keep an eye
  * on instead. A message holds at most two charts (the Health score of the latest rounds, or a pie of the levels when
@@ -594,7 +595,8 @@ function ruleList(rules: AuditMessageRule[]): string {
 /**
  * The Slack layouts of one site audit. Same facts as auditMessage.
  *
- * A site with something to fix gets the issues card of the report page: the verdict, the SEO Health card, then
+ * A site with something to fix gets the issues card of the report page: the verdict, the SEO Health card (the one of
+ * the Crawler page), then
  * 1. all problems (one row per rule with its cause and what to do, and the Broken Links with where to fix them),
  * 2. the new problems, 3. the ones that were already there, 4. the ones that were fixed. Every heading links to its
  * tab of the card in Mars. A site with nothing to fix (isHealthy) gets a short update: the site is fine, the SEO
@@ -617,7 +619,7 @@ export function auditBlockTiers(input: AuditMessageInput, appUrl: string | null)
     return l ? `${text} · ${l}` : text;
   };
 
-  // ----- SEO Health: the figures of the card of the report page -----
+  // ----- SEO Health: the figures of the card of the Crawler page -----
   const score: Figure = { label: "Health score", value: `${healthScoreText(input.healthScore)}${scoreChange(input.healthScore, input.previousHealthScore)}` };
   const figureRows: Figure[][] = [
     [

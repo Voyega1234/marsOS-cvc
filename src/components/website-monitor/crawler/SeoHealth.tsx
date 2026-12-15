@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { BarChart, Chip, Gauge, Panel } from "@/components/ds";
 import {
@@ -8,7 +9,7 @@ import {
   type AuditLevel, type AuditReportResponse, type AuditRunDto, type AuditSummary,
 } from "@/lib/website-monitor/links/audit-types";
 import { fmtDateTime } from "../shared";
-import { BAND_TONE, Delta, LEVEL_ORDER, LevelDot, fmtNum, fmtShortDate, ruleTitle } from "./audit-shared";
+import { BAND_TONE, Delta, LEVEL_ORDER, LevelDot, fmtNum, fmtShortDate, ruleTitle } from "../audit/audit-shared";
 
 const NO_DATA_HINT = "มีตั้งแต่สแกนรอบถัดไป";
 const TOP_ISSUES = 5;
@@ -31,15 +32,18 @@ function seoTile(label: string, v: number | null | undefined, unit?: string): Re
   return <Tile key={label} label={label} value={has ? `${fmtNum(v)}${unit ? ` ${unit}` : ""}` : "–"} missing={!has} />;
 }
 
-/** The "SEO Health" panel: score, figures of the round, score per round and the issues to fix first. */
-export default function SeoHealth({ run, previous, history, summary, onOpenRule, onSeeAll }: {
+/**
+ * The "SEO Health" panel of the Crawler page: score, figures of the latest round, score per round and the issues to
+ * fix first. The issues are links into the Issues card of the Site Audit report of the same site.
+ */
+export default function SeoHealth({ monitorId, run, previous, history, summary }: {
+  monitorId: string;
   run: AuditRunDto;
   previous: AuditRunDto | null;
   history: AuditReportResponse["history"];
   summary: AuditSummary;
-  onOpenRule: (rule: string) => void;
-  onSeeAll: () => void;
 }) {
+  const reportHref = `/website-monitor/links/${encodeURIComponent(monitorId)}`;
   const band = healthBand(run.healthScore);
   const seo = summary.seo;
   const histBars = history.map((h) => ({ label: fmtShortDate(h.finishedAt), value: h.healthScore, hint: fmtDateTime(h.finishedAt) }));
@@ -100,7 +104,7 @@ export default function SeoHealth({ run, previous, history, summary, onOpenRule,
         <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-brand-navy">Top issues</h3>
           {top.length > 0 ? (
-            <button type="button" onClick={onSeeAll} className="text-xs font-medium text-brand-blue hover:underline">ดูทั้งหมด</button>
+            <Link href={`${reportHref}?issues=all`} className="text-xs font-medium text-brand-blue hover:underline">ดูทั้งหมดใน Site Audit</Link>
           ) : null}
         </div>
         {top.length === 0 ? (
@@ -109,16 +113,15 @@ export default function SeoHealth({ run, previous, history, summary, onOpenRule,
           <ul className="divide-y divide-gray-100 rounded-2xl border border-gray-100">
             {top.slice(0, TOP_ISSUES).map((r) => (
               <li key={r.rule}>
-                <button
-                  type="button"
-                  onClick={() => onOpenRule(r.rule)}
+                <Link
+                  href={`${reportHref}?issues=all&rule=${encodeURIComponent(r.rule)}`}
                   className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm transition-colors hover:bg-brand-mist/60"
                 >
                   <LevelDot level={r.level} />
                   <span className="min-w-0 flex-1 font-medium text-brand-navy">{ruleTitle(r.rule)}</span>
                   <span className="shrink-0 font-semibold tabular-nums text-brand-navy">{fmtNum(r.crawled)} URL</span>
                   <ChevronRight className="h-4 w-4 shrink-0 text-gray-400" aria-hidden />
-                </button>
+                </Link>
               </li>
             ))}
           </ul>

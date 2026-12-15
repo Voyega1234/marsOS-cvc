@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Activity, Download, ExternalLink, History, Radar, ScanSearch } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState, PageHeader, Panel } from "@/components/ds";
-import { AUDIT_EXPORT_TYPES, type AuditExportType, type AuditReportResponse } from "@/lib/website-monitor/links/audit-types";
+import { AUDIT_EXPORT_TYPES, AUDIT_RULE_BY_ID, type AuditExportType, type AuditReportResponse } from "@/lib/website-monitor/links/audit-types";
 import { issueTabOf, type IssueTab } from "@/lib/website-monitor/links/issue-tabs";
 import type { LinksMonitorResponse } from "@/lib/website-monitor/links/types";
 import AuditCharts from "./audit/AuditCharts";
@@ -29,7 +29,7 @@ const EXPORT_LABEL: Record<AuditExportType, string> = {
 /** The server refuses these two for an earlier round. */
 const LATEST_ONLY_EXPORTS: AuditExportType[] = ["urls", "images-no-alt"];
 
-const SEC_HEALTH = "audit-seo-health";
+const SEC_HEALTH = "audit-health";
 const SEC_ISSUES = "audit-issues";
 const SEC_CHARTS = "audit-charts";
 const SEC_INDEXABILITY = "audit-indexability";
@@ -40,7 +40,8 @@ const SEC_EXPORT = "audit-export";
  * Full Site Audit report of one site. The broken links are listed inside the Issues card; the LinksPanel draws only
  * its Set up card (schedule and the scan button) just before Export.
  * Query parameters: `scan=<scanId>` shows an earlier round; `issues=all|new|existing|fixed` opens the Issues card on
- * that tab and scrolls to it once the report is on the page (the link the Slack message uses). Other values are ignored.
+ * that tab and scrolls to it once the report is on the page (the link the Slack message uses); `rule=<rule id>` opens
+ * that issue in the card and scrolls to it (the links of the SEO Health card of the Crawler page). Other values are ignored.
  */
 export default function AuditReportClient({ monitorId }: { monitorId: string }) {
   // null = the latest round. The first value comes from ?scan= once the page is in the browser.
@@ -49,6 +50,8 @@ export default function AuditReportClient({ monitorId }: { monitorId: string }) 
   const [openRule, setOpenRule] = useState<string | null>(null);
   // The tab asked by ?issues= (null = none asked, the Issues card opens on "all").
   const [issuesTab, setIssuesTab] = useState<IssueTab | null>(null);
+  // True when ?rule= named a known rule: the page scrolls to the Issues card, where that rule is open.
+  const [ruleAsked, setRuleAsked] = useState(false);
   const scrolledToIssues = useRef(false);
 
   useEffect(() => {
@@ -56,6 +59,11 @@ export default function AuditReportClient({ monitorId }: { monitorId: string }) 
     const fromUrl = q.get("scan");
     setScanId(fromUrl ? fromUrl : null);
     setIssuesTab(issueTabOf(q.get("issues")));
+    const rule = q.get("rule");
+    if (rule && Object.prototype.hasOwnProperty.call(AUDIT_RULE_BY_ID, rule)) {
+      setOpenRule(rule);
+      setRuleAsked(true);
+    }
     setScanReady(true);
   }, []);
 
@@ -93,19 +101,14 @@ export default function AuditReportClient({ monitorId }: { monitorId: string }) 
   const earlier = !!data && !data.isLatest && !!scanId;
   const switching = report.loading && !!data;
 
-  // ?issues=<tab>: scroll to the Issues card once, when the report (and so the card) is on the page.
+  // ?issues=<tab> or ?rule=<id>: scroll to the Issues card once, when the report (and so the card) is on the page.
   const issuesOnPage = !!run && !!summary && !(site.loading && !site.data);
   useEffect(() => {
-    if (!issuesTab || !issuesOnPage || scrolledToIssues.current) return;
+    if ((!issuesTab && !ruleAsked) || !issuesOnPage || scrolledToIssues.current) return;
     scrolledToIssues.current = true;
     const timer = window.setTimeout(() => scrollToSection(SEC_ISSUES), 150);
     return () => window.clearTimeout(timer);
-  }, [issuesTab, issuesOnPage]);
-
-  function openRuleFromTop(rule: string) {
-    setOpenRule(rule);
-    window.setTimeout(() => scrollToSection(SEC_ISSUES), 0);
-  }
+  }, [issuesTab, ruleAsked, issuesOnPage]);
 
   const back = <BackLink href="/website-monitor/links">← Site Audit ทั้งหมด</BackLink>;
 
@@ -152,7 +155,7 @@ export default function AuditReportClient({ monitorId }: { monitorId: string }) 
 
   const hasReport = !!run && !!summary;
   const navItems = [
-    { id: SEC_HEALTH, label: "SEO Health" },
+    { id: SEC_HEALTH, label: "Health score" },
     { id: SEC_ISSUES, label: "ปัญหาที่พบ" },
     { id: SEC_CHARTS, label: "กราฟ" },
     { id: SEC_INDEXABILITY, label: "Indexability" },
@@ -203,14 +206,7 @@ export default function AuditReportClient({ monitorId }: { monitorId: string }) 
             ) : null}
 
             <section id={SEC_HEALTH} className="scroll-mt-20">
-              <HealthSection
-                run={run}
-                previous={data.previous}
-                history={data.history}
-                summary={summary}
-                onOpenRule={openRuleFromTop}
-                onSeeAll={() => scrollToSection(SEC_ISSUES)}
-              />
+              <HealthSection run={run} previous={data.previous} history={data.history} />
             </section>
             <section id={SEC_ISSUES} className="scroll-mt-20">
               <IssuesTable

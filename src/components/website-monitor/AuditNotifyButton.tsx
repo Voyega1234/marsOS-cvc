@@ -11,6 +11,8 @@ import { API, Field, api, errMsg, fmtDateTime, selectCls, useApiData } from "./s
 interface Preview {
   via: "channel" | "default" | "webhook" | "none";
   channelNames: string[];
+  /** Why nothing would be sent (via "none"). */
+  reason?: string | null;
 }
 
 interface SendResult {
@@ -133,7 +135,7 @@ export default function AuditNotifyButton({
       {preview && !notConnected ? <p className="text-sm text-brand-navy">{whereText(preview)}</p> : null}
       {notConnected ? (
         <p className="text-sm text-amber-700">
-          ยังไม่ได้เชื่อมต่อ Slack (ไม่มีทั้ง Bot token และ webhook URL) ไปตั้งค่าที่หน้า Settings ของ Website Monitor ก่อน จึงจะส่งได้
+          {preview?.reason || "เว็บนี้ยังไม่ได้เลือก Slack channel ของ Site Audit จึงยังส่งรายงานเข้า Slack ไม่ได้ เลือก channel ได้ที่ปุ่ม Edit ของเว็บ"}
         </p>
       ) : null}
       {result ? <p className={`text-sm ${toneCls}`}>{result.text}</p> : null}
@@ -151,7 +153,7 @@ export default function AuditNotifyButton({
           <DialogHeader>
             <DialogTitle>ทดลองส่งรายงาน Site Audit เข้า Slack</DialogTitle>
             <DialogDescription>
-              ส่งรายงาน Site Audit รอบล่าสุดของเว็บที่เลือกเข้า Slack ทันที ส่งเฉพาะรายงาน Site Audit เท่านั้น ไม่ส่งแจ้งเตือนของ Website Monitor และไม่ tag ผู้ดูแล
+              ส่งรายงาน Site Audit รอบล่าสุดของเว็บที่เลือกเข้า Slack channel ของ Site Audit ของเว็บนั้นทันที ส่งเฉพาะรายงาน Site Audit เท่านั้น ไม่ส่งเข้า channel ของ Website Monitor และไม่ tag ผู้ดูแล
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">

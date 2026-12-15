@@ -211,7 +211,7 @@ export interface AuditWeekReport {
 /** Rounds of the Health score chart in the Slack message. */
 export const MAX_HEALTH_HISTORY = 8;
 
-/** The figures of the SEO Health card of the report page that the audit run does not hold in a column of its own. */
+/** The figures of the SEO Health card (shown on the Crawler page and in the Slack message) that the audit run does not hold in a column of its own. */
 export interface AuditMessageHealth {
   /** HTML pages the crawl read; null on a run stored before the figure existed. */
   pages: number | null;

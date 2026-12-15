@@ -239,7 +239,7 @@ export default function SettingsClient({ isAdmin = false }: { isAdmin?: boolean 
 
         <div className="grid gap-4 xl:grid-cols-2">
           <div className="grid min-w-0 content-start gap-4">
-            <Panel title="Webhook และการทดลองส่งแจ้งเตือน Website Monitor" subtitle="Webhook ใช้เป็นทางสำรองเมื่อเว็บยังไม่มี channel ของตัวเอง ปุ่มทดลองส่งด้านล่างส่งเฉพาะข้อความตัวอย่างของ Website Monitor">
+            <Panel title="Webhook และการทดลองส่งแจ้งเตือน Website Monitor" subtitle="Webhook ใช้เป็นทางสำรองของแจ้งเตือน Website Monitor เมื่อเว็บยังไม่มี channel ของตัวเอง (รายงาน Site Audit ไม่ส่งผ่าน webhook) ปุ่มทดลองส่งด้านล่างส่งเฉพาะข้อความตัวอย่างของ Website Monitor">
               <div className="mt-3 grid gap-3">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <Chip tone={s.slackWebhookConfigured ? "ok" : "muted"} dot>{s.slackWebhookConfigured ? "Webhook saved" : "No webhook saved"}</Chip>
@@ -331,9 +331,9 @@ export default function SettingsClient({ isAdmin = false }: { isAdmin?: boolean 
         <Panel title="การส่งรายงาน Site Audit" subtitle="รายงาน Site Audit ไม่ tag ผู้ดูแลหรือใครทั้งสิ้น">
           <div className="mt-3 grid gap-3">
             <p className="text-sm text-gray-600">
-              รายงานหลังสแกนส่งเข้า channel ของ Site Audit ที่เลือกไว้ในแต่ละเว็บ ถ้าเว็บนั้นยังไม่ได้เลือกจะตาม channel ของ Website Monitor ของเว็บนั้น
-              ถ้าไม่มีอีกจะส่งเข้า channel เริ่มต้น และถ้าไม่มีอีกจะส่งผ่าน webhook
-              เลือก channel ของแต่ละเว็บได้ที่ปุ่มแก้ไข (Edit) ของเว็บนั้นในหัวข้อ &quot;Site Audit&quot;
+              รายงานหลังสแกนส่งเข้า channel ของ Site Audit ที่เลือกไว้ในแต่ละเว็บเท่านั้น แยกจาก channel ของ Website Monitor
+              เว็บที่ยังไม่ได้เลือก channel ของ Site Audit จะยังไม่ส่งรายงานเข้า Slack (ไม่ส่งเข้า channel ของ Website Monitor channel เริ่มต้น หรือ webhook) รายงานยังดูได้ในหน้า Site Audit ตามปกติ
+              เลือก channel ของแต่ละเว็บได้ที่ปุ่มแก้ไข (Edit) ของเว็บนั้นในหัวข้อ &quot;Slack channel ของ Site Audit&quot; หรือเลือกหลายเว็บพร้อมกันในหน้า Monitor
             </p>
             <div className="grid gap-2 rounded-2xl bg-brand-mist/60 px-3 py-2.5">
               <div className="text-sm text-brand-navy">ส่งรายงานเอง</div>
@@ -431,7 +431,7 @@ function SlackBotSection({ onChanged }: { onChanged: () => Promise<void> }) {
             {!st.storageReady ? (
               <div className="rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-xs text-gray-600">
                 ยังไม่ได้สร้างตารางของ Slack channel ในฐานข้อมูลนี้ เจ้าของระบบต้องรันไฟล์ scripts/sql/add-website-monitor-links-channels-tables.sql ก่อน
-                ระหว่างนี้ทุกเว็บยังส่งเข้า webhook ตัวเดียวตามเดิม
+                ระหว่างนี้แจ้งเตือนของ Website Monitor ยังส่งเข้า webhook ตัวเดียวตามเดิม ส่วนรายงาน Site Audit จะยังไม่ส่งเข้า Slack
               </div>
             ) : null}
 
@@ -468,7 +468,7 @@ function SlackBotSection({ onChanged }: { onChanged: () => Promise<void> }) {
             </div>
 
             {st.configured ? (
-              <Field label="Channel เริ่มต้น" hint="สำหรับเว็บที่ยังไม่ได้เลือก channel ของ Website Monitor (รายงาน Site Audit จะตาม channel ของ Website Monitor ถ้าไม่ได้เลือกแยก)">
+              <Field label="Channel เริ่มต้น" hint="สำหรับเว็บที่ยังไม่ได้เลือก channel ของ Website Monitor ใช้กับแจ้งเตือนของ Website Monitor เท่านั้น รายงาน Site Audit ไม่ส่งเข้า channel นี้ ต้องเลือก channel ของ Site Audit แยกในแต่ละเว็บ">
                 <ChannelPicker
                   key={`${st.teamName ?? ""}${st.tokenHint ?? ""}`}
                   id="wm-set-default-channel"
@@ -484,7 +484,7 @@ function SlackBotSection({ onChanged }: { onChanged: () => Promise<void> }) {
 
             <p className="text-xs text-gray-500">
               ถ้าเป็น private channel ต้องพิมพ์ {SLACK_INVITE_COMMAND} ใน channel นั้นก่อน บอทจึงจะมองเห็นและส่งข้อความได้ ส่วน public channel ส่งได้เลย
-              ถ้ายังไม่ได้ใส่ token ทุกเว็บจะส่งเข้า webhook ตัวเดียวตามเดิม และถ้าส่งเข้า channel ไม่สำเร็จ ระบบจะส่งผ่าน webhook แทน (ถ้ามี) พร้อมบอกสาเหตุ
+              ถ้ายังไม่ได้ใส่ token แจ้งเตือนของ Website Monitor จะส่งเข้า webhook ตัวเดียวตามเดิม และถ้าส่งเข้า channel ไม่สำเร็จ ระบบจะส่งผ่าน webhook แทน (ถ้ามี) พร้อมบอกสาเหตุ ส่วนรายงาน Site Audit ไม่ส่งผ่าน webhook
             </p>
           </>
         )}
@@ -493,7 +493,7 @@ function SlackBotSection({ onChanged }: { onChanged: () => Promise<void> }) {
         open={confirmRemove}
         onOpenChange={setConfirmRemove}
         title="ลบ Slack Bot token"
-        description="จะลบ Bot token และ channel เริ่มต้น แล้วทุกเว็บจะกลับไปส่งเข้า webhook ตัวเดียว channel ที่ตั้งไว้ให้แต่ละเว็บจะยังถูกเก็บไว้ ถ้าเชื่อม Slack ใหม่จะกลับมาใช้ได้"
+        description="จะลบ Bot token และ channel เริ่มต้น แล้วแจ้งเตือนของ Website Monitor ของทุกเว็บจะกลับไปส่งเข้า webhook ตัวเดียว และรายงาน Site Audit จะหยุดส่งเข้า Slack จนกว่าจะเชื่อมใหม่ ส่วน channel ที่ตั้งไว้ให้แต่ละเว็บจะยังถูกเก็บไว้ ถ้าเชื่อม Slack ใหม่จะกลับมาใช้ได้"
         confirmLabel="ลบ"
         busy={busy}
         onConfirm={() => void removeToken()}

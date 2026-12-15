@@ -71,7 +71,7 @@ export function ChannelPicker({ id, value, onChange, allowDefault = false, defau
     if (hideHelp) return null;
     return (
       <p className="rounded-2xl bg-brand-mist/60 px-3 py-2.5 text-xs text-gray-600">
-        ยังไม่ได้เชื่อม Slack bot จึงยังเลือก channel ไม่ได้ ข้อความทั้งหมดจะส่งเข้า webhook ตัวเดียว ตั้งค่าได้ที่หน้า{" "}
+        ยังไม่ได้เชื่อม Slack bot จึงยังเลือก channel ไม่ได้ แจ้งเตือนของ Website Monitor จะส่งเข้า webhook ตัวเดียว ส่วนรายงาน Site Audit จะยังไม่ส่งเข้า Slack ตั้งค่าได้ที่หน้า{" "}
         <Link href="/website-monitor/settings" className="font-medium text-brand-navy underline">Settings</Link>
       </p>
     );

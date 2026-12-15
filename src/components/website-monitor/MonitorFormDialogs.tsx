@@ -132,9 +132,9 @@ function ChannelFields({ idp, monitor, audit, onMonitor, onAudit, disabled }: {
       <Field
         label="Slack channel ของ Site Audit"
         htmlFor={`${idp}-audit-channel`}
-        hint="รายงานสแกน Site Audit และลิงก์เสีย จะส่งเข้า channel ที่เลือก ถ้าไม่เลือกจะส่งเข้า channel ของ Website Monitor ด้านบน"
+        hint="รายงานสแกน Site Audit และลิงก์เสีย จะส่งเข้า channel ที่เลือกเท่านั้น แยกจาก channel ของ Website Monitor ด้านบน ถ้ายังไม่เลือกจะยังไม่ส่งรายงานเข้า Slack"
       >
-        <ChannelPicker id={`${idp}-audit-channel`} value={audit} onChange={onAudit} allowDefault defaultLabel="ใช้ channel ของ Website Monitor" disabled={disabled} />
+        <ChannelPicker id={`${idp}-audit-channel`} value={audit} onChange={onAudit} allowDefault defaultLabel="ยังไม่เลือก (ไม่ส่งรายงานเข้า Slack)" disabled={disabled} />
       </Field>
     </>
   );
@@ -372,7 +372,7 @@ export function BulkChannelDialog({ ids, onOpenChange, onDone }: {
       const r = await api<{ ok: true; affected: number }>(`${API}/monitors/bulk`, { method: "POST", json: body });
       const names = channels.map((c) => `#${c.name}`).join(" ");
       if (channels.length) toast.success(`ตั้ง ${names} ให้ ${r.affected} รายการแล้ว`);
-      else toast.success(target === "audit" ? `ใช้ channel ของ Website Monitor กับรายงาน Site Audit ของ ${r.affected} รายการแล้ว` : `ใช้ channel เริ่มต้นกับ ${r.affected} รายการแล้ว`);
+      else toast.success(target === "audit" ? `ล้าง channel ของ Site Audit ของ ${r.affected} รายการแล้ว รายงาน Site Audit ของเว็บเหล่านี้จะไม่ส่งเข้า Slack` : `ใช้ channel เริ่มต้นกับ ${r.affected} รายการแล้ว`);
       onOpenChange(false);
       onDone();
     } catch (e) {
@@ -402,7 +402,7 @@ export function BulkChannelDialog({ ids, onOpenChange, onDone }: {
           <DialogTitle>ตั้ง Slack channel</DialogTitle>
           <DialogDescription>
             {target === "audit"
-              ? `รายงานสแกน Site Audit ของเว็บที่เลือก ${ids?.length ?? 0} รายการจะส่งเข้า channel ที่เลือก ถ้าไม่เลือก channel จะส่งเข้า channel ของ Website Monitor`
+              ? `รายงานสแกน Site Audit ของเว็บที่เลือก ${ids?.length ?? 0} รายการจะส่งเข้า channel ที่เลือกเท่านั้น แยกจาก channel ของ Website Monitor ถ้าไม่เลือก channel จะไม่ส่งรายงานเข้า Slack`
               : `ข้อความแจ้งเตือนของเว็บที่เลือก ${ids?.length ?? 0} รายการจะส่งเข้าทุก channel ที่เลือก เลือกได้หลาย channel ถ้าไม่เลือก channel จะใช้ channel เริ่มต้น`}
             {" "}
             ค่าที่เลือกจะแทนที่ค่าที่เคยตั้งไว้
@@ -418,7 +418,7 @@ export function BulkChannelDialog({ ids, onOpenChange, onDone }: {
             value={channels}
             onChange={setChannels}
             allowDefault
-            defaultLabel={target === "audit" ? "ใช้ channel ของ Website Monitor" : "ใช้ channel เริ่มต้น"}
+            defaultLabel={target === "audit" ? "ยังไม่เลือก (ไม่ส่งรายงานเข้า Slack)" : "ใช้ channel เริ่มต้น"}
             disabled={busy}
           />
         ) : null}
