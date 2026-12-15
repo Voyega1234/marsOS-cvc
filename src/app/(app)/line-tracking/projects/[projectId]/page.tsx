@@ -86,7 +86,9 @@ export default async function ProjectOverview({
     await Promise.all([
       prisma.ltProject.findUnique({
         where: { id: projectId },
-        include: { connections: true },
+        // The saved Chat Insights report is a connection row too (type CHAT_INSIGHTS). It holds
+        // customer chat text, so the Overview never loads it.
+        include: { connections: { where: { type: { not: "CHAT_INSIGHTS" } } } },
       }),
       getAuthSession(),
       // Always the explicit-window form; an all-time window ({}) has nothing before it to compare.

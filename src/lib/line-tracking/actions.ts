@@ -45,6 +45,8 @@ import {
 } from "@/lib/line-tracking/leadChangeDiff";
 import type { LeadActor } from "@/lib/line-tracking/leadChangeDiff";
 import { recordLeadChanges } from "@/lib/line-tracking/leadChangeLog";
+import { ChatInsightsError, normaliseChatRange } from "@/lib/line-tracking/chatInsights";
+import { runChatInsights } from "@/lib/line-tracking/services/chatInsightsService";
 
 async function getDefaultAgencyId(): Promise<string> {
   const agency = await getDefaultAgency();
@@ -733,4 +735,43 @@ export async function setLookerPiiAction(formData: FormData) {
   // the ?lookerToken= links the user is in the middle of using. Revalidating re-renders
   // the card in place with the new checkbox state.
   revalidatePath(`/line-tracking/projects/${projectId}/setup`);
+}
+
+// ---- Chat Insights ----------------------------------------------------------
+
+/**
+ * Run the AI analysis of the Chat Insights page for one period. STAFF ONLY: an account
+ * with role CLIENT has no LINE Tracking session, so requireStaff() refuses it. This is the
+ * only place the analysis starts (opening the page never calls the AI), and the service
+ * holds a run lock so two presses cannot pay for two runs.
+ * The result is saved by the service; the page re-renders with it after revalidation.
+ */
+export async function runChatInsightsAction(
+  projectId: string,
+  range: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  let session: LineTrackingSession;
+  try {
+    session = await requireStaff();
+  } catch {
+    return { ok: false, error: DENIED };
+  }
+  if (typeof projectId !== "string" || !projectId) return { ok: false, error: DENIED };
+  const period = normaliseChatRange(typeof range === "string" ? range : "");
+  try {
+    await runChatInsights(projectId, period, {
+      id: session.user.id,
+      label: session.user.email ?? session.user.id,
+      organizationId: session.user.organizationId ?? null,
+    });
+  } catch (err) {
+    // The reason is logged without any chat text; staff see a message they can act on.
+    console.error("[chat-insights] analysis failed:", err instanceof Error ? err.message : err);
+    return {
+      ok: false,
+      error: err instanceof ChatInsightsError ? err.message : "วิเคราะห์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง",
+    };
+  }
+  revalidatePath(`/line-tracking/projects/${projectId}/chat-insights`);
+  return { ok: true };
 }

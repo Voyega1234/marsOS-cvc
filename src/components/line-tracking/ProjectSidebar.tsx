@@ -4,7 +4,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useState } from 'react'
-import { BarChart3, Users, Filter, Settings, ChevronDown, ChevronRight, ArrowLeft, Pencil, Home } from 'lucide-react'
+import { BarChart3, Users, Filter, MessagesSquare, Settings, ChevronDown, ChevronRight, ArrowLeft, Pencil, Home } from 'lucide-react'
 import { isConvertCakeProject } from '@/lib/line-tracking/services/convertCakeSheetPlan'
 
 export default function ProjectSidebar({
@@ -22,6 +22,7 @@ export default function ProjectSidebar({
     { href: base, label: 'ภาพรวม (Overview)', icon: BarChart3 },
     { href: `${base}/leads`, label: 'Leads CRM', icon: Users },
     { href: `${base}/funnel`, label: 'Marketing Funnel', icon: Filter },
+    { href: `${base}/chat-insights`, label: 'แชทลูกค้า (Chat Insights)', icon: MessagesSquare },
   ]
   const settingsSub = [
     // Rename form lives on /settings; exact-match active (below) keeps it from lighting up
