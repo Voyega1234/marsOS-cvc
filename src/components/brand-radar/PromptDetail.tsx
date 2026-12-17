@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { ArrowLeft, ChevronDown, ChevronRight, Download, Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -89,6 +90,13 @@ export default function PromptDetail({ projectId, filters, promptId, refreshKey,
   const { data, loading, error, reload } = useApiData<PromptDetailDTO>(url, refreshKey, true);
   const [buyableOnly, setBuyableOnly] = useState(false);
   const [viewing, setViewing] = useState<ViewerTarget | null>(null);
+  // the prompt is not in this brand (deleted, or an old link from another brand): back to the list
+  const notFound = error === "Prompt not found";
+  useEffect(() => {
+    if (!notFound) return;
+    toast.info("ไม่พบ Prompt นี้ในแบรนด์ที่เลือก กลับไปที่รายการ Prompt");
+    onBack();
+  }, [notFound, onBack]);
 
   const back = (
     <div className="flex flex-wrap items-center gap-2">

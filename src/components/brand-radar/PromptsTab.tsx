@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Download, Eye, FileUp, Info, Plus, Search as SearchIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -58,6 +58,13 @@ const SORTS = [
 
 export default function PromptsTab(props: TabProps) {
   const [prompt, setPrompt] = useUrlState<string>("prompt", "");
+  // this tab stays mounted when the brand changes: close the open prompt, it belongs to the previous brand
+  const lastProjectId = useRef(props.projectId);
+  useEffect(() => {
+    const prev = lastProjectId.current;
+    lastProjectId.current = props.projectId;
+    if (prev && prev !== props.projectId) setPrompt("");
+  }, [props.projectId, setPrompt]);
   if (prompt) {
     return (
       <PromptDetail

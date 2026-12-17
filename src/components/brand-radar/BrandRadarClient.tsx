@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { PageHeader, UnderlineTabs } from "@/components/ds";
 import SearchSelect from "@/components/backlink-management/SearchSelect";
 import { useUrlState } from "@/hooks/use-url-state";
+import { replaceUrlParams } from "@/lib/url-state";
 import {
   LIMITS, PROVIDER_KEYS,
   type CompetitorDTO, type CreateProjectRes, type ProfileDTO, type ProfileRes, type ProjectOptDTO, type ProjectsRes,
@@ -220,6 +221,14 @@ export default function BrandRadarClient({ userRole, initialProjects }: { userRo
     cacheScope.current = `${clientView ? "c" : "s"}:${activeProjectId}`;
     clearRadarCache();
   }
+  // an open prompt belongs to one brand: switching brand (or going back to the brand list) drops ?prompt=,
+  // so the Prompts tab of the next brand opens on its list instead of a "Prompt not found" page
+  const lastProjectId = useRef(activeProjectId);
+  useEffect(() => {
+    const prev = lastProjectId.current;
+    lastProjectId.current = activeProjectId;
+    if (prev && prev !== activeProjectId) replaceUrlParams({ prompt: null });
+  }, [activeProjectId]);
   // a customer sees the four report tabs only; a hidden tab id falls back to overview
   // Opportunities is no longer a tab of its own: it sits at the bottom of Citation Analysis, old links follow it there.
   const wantedTab: TabId = tab === "opportunities" ? "citation-analysis" : tab;
