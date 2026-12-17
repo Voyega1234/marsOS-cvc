@@ -34,7 +34,7 @@ export const MOCK_MORNING_BRIEF: MorningBrief = {
     {
       id: 'brief-1',
       level: 'critical',
-      project: 'Cojourney Visa',
+      project: 'Convert Cake',
       projectId: 'proj-1',
       title: 'บทความ "วีซ่าญี่ปุ่น 2026" ค้าง SEO Review 3 วัน',
       detail: 'บทความนี้ถึง deadline ส่งลูกค้าวันที่ 31 พ.ค. ยังไม่มีคนรีวิว SEO score 62/100 ต่ำกว่า threshold',
@@ -46,7 +46,7 @@ export const MOCK_MORNING_BRIEF: MorningBrief = {
     {
       id: 'brief-2',
       level: 'warning',
-      project: 'Cojourney Travel',
+      project: 'Convert Cake',
       projectId: 'proj-2',
       title: 'AI Cost เดือนนี้ใช้ไป 87% ของงบแล้ว',
       detail: 'ใช้ไป $43.50 จากงบ $50.00 เหลืออีก 2 วันของเดือน มี Batch job 12 บทความที่ยังไม่ได้รัน',
@@ -82,7 +82,7 @@ export const MOCK_MORNING_BRIEF: MorningBrief = {
     {
       id: 'brief-5',
       level: 'ok',
-      project: 'Cojourney Visa',
+      project: 'Convert Cake',
       projectId: 'proj-1',
       title: '8 บทความ Posted เดือนนี้ — ตามเป้า',
       detail: 'เป้าหมายเดือนนี้ 10 บทความ ทำไปแล้ว 8 เหลืออีก 2 บทความ keyword "วีซ่าออสเตรเลีย" และ "ต่อวีซ่า" อยู่ระหว่างรีวิว',
