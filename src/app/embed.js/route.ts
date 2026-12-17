@@ -1,6 +1,6 @@
 // Public embed script. Paste on the client's website:
-//   <script src="https://<hub>/embed.js?project=co-journey-visa"></script>
-// (Older installs using data-project="co-journey-visa" instead of ?project= still work —
+//   <script src="https://<hub>/embed.js?project=YOUR-PROJECT-SLUG"></script>
+// (Older installs using data-project="YOUR-PROJECT-SLUG" instead of ?project= still work —
 // see the fallback chain below.)
 // It captures UTM + gclid/fbclid/ttclid + GA client id, records a click via the
 // ingest API, then points every element with [data-line-add] to /line/start.

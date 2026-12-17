@@ -92,12 +92,15 @@ export async function upsertLeadFromClick(params: {
   if (!click) {
     const pools = [
       // 1) คนที่ "กดปุ่มไปต่อ LINE" จริง ๆ ภายใน 3 ชม. — ตัวเลือกที่ดีที่สุด
+      // The window is on the button press, not on when the click row was made: embed.js
+      // gives a returning visitor (no UTM / ad id) the click stored in their browser from
+      // an earlier visit and stamps the press on that old row, so a createdAt window threw
+      // away every returning visitor's press and their lead fell back to Direct.
       () =>
         prisma.adClick.findMany({
           where: {
             projectId: params.projectId,
-            lineClickedAt: { not: null },
-            createdAt: { gte: new Date(Date.now() - 3 * 3600 * 1000) },
+            lineClickedAt: { gte: new Date(Date.now() - 3 * 3600 * 1000) },
           },
           orderBy: { lineClickedAt: "desc" },
           take: 20,
