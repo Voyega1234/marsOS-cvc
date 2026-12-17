@@ -289,13 +289,14 @@ export default function BrandRadarClient({ userRole, initialProjects }: { userRo
   }, [setFrom, setTo, setCountry, setLanguage, setProvider]);
 
   const options = useMemo(
-    () => projects.map((p) => ({
+    // only brands that have Brand Radar set up (a saved profile); the open one stays so the picker can show its name
+    () => projects.filter((p) => p.hasProfile || p.id === activeProjectId).map((p) => ({
       value: p.id,
       label: p.clientName || p.name,
       hint: `${p.website || "-"} · ${p.activePrompts} prompts${p.manual ? " · เพิ่มเอง" : ""}`,
       keywords: `${p.name} ${p.clientName} ${p.website}`,
     })),
-    [projects],
+    [projects, activeProjectId],
   );
 
   const select = (
