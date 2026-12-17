@@ -71,10 +71,10 @@ export async function POST(req: NextRequest) {
         "```",
         "/mars [title]                     สร้างงานใหม่ใน My Tasks",
         "/mars [title] @username           assign ให้คนอื่น",
-        "/mars [title] --project Co Journey  ผูกกับ project",
+        "/mars [title] --project Convert Cake  ผูกกับ project",
         "/mars [title] --priority high     ตั้ง priority",
         "```",
-        "ตัวอย่าง: `/mars เขียนบทความวีซ่าเชงเก้น --project Co Journey --priority high`",
+        "ตัวอย่าง: `/mars เขียนบทความวีซ่าเชงเก้น --project Convert Cake --priority high`",
       ].join("\n"),
     });
   }

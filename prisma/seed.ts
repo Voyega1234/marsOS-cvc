@@ -51,20 +51,20 @@ async function main() {
   const [admin, manager, , writer, reviewer] = users;
 
   // ── Brand Template ───────────────────────────────────────────────────────────
-  const coJourneyTemplate = await prisma.brandTemplate.upsert({
-    where: { id: "template-cojourneytravel" },
+  const exampleTemplate = await prisma.brandTemplate.upsert({
+    where: { id: "template-example" },
     update: {},
     create: {
-      id: "template-cojourneytravel",
+      id: "template-example",
       organizationId: org.id,
-      name: "Co Journey Visa Template",
-      brandName: "Co Journey Visa",
+      name: "Convert Cake Template",
+      brandName: "Convert Cake",
       language: "th",
       brandVoice: "ภาษาทางการ น่าเชื่อถือ เชี่ยวชาญ เป็นมิตร ให้ข้อมูลที่ถูกต้องและเป็นประโยชน์",
       htmlStructure: "elementor-ready",
       colorTheme: "green-cream",
-      ctaText: "ติดต่อทีมงาน Co Journey Visa เพื่อรับคำปรึกษาฟรี โทร 02-xxx-xxxx",
-      contactBlock: "<div class='cta-contact'>ปรึกษาฟรี ไม่มีค่าใช้จ่าย | Line: @cojourneytravel | โทร: 02-xxx-xxxx</div>",
+      ctaText: "ติดต่อทีมงาน Convert Cake เพื่อรับคำปรึกษาฟรี โทร 02-xxx-xxxx",
+      contactBlock: "<div class='cta-contact'>ปรึกษาฟรี ไม่มีค่าใช้จ่าย | Line: @YOUR-LINE-ID | โทร: 02-xxx-xxxx</div>",
       referenceRules: "อ้างอิงแหล่งข้อมูลทางการเท่านั้น เช่น สถานทูต กรมการกงสุล NAATI",
       forbiddenClaims: "ห้ามรับประกันผลวีซ่า ห้ามโอ้อวดเกินจริง ห้ามระบุราคาที่ไม่ได้รับการยืนยัน",
       imageStyle: "professional-muted-green",
@@ -75,21 +75,21 @@ async function main() {
 
   // ── Projects ─────────────────────────────────────────────────────────────────
   const project1 = await prisma.project.upsert({
-    where: { id: "project-cojourneyvisa" },
+    where: { id: "project-example" },
     update: {},
     create: {
-      id: "project-cojourneyvisa",
+      id: "project-example",
       organizationId: org.id,
-      name: "Co Journey Visa",
-      clientName: "Co Journey Visa",
-      website: "cojourneyvisa.com",
+      name: "Convert Cake",
+      clientName: "Convert Cake",
+      website: "example.com",
       businessType: "Visa Agency",
       industry: "Travel / Visa Services",
       language: "th",
       market: "Thailand",
       status: "ACTIVE",
       targetAudience: "คนไทยที่ต้องการยื่นวีซ่าและเดินทางต่างประเทศ",
-      defaultTemplateId: coJourneyTemplate.id,
+      defaultTemplateId: exampleTemplate.id,
       createdById: admin.id,
       ownerId: admin.id,
     },
@@ -160,7 +160,7 @@ async function main() {
 
   // ── Keywords ─────────────────────────────────────────────────────────────────
   const keywordData = [
-    // Project 1 - Co Journey Visa
+    // Project 1 - Convert Cake
     { id: "kw-schengen",       seedKeyword: "วีซ่าเชงเก้น",         keyword: "วีซ่าเชงเก้นคืออะไร",       relatedKeywords: JSON.stringify(["schengen visa thailand", "วีซ่ายุโรป", "ยื่นวีซ่าเชงเก้น"]), intent: "INFORMATIONAL", funnelStage: "TOFU",  priority: 1, volume: 8100, difficulty: 35, status: "GENERATED", projectId: project1.id },
     { id: "kw-schengen-reject", seedKeyword: "วีซ่าเชงเก้น",         keyword: "วีซ่าเชงเก้นไม่ผ่าน",       relatedKeywords: JSON.stringify(["วีซ่าถูกปฏิเสธ", "schengen rejected"]),                  intent: "INFORMATIONAL", funnelStage: "MOFU",  priority: 2, volume: 3600, difficulty: 28, status: "GENERATED", projectId: project1.id },
     { id: "kw-france-biz",     seedKeyword: "วีซ่าธุรกิจฝรั่งเศส", keyword: "วีซ่าธุรกิจฝรั่งเศส",       relatedKeywords: JSON.stringify(["france business visa", "วีซ่าทำงานฝรั่งเศส"]),            intent: "COMMERCIAL",    funnelStage: "BOFU",  priority: 1, volume: 1200, difficulty: 22, status: "APPROVED",  projectId: project1.id },
@@ -186,8 +186,8 @@ async function main() {
     create: {
       id: "wp-cojour",
       organizationId: org.id,
-      name: "Co Journey Visa — WordPress",
-      siteUrl: "https://cojourneyvisa.com",
+      name: "Convert Cake — WordPress",
+      siteUrl: "https://example.com",
       username: "seo_admin",
       appPasswordEncrypted: "demo-app-password-not-real",
       defaultStatus: "draft",
@@ -241,7 +241,7 @@ async function main() {
 
 <div class="cta-box">
   <h3>ต้องการความช่วยเหลือยื่นวีซ่าเชงเก้น?</h3>
-  <p>Co Journey Visa ให้บริการรับยื่นวีซ่าเชงเก้นครบวงจร พร้อมทีมผู้เชี่ยวชาญดูแลเอกสารทุกขั้นตอน</p>
+  <p>Convert Cake ให้บริการรับยื่นวีซ่าเชงเก้นครบวงจร พร้อมทีมผู้เชี่ยวชาญดูแลเอกสารทุกขั้นตอน</p>
   <a href="/contact" class="btn-primary">ปรึกษาฟรี →</a>
 </div>
 
@@ -271,7 +271,7 @@ async function main() {
   <li>ใบทะเบียนสมรส, ทะเบียนบ้าน, สูติบัตร</li>
 </ul>
 
-<h2>เอกสารที่ Co Journey Visa รับแปล NAATI</h2>
+<h2>เอกสารที่ Convert Cake รับแปล NAATI</h2>
 <p>เราให้บริการแปลเอกสารภาษาไทย-อังกฤษ โดยนักแปล NAATI Certified ครอบคลุมเอกสารทุกประเภท ได้แก่:</p>
 <ul>
   <li>หนังสือเดินทาง / บัตรประชาชน</li>
@@ -365,7 +365,7 @@ async function main() {
 </article>`;
 
   const articleData = [
-    // ── Project 1 - Co Journey Visa ──────────────────────────────────────────
+    // ── Project 1 - Convert Cake ──────────────────────────────────────────
     {
       id: "art-schengen-what",
       title: "วีซ่าเชงเก้นคืออะไร ใช้เดินทางประเทศไหนได้บ้าง",
@@ -388,7 +388,7 @@ async function main() {
       status: "SEO_REVIEW",
       brief: "วิเคราะห์สาเหตุวีซ่าถูกปฏิเสธ",
       htmlContent: `<article><h1>วีซ่าเชงเก้นไม่ผ่านเกิดจากอะไร และควรแก้ยังไง</h1><p>วีซ่าเชงเก้นถูกปฏิเสธเป็นปัญหาที่หลายคนเผชิญ สาเหตุหลักมักเกิดจากเอกสารไม่ครบ ยอดเงินในบัญชีไม่เพียงพอ หรือประวัติการเดินทางที่น่าสงสัย</p><h2>สาเหตุที่วีซ่าเชงเก้นไม่ผ่าน</h2><ul><li>Bank Statement ไม่ผ่านเกณฑ์ (แนะนำขั้นต่ำ 50,000 บาท)</li><li>เอกสารที่พักหรือตั๋วไม่ชัดเจน</li><li>ไม่มีหลักฐานว่าจะเดินทางกลับ</li><li>ประวัติถูก Reject วีซ่าก่อนหน้า</li></ul><h2>วิธีแก้ไขและยื่นใหม่</h2><p>หากถูก Reject ไม่จำเป็นต้องหมดหวัง สามารถยื่นใหม่ได้หากแก้ไขจุดบกพร่อง แนะนำให้ใช้บริการผู้เชี่ยวชาญช่วยตรวจเอกสาร</p></article>`,
-      seoTitle: "วีซ่าเชงเก้นไม่ผ่าน เกิดจากอะไร แก้ยังไง | Co Journey Visa",
+      seoTitle: "วีซ่าเชงเก้นไม่ผ่าน เกิดจากอะไร แก้ยังไง | Convert Cake",
       metaDescription: "รวมสาเหตุวีซ่าเชงเก้นถูกปฏิเสธ พร้อมวิธีแก้ไขและเตรียมเอกสารใหม่ให้ผ่าน อ่านก่อนยื่นใหม่",
       projectId: project1.id, assignedToId: writer.id, reviewerId: reviewer.id,
     },
@@ -400,7 +400,7 @@ async function main() {
       funnelStage: "BOFU", searchIntent: "COMMERCIAL",
       status: "OUTLINE_DONE",
       brief: "หน้าบริการยื่นวีซ่าธุรกิจฝรั่งเศส",
-      outline: JSON.stringify({ title: "บริการรับยื่นวีซ่าธุรกิจฝรั่งเศสครบวงจร", estimatedWordCount: 1800, sections: [{ heading: "H2: ทำไมต้องใช้บริการ Co Journey Visa", subheadings: ["H3: ทีมผู้เชี่ยวชาญ", "H3: อัตราสำเร็จสูง"], wordCount: 400 }, { heading: "H2: ขั้นตอนการใช้บริการ", subheadings: ["H3: ปรึกษาฟรี", "H3: เตรียมเอกสาร", "H3: ยื่นและติดตามผล"], wordCount: 600 }], faqSuggestions: ["ค่าบริการรับยื่นวีซ่าธุรกิจเท่าไร?"] }),
+      outline: JSON.stringify({ title: "บริการรับยื่นวีซ่าธุรกิจฝรั่งเศสครบวงจร", estimatedWordCount: 1800, sections: [{ heading: "H2: ทำไมต้องใช้บริการ Convert Cake", subheadings: ["H3: ทีมผู้เชี่ยวชาญ", "H3: อัตราสำเร็จสูง"], wordCount: 400 }, { heading: "H2: ขั้นตอนการใช้บริการ", subheadings: ["H3: ปรึกษาฟรี", "H3: เตรียมเอกสาร", "H3: ยื่นและติดตามผล"], wordCount: 600 }], faqSuggestions: ["ค่าบริการรับยื่นวีซ่าธุรกิจเท่าไร?"] }),
       projectId: project1.id, assignedToId: writer.id,
     },
     {
@@ -412,11 +412,11 @@ async function main() {
       status: "POSTED",
       brief: "อธิบาย NAATI certified translation",
       htmlContent: NAATI_HTML,
-      seoTitle: "แปล NAATI คืออะไร เอกสารออสเตรเลียต้องใช้ทำไม | Co Journey",
+      seoTitle: "แปล NAATI คืออะไร เอกสารออสเตรเลียต้องใช้ทำไม | Convert Cake",
       metaDescription: "NAATI คืออะไร ทำไมวีซ่าออสเตรเลียต้องใช้การแปลจาก NAATI Certified Translator อธิบายครบในบทความนี้",
       imagePrompt: `Professional document translation service concept: certified translator stamp on official documents, Australian passport with Thai documents side by side, clean minimal office background. Navy blue and gold color palette. Editorial photography style, 16:9.`,
       coverImageUrl: "https://images.unsplash.com/photo-1568992687947-868a62a9f521?w=1200&h=675&fit=crop",
-      wordpressUrl: "https://cojourneyvisa.com/naati-khu-arai/",
+      wordpressUrl: "https://example.com/naati-khu-arai/",
       wordpressStatus: "publish",
       projectId: project1.id, assignedToId: writer.id, reviewerId: reviewer.id,
     },
@@ -1025,10 +1025,10 @@ Title: {{article_title}}
   if (logCount === 0) {
     await prisma.activityLog.createMany({
       data: [
-        { organizationId: org.id, userId: admin.id, action: "CREATE", entityType: "Project", entityId: project1.id, newValue: JSON.stringify({ name: "Co Journey Visa" }) },
+        { organizationId: org.id, userId: admin.id, action: "CREATE", entityType: "Project", entityId: project1.id, newValue: JSON.stringify({ name: "Convert Cake" }) },
         { organizationId: org.id, userId: admin.id, action: "CREATE", entityType: "Project", entityId: project2.id, newValue: JSON.stringify({ name: "ABC Dental Clinic" }) },
         { organizationId: org.id, userId: admin.id, action: "CREATE", entityType: "Project", entityId: project3.id, newValue: JSON.stringify({ name: "Bangkok Condo Leads" }) },
-        { organizationId: org.id, userId: admin.id, action: "CREATE", entityType: "BrandTemplate", entityId: coJourneyTemplate.id, newValue: JSON.stringify({ name: "Co Journey Visa Template" }) },
+        { organizationId: org.id, userId: admin.id, action: "CREATE", entityType: "BrandTemplate", entityId: exampleTemplate.id, newValue: JSON.stringify({ name: "Convert Cake Template" }) },
         { organizationId: org.id, userId: writer.id, action: "GENERATE_ARTICLE", entityType: "Article", entityId: "art-schengen-what", newValue: JSON.stringify({}) },
         { organizationId: org.id, userId: reviewer.id, action: "SEO_REVIEW", entityType: "Article", entityId: "art-schengen-reject", newValue: JSON.stringify({ status: "SEO_REVIEW" }) },
       ],

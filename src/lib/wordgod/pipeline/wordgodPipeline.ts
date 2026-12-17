@@ -154,7 +154,7 @@ export interface PipelineInput {
   checkpoint?: PipelineCheckpoint;
   seeds: string[];               // seed keywords from CSV/user input
   niche: string;                 // e.g. "Beauty & Personal Care"
-  businessContext: string;       // e.g. "Co Journey Visa — visa agency"
+  businessContext: string;       // e.g. "Convert Cake — visa agency"
   category: string;
   targetLanguage?: string;       // 'th' | 'en' (default: 'th')
   targetCount: number;           // total keywords to produce

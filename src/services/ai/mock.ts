@@ -257,7 +257,7 @@ export function mockArticleHtml(
   "@type": "Article",
   "headline": "${title}",
   "description": "${kw} — คู่มือครบถ้วนปี ${year} ครอบคลุมขั้นตอน เอกสาร ค่าใช้จ่าย และคำแนะนำจากผู้เชี่ยวชาญ",
-  "author": { "@type": "Organization", "name": "Co Journey Visa" },
+  "author": { "@type": "Organization", "name": "Convert Cake" },
   "datePublished": "${new Date().toISOString().split("T")[0]}",
   "dateModified": "${new Date().toISOString().split("T")[0]}"
 }
@@ -297,7 +297,7 @@ export function mockSeoCheck(title: string, keyword: string): SeoCheckOutput {
 // ── 6. SEO Metadata ───────────────────────────────────────────────────────────
 
 export function mockSeoMetadata(title: string, keyword: string, brandName = "") {
-  const brand = brandName || "Co Journey";
+  const brand = brandName || "Convert Cake";
   return {
     seoTitle: `${title} | ${brand}`,
     metaDescription: `อ่าน${title}ฉบับสมบูรณ์ — เอกสาร ขั้นตอน ค่าธรรมเนียม ครบในที่เดียว อัปเดตปี 2567 โดยผู้เชี่ยวชาญจาก${brand}`,
@@ -325,7 +325,7 @@ export function mockSeoMetadata(title: string, keyword: string, brandName = "") 
 export function mockImagePrompt(title: string, brandVoice = ""): ImagePromptOutput {
   return {
     coverPrompt: `Professional Thai visa consultation scene, warm natural office lighting, muted green and white color palette, high resolution photography, relevant to "${title}", trustworthy and friendly atmosphere, no text overlays`,
-    altText: `${title} — บริการจาก Co Journey Visa`,
+    altText: `${title} — บริการจาก Convert Cake`,
     negativePrompt: "cartoon, anime, lowres, watermark, text, logo, unrealistic, blurry, dark, dramatic",
     style: "photorealistic, professional, warm, trustworthy",
     aspectRatio: "16:9",

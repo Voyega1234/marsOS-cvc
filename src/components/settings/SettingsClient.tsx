@@ -233,7 +233,7 @@ function WordPressConnectionManager({
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">ชื่อ Connection</Label>
                 <Input
-                  placeholder="เช่น Co Journey Visa"
+                  placeholder="เช่น Convert Cake"
                   value={siteName}
                   onChange={(e) => setSiteName(e.target.value)}
                   className="rounded-xl border-gray-100 text-sm"

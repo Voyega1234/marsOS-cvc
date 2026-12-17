@@ -72,7 +72,7 @@ function testVisaTravel() {
   console.log('\n[Test 2] Visa / Travel Service');
 
   const result = runKeywordResearchSeoTitleSkill({
-    business_name: 'Co Journey Visa',
+    business_name: 'Convert Cake',
     business_type: 'visa agency',
     category: 'Visa / Travel',
     target_language: 'th',
