@@ -108,7 +108,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
   const activePlatforms = PLATFORMS.filter((pl) => (counts.get(pl) ?? 0) > 0 || pl === platform);
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <Panel title="บอร์ดงาน Seeding" subtitle="ทำจากซ้ายไปขวา อ่าน comment แล้วขอคำตอบ จากนั้นคัดลอกไปวางในโพสต์">
         {posts.length === 0 ? (
           <EmptyState className="py-8" icon={<MessagesSquare className="h-6 w-6" />} title="ยังไม่มีโพสต์" description="ดึงอันดับของ keyword ก่อน โพสต์ที่เจอจะขึ้นที่นี่" />

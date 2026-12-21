@@ -22,7 +22,7 @@ export default function AiJobDialog({ kind, posts, onClose, onConfirm }: {
 
   return (
     <Dialog open onOpenChange={(v) => { if (!v) onClose(); }}>
-      <DialogContent>
+      <DialogContent className="grid-cols-1">
         <DialogHeader>
           <DialogTitle>{isReply ? "แนะนำคำตอบ" : "สร้างรูป"}</DialogTitle>
           <DialogDescription>
@@ -32,7 +32,7 @@ export default function AiJobDialog({ kind, posts, onClose, onConfirm }: {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-3 text-sm">
+        <div className="grid grid-cols-1 gap-3 text-sm">
           {plan.hadBefore > 0 ? (
             <label className="flex items-center gap-2">
               <input type="checkbox" className="h-4 w-4" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />
@@ -40,7 +40,7 @@ export default function AiJobDialog({ kind, posts, onClose, onConfirm }: {
             </label>
           ) : null}
 
-          <ul className="grid gap-0.5 text-xs text-gray-600">
+          <ul className="grid grid-cols-1 gap-0.5 text-xs text-gray-600">
             {isReply && plan.unread > 0 ? <li>{plan.unread} โพสต์ยังไม่ได้อ่าน comment คำแนะนำจะดูจากหัวข้ออย่างเดียว</li> : null}
             {!isReply ? <li>รูปสร้างจากไอเดียรูปในคำแนะนำคำตอบของแต่ละโพสต์</li> : null}
             {plan.hasResult > 0 ? <li>ไม่รวม {plan.hasResult} โพสต์ {isReply ? "มีคำตอบแล้ว" : "มีรูปแล้ว"}</li> : null}

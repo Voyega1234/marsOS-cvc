@@ -90,7 +90,7 @@ function PostCardImpl({ post: p, stage, hasLinks, busyC, busyR, onPatch, onOpen 
           onChange={(e) => onPatch([p.id], { selected: e.target.checked })}
         />
       </label>
-      <div className="grid gap-2 p-3">
+      <div className="grid grid-cols-1 gap-2 p-3">
         <div className="min-w-0">
           {safe ? (
             <a href={p.url} target="_blank" rel="noopener noreferrer" className="line-clamp-2 break-words text-sm font-medium text-brand-blue hover:underline">
@@ -142,7 +142,7 @@ function PostCardImpl({ post: p, stage, hasLinks, busyC, busyR, onPatch, onOpen 
         {stage === "found" && !canReadComments(p.platform) ? <p className="text-xs text-gray-500">ยังอ่าน comment ของแพลตฟอร์มนี้ไม่ได้</p> : null}
 
         {stage === "ready" ? (
-          <div className="grid gap-1.5">
+          <div className="grid grid-cols-1 gap-1.5">
             {text ? <p className="line-clamp-3 whitespace-pre-wrap break-words rounded-lg bg-gray-100/70 p-2 text-xs text-gray-700 dark:bg-white/5">{text}</p> : null}
             {p.replyLink ? (
               <p className="truncate text-xs text-gray-600" title={p.replyLink}>ลิงก์ในคำตอบ: {p.replyLink.replace(/^https?:\/\//i, "")}</p>

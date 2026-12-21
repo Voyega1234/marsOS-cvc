@@ -178,16 +178,16 @@ function PostRowImpl({ post: p, onPatch, onOpen, busyC, busyR, busyI }: {
       <td className="min-w-[16rem] max-w-md px-2 py-2.5">
         {link ? (
           <a href={p.url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-start gap-1 text-sm font-medium text-brand-blue hover:underline">
-            <span className="break-words">{p.title}</span>
+            <span className="[overflow-wrap:anywhere]">{p.title}</span>
             <ExternalLink className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
           </a>
         ) : (
-          <span className="break-words text-sm">{p.title}</span>
+          <span className="[overflow-wrap:anywhere] text-sm">{p.title}</span>
         )}
         <div className="truncate text-xs text-gray-500">{p.domain}</div>
       </td>
       <td className="min-w-[10rem] px-2 py-2.5 text-xs text-gray-600">
-        {p.ranks.length === 0 ? "–" : p.ranks.map((r) => <div key={r.searchId} className="break-words">{r.keyword} <span className="tabular-nums text-gray-500">#{r.rank}</span></div>)}
+        {p.ranks.length === 0 ? "–" : p.ranks.map((r) => <div key={r.searchId} className="[overflow-wrap:anywhere]">{r.keyword} <span className="tabular-nums text-gray-500">#{r.rank}</span></div>)}
       </td>
       <td className="min-w-[5.5rem] px-2 py-2.5 text-center"><CommentCell p={p} busy={busyC} /></td>
       <td className="min-w-[9rem] px-2 py-2.5"><MentionCell p={p} /></td>

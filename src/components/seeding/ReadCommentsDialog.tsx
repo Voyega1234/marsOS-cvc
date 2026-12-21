@@ -29,7 +29,7 @@ export default function ReadCommentsDialog({ onClose, posts, apifyReady, onConfi
 
   return (
     <Dialog open onOpenChange={(v) => { if (!v) onClose(); }}>
-      <DialogContent>
+      <DialogContent className="grid-cols-1">
         <DialogHeader>
           <DialogTitle>อ่าน comment</DialogTitle>
           <DialogDescription>
@@ -37,8 +37,8 @@ export default function ReadCommentsDialog({ onClose, posts, apifyReady, onConfi
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-3 text-sm">
-          <div className="grid gap-1.5">
+        <div className="grid grid-cols-1 gap-3 text-sm">
+          <div className="grid grid-cols-1 gap-1.5">
             <span className="text-[13px] text-brand-navy">จำนวน comment ต่อโพสต์</span>
             <Segmented<string>
               ariaLabel="จำนวน comment ต่อโพสต์"
@@ -57,7 +57,7 @@ export default function ReadCommentsDialog({ onClose, posts, apifyReady, onConfi
           ) : null}
 
           {plan.groups.length > 0 ? (
-            <ul className="grid gap-1 rounded-xl border border-gray-200 bg-white/70 p-3">
+            <ul className="grid grid-cols-1 gap-1 rounded-xl border border-gray-200 bg-white/70 p-3">
               {plan.groups.map((g) => (
                 <li key={g.platform} className="flex items-center justify-between gap-3">
                   <span>{PLATFORM_LABEL[g.platform]} {g.ids.length} โพสต์</span>
@@ -74,7 +74,7 @@ export default function ReadCommentsDialog({ onClose, posts, apifyReady, onConfi
           <p className="text-xs text-gray-500">ราคาสูงสุด คิดเงินตามจำนวน comment ที่ได้จริง</p>
 
           {plan.unsupported + plan.noApify + plan.alreadyRead + plan.running > 0 ? (
-            <ul className="grid gap-0.5 text-xs text-gray-600">
+            <ul className="grid grid-cols-1 gap-0.5 text-xs text-gray-600">
               {plan.unsupported > 0 ? <li>ไม่รวม {plan.unsupported} โพสต์ ยังอ่าน comment ไม่ได้ (X และ Threads)</li> : null}
               {plan.noApify > 0 ? <li>ไม่รวม {plan.noApify} โพสต์ ยังไม่ได้ตั้งค่า APIFY_TOKEN</li> : null}
               {plan.alreadyRead > 0 ? <li>ไม่รวม {plan.alreadyRead} โพสต์ อ่านแล้ว</li> : null}

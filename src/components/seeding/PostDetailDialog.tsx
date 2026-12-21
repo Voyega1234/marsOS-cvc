@@ -66,7 +66,7 @@ function MentionBlock({ mentions, read }: { mentions: MentionSummary; read: bool
       {empty ? (
         <p className="text-xs text-gray-500">{read ? "ไม่พบชื่อแบรนด์หรือคู่แข่งใน comment" : "ยังไม่ได้อ่าน comment ตรวจจากหัวข้อและคำอธิบายแล้วไม่พบชื่อ"}</p>
       ) : (
-        <ul className="grid gap-1.5">
+        <ul className="grid grid-cols-1 gap-1.5">
           {mentions.own ? <MentionRow m={mentions.own} own /> : null}
           {mentions.competitors.map((m) => <MentionRow key={m.name} m={m} />)}
         </ul>
@@ -90,7 +90,7 @@ function CommentList({ comments }: { comments: CommentDTO[] }) {
       {list.length === 0 ? (
         <p className="text-xs text-gray-500">{comments.length === 0 ? "ยังไม่มี comment" : "ไม่มี comment ที่พูดถึงแบรนด์"}</p>
       ) : (
-        <ul className="grid max-h-96 gap-1.5 overflow-y-auto pr-1">
+        <ul className="grid grid-cols-1 max-h-96 gap-1.5 overflow-y-auto pr-1">
           {list.map((c) => (
             <li
               key={c.id}
@@ -117,7 +117,7 @@ function CommentList({ comments }: { comments: CommentDTO[] }) {
 
 function ReplyAdviceView({ reply, onUse, busy }: { reply: ReplyAdvice; onUse: (text: string) => void; busy: boolean }) {
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       {!reply.usedComments ? (
         <p className="rounded-lg bg-gray-100 p-2 text-xs text-gray-600">คำแนะนำนี้เขียนจากหัวข้อโพสต์อย่างเดียว ยังไม่ได้อ่าน comment อ่าน comment แล้วกด เขียนใหม่ จะได้คำแนะนำที่ตรงกว่า</p>
       ) : null}
@@ -132,7 +132,7 @@ function ReplyAdviceView({ reply, onUse, busy }: { reply: ReplyAdvice; onUse: (t
           <ul className="list-disc pl-4">{reply.cautions.map((c, i) => <li key={i} className="break-words">{c}</li>)}</ul>
         </div>
       ) : null}
-      <ul className="grid gap-2">
+      <ul className="grid grid-cols-1 gap-2">
         {reply.variants.map((v, i) => (
           <li key={i} className="rounded-xl border border-gray-200 bg-white/80 p-3">
             <div className="mb-1 flex flex-wrap items-center gap-1.5">
@@ -231,7 +231,7 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
   return (
     <>
       <Dialog open onOpenChange={(v) => { if (!v) requestClose(); }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
+        <DialogContent className="grid-cols-1 max-h-[90vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle className="break-words pr-6">{p?.title ?? "โพสต์"}</DialogTitle>
             <DialogDescription className="sr-only">รายละเอียดโพสต์ comment คำแนะนำคำตอบ และรูป</DialogDescription>
@@ -246,10 +246,10 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
           ) : null}
 
           {p ? (
-            <div className="grid gap-5 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               {/* Left: the post, who is named, the comments */}
-              <div className="grid content-start gap-4">
-                <section className="grid gap-1.5 text-sm">
+              <div className="grid grid-cols-1 content-start gap-4">
+                <section className="grid grid-cols-1 gap-1.5 text-sm">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Chip tone="info">{PLATFORM_LABEL[p.platform]}</Chip>
                     <span className="text-xs text-gray-600">คะแนน {p.scoreProvisional ? "~" : ""}{p.score}{p.scoreProvisional ? " (เบื้องต้น ยังไม่ได้อ่าน comment)" : ""}</span>
@@ -268,7 +268,7 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                   ) : null}
                 </section>
 
-                <section className="grid gap-2 rounded-xl border border-gray-200 bg-white/70 p-3">
+                <section className="grid grid-cols-1 gap-2 rounded-xl border border-gray-200 bg-white/70 p-3">
                   {readable ? (
                     <>
                       <div className="flex flex-wrap items-center gap-2">
@@ -306,8 +306,8 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
               </div>
 
               {/* Right: reply, text to post, picture */}
-              <div className="grid content-start gap-4">
-                <section className="grid gap-2">
+              <div className="grid grid-cols-1 content-start gap-4">
+                <section className="grid grid-cols-1 gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-semibold text-brand-navy">แนะนำคำตอบ</h3>
                     <Button type="button" size="sm" disabled={!aiReady || busyR} title={aiTitle} onClick={() => jobs.writeReplies([p.id])}>
@@ -323,7 +323,7 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                   )}
                 </section>
 
-                <section className="grid gap-1.5">
+                <section className="grid grid-cols-1 gap-1.5">
                   <Field
                     label="ข้อความที่จะใช้ตอบ"
                     htmlFor="sd-final-reply"
@@ -361,7 +361,7 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                   ) : null}
                 </section>
 
-                <section className="grid gap-2">
+                <section className="grid grid-cols-1 gap-2">
                   <h3 className="text-sm font-semibold text-brand-navy">รูปประกอบ</h3>
                   <Field label="อยากได้รูปแบบไหน" htmlFor="sd-image-idea" hint={`${ideaText.length}/${MAX_IMAGE_IDEA}`}>
                     <Textarea id="sd-image-idea" rows={3} value={ideaText} maxLength={MAX_IMAGE_IDEA} onChange={(e) => setIdea(e.target.value)} />

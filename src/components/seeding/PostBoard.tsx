@@ -75,7 +75,7 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
           const reading = stage === "found" ? col.filter((p) => jobs.busyComments.has(p.id)).length : 0;
           const writing = stage === "reply" ? col.filter((p) => jobs.busyReplies.has(p.id)).length : 0;
           return (
-            <section key={stage} aria-label={title} className="grid min-w-[16rem] flex-1 basis-0 content-start gap-2 rounded-2xl bg-gray-100/60 p-2.5 dark:bg-white/5">
+            <section key={stage} aria-label={title} className="grid grid-cols-1 min-w-[16rem] flex-1 basis-0 content-start gap-2 rounded-2xl bg-gray-100/60 p-2.5 dark:bg-white/5">
               <header>
                 <div className="flex items-center gap-2">
                   <span aria-hidden className={cn("h-2.5 w-2.5 rounded-full", dot)} />
@@ -86,7 +86,7 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
               </header>
 
               {stage === "found" && col.length > 0 ? (
-                <div className="grid gap-1">
+                <div className="grid grid-cols-1 gap-1">
                   <Button type="button" size="sm" className="w-full" disabled={readPlan.readCount === 0} onClick={() => setDialog("comments")}>
                     {readPlan.readCount === 0 && reading > 0 ? `กำลังอ่าน ${reading} โพสต์` : `อ่าน comment ${readPlan.readCount} โพสต์`}
                   </Button>
@@ -101,7 +101,7 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
                 </div>
               ) : null}
               {stage === "reply" && col.length > 0 ? (
-                <div className="grid gap-1">
+                <div className="grid grid-cols-1 gap-1">
                   <Button
                     type="button"
                     size="sm"

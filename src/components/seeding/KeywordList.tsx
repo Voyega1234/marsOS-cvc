@@ -96,7 +96,7 @@ export default function KeywordList({ projectId, searches, busyIds, providerRead
       {searches.length === 0 ? (
         <EmptyState className="py-6" title="ยังไม่มี keyword" description="ใส่ keyword ด้านบนแล้วกดดึงอันดับ" />
       ) : (
-        <ul className="grid gap-2">
+        <ul className="grid grid-cols-1 gap-2">
           {searches.map((s) => {
             const st = STATUS[s.status];
             const busy = busyIds.has(s.id);

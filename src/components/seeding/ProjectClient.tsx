@@ -152,7 +152,7 @@ export default function ProjectClient({ id }: { id: string }) {
       {loading && !data ? <LoadingBlock /> : null}
       {error && !data ? <LoadError message={error} onRetry={() => void reload()} /> : null}
       {data ? (
-        <div className="grid gap-4">
+        <div className="grid grid-cols-1 gap-4">
           <ProjectHeader project={data.project} onSaved={() => void reload()} />
           <KeywordForm projectId={id} providerReady={data.providerReady} onCreated={onCreated} />
           <KeywordList projectId={id} searches={searches} busyIds={busyIds} providerReady={data.providerReady} onRun={onRun} onCreated={onCreated} onChanged={() => void reload()} />

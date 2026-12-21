@@ -99,12 +99,12 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!saving) onOpenChange(v); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="grid-cols-1 max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{project ? "แก้ไขโปรเจกต์" : "สร้างโปรเจกต์"}</DialogTitle>
           <DialogDescription>ระบบใช้ชื่อแบรนด์และคู่แข่งหาว่าใครถูกพูดถึงใน comment และใช้เขียนคำแนะนำคำตอบ</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-3">
+        <div className="grid grid-cols-1 gap-3">
           <Field label="ชื่อโปรเจกต์" htmlFor="sd-name">
             <Input id="sd-name" value={name} maxLength={120} autoFocus onChange={(e) => setName(e.target.value)} />
           </Field>
@@ -136,7 +136,7 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
           >
             <Textarea id="sd-competitors" rows={4} value={competitors} onChange={(e) => setCompetitors(e.target.value)} />
           </Field>
-          <div className="grid gap-1.5">
+          <div className="grid grid-cols-1 gap-1.5">
             <span className="text-[13px] text-brand-navy">น้ำหนักคะแนน</span>
             <div className="grid grid-cols-3 gap-2">
               {([
@@ -144,7 +144,7 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
                 ["comments", "จำนวนคน comment"],
                 ["competitor", "คู่แข่งถูกพูดถึง"],
               ] as const).map(([k, label]) => (
-                <label key={k} className="grid gap-1 text-xs text-gray-600">
+                <label key={k} className="grid grid-cols-1 gap-1 text-xs text-gray-600">
                   {label}
                   <Input
                     type="number"

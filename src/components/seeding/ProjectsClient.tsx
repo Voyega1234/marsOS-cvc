@@ -52,7 +52,7 @@ export default function ProjectsClient() {
             />
           </Panel>
         ) : (
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <div className="flex justify-end">
               <SearchPill value={query} onChange={setQuery} placeholder="ค้นหาโปรเจกต์" className="w-full sm:w-64" />
             </div>

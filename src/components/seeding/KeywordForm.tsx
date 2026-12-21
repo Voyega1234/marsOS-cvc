@@ -61,7 +61,7 @@ export default function KeywordForm({ projectId, providerReady, onCreated }: {
 
   return (
     <Panel title="ดึงอันดับ Google" subtitle={`ใส่ keyword บรรทัดละคำ (ครั้งละไม่เกิน ${MAX_KEYWORDS_PER_REQUEST} คำ) ระบบจะเก็บทุกผลที่ติดอันดับ แล้วเอาโพสต์ที่ตอบได้ขึ้นก่อน`}>
-      <div className="grid gap-3">
+      <div className="grid grid-cols-1 gap-3">
         <Field label="Keyword" htmlFor="sd-keywords" hint={`${keywords.length} คำ`}>
           <Textarea id="sd-keywords" rows={4} value={text} placeholder={"keyword ที่ 1\nkeyword ที่ 2"} onChange={(e) => setText(e.target.value)} />
         </Field>
