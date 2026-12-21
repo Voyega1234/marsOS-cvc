@@ -67,6 +67,7 @@ export async function collectBrandRadar(
   const t = feed.totals;
   const p = before.hasData && before.totals.asked > 0 ? before.totals : null;
   const brandRow = feed.entities.find((e) => e.entityType === "brand");
+  const own = feed.insight.entities.find((e) => e.entityType === "brand");
   const competitors = feed.entities.filter((e) => e.entityType !== "brand");
   const rank = [...feed.entities].sort((a, b) => b.mentions - a.mentions).findIndex((e) => e.entityType === "brand") + 1;
 
@@ -109,8 +110,9 @@ export async function collectBrandRadar(
       platform: x.label, answers: x.asked, namingBrand: x.mentioned, mentionRatePct: pct(x.mentionRate), linkingOwnSite: x.ownedCited,
     })),
     topCitedSites: feed.sources.slice(0, 10).map((s) => ({ domain: s.domain, owner: s.ownerType, answers: s.answers, sharePct: pct(s.rate) })),
-    reasonsAiGives: feed.insight.factors.slice(0, 8).map((f) => ({ reason: f.label, answers: f.answers })),
-    tonesOfAnswers: feed.insight.overallTones,
+    // What the cards show: only what AI says about this brand. The totals of the scan also hold what it says about competitors
+    reasonsAiGives: own ? { basedOnAnswersAboutBrand: own.answers, reasons: own.factors.slice(0, 8).map((f) => ({ reason: f.label, answers: f.answers, positive: f.positive, neutral: f.neutral, negative: f.negative })) } : null,
+    tonesOfAnswers: own ? { basedOnAnswersAboutBrand: own.answers, ...own.tones } : null,
     aiSearchTopics: feed.insight.queryGroups.slice(0, 8).map((q) => ({ topic: q.group, searches: q.searches, answers: q.answers })),
   };
   if (brandRow) (facts.totals as Record<string, unknown>).timesNamedInText = brandRow.occurrences;

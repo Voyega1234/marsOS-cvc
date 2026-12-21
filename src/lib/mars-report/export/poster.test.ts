@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { posterCharts, posterMarkup, posterNumbers } from "./poster";
+import { posterCharts, posterMarkup, posterNumbers, sourceNumbers } from "./poster";
 import type { MarsReport } from "../types";
 
 const src = (source: string, facts: object, empty = false) => ({ source, target: { id: "p", name: "P" }, empty, facts, tables: [], notes: [], data: {} });
@@ -22,6 +22,10 @@ assert.deepEqual([n[1].change, n[1].tone], ["", "neutral"]); // no earlier perio
 assert.deepEqual([n[2].change, n[2].tone], ["เท่าเดิม", "neutral"]);
 assert.equal(n[3].tone, "bad"); // a slower site is worse
 assert.deepEqual([n[5].value, n[5].tone], ["12,000 บาท", "neutral"]); // more spend is neither good nor bad
+
+// Visibility says the same as the first number when no answer only links to the site: one of them is enough
+const radar = (vis: number) => sourceNumbers({ language: "en" }, src("brand-radar", { totals: { mentionRatePct: 10.7, citationRatePct: 0, visibilityPct: vis } }) as never).map((k) => k.label);
+assert.ok(!radar(10.7).includes("Visibility") && radar(12).includes("Visibility"));
 
 assert.deepEqual(posterCharts(r, ["gsc.buckets", "gsc.kpi-trend", "backlinks.spend", "website-monitor.response"]), ["gsc.kpi-trend", "website-monitor.response"]);
 assert.deepEqual(posterCharts({ ...r, hidden: ["gsc.kpi-trend"] }, ["gsc.buckets", "gsc.kpi-trend"]), ["gsc.buckets"]);

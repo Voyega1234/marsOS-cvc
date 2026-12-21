@@ -9,6 +9,7 @@ export const EN: Record<string, string> = {
   "รายงาน": "Report", "สรุป": "Summary", "บทสรุปผู้บริหาร": "Executive summary", "ประเด็นสำคัญ": "Key findings", "สิ่งที่ควรทำต่อ": "Recommended actions",
   "สิ่งที่ต้องติดตาม": "What to watch", "ความสำคัญ": "Priority", "สิ่งที่ต้องทำ": "Action", "เหตุผล": "Why", "ข้อมูลจาก": "Based on", "หมายเหตุ": "Notes",
   "ภาคผนวก": "Appendix", "ภาคผนวก: ตารางข้อมูล": "Appendix: data tables", "ข้อมูล": "Data", "(ต่อ)": "(continued)", "ตัวเลขสำคัญ": "Key numbers",
+  "ตัวอย่างคำตอบจริงที่ AI ตอบในรอบสแกนล่าสุด": "Examples of what AI answered in the latest scan",
   "ข้อมูลภายนอกที่เกี่ยวข้อง": "Related outside information", "ข้อมูลภายนอก": "Outside information",
   "ค้นจากเว็บโดย AI ไม่ได้มาจากระบบ MarsOS กรุณาเปิดแหล่งที่มาก่อนนำไปอ้างอิง": "Found on the web by AI, not from MarsOS. Open the source before you quote it.",
   "ข้อมูลและข้อสังเกต": "Data and remarks", "ไม่มีข้อมูล": "No data", "สูง": "High", "กลาง": "Medium", "ต่ำ": "Low", "ช่วงนี้": "This period", "ช่วงก่อน": "Previous period",

@@ -15,7 +15,7 @@ const GREY = "FF64748B";
 const FONT = "Sarabun";
 
 /** Height of one picture in CSS px: small enough to keep every picture under the size Google Sheets accepts */
-export const SHEET_SLICE = 1000;
+export const SHEET_SLICE = 830;
 
 const clean = (s: string) => s.replace(/[[\]*?:/\\']/g, " ").replace(/\s+/g, " ").trim();
 

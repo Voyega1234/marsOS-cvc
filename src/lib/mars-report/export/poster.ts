@@ -76,7 +76,9 @@ function numberOf(r: SourceResult, s: Spec, tr: Tr): PosterNumber | null {
 /** The headline numbers of one source, most important first */
 export const sourceNumbers = (r: Pick<MarsReport, "language">, x: SourceResult): PosterNumber[] => {
   const tr = labels(r);
-  return SPECS[x.source].flatMap((s) => numberOf(x, s, tr) ?? []);
+  const all = SPECS[x.source].flatMap((s) => numberOf(x, s, tr) ?? []);
+  // Visibility counts answers that name the brand or link to it. With no other answers it repeats the first number
+  return all.filter((k) => k.label !== tr("Visibility") || !all.some((o) => o !== k && o.value === k.value));
 };
 
 /** Up to six numbers, taken in turns so that every source of the report is on the poster. */

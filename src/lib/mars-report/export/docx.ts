@@ -7,6 +7,7 @@ import { SOURCES } from "../sources";
 import { buildSlides } from "../slides";
 import { OUTSIDE_NOTICE, compareLabel, createdLabel, labels, originLine, periodLabel, priorityLabel, reportTitle, sentence, sourceLabel, tableIn, unverifiedLine } from "../text";
 import type { DataTable, MarsReport } from "../types";
+import { pairs } from "./layout";
 import type { Shot, Shots } from "./snapshot";
 
 const FONT = "Sarabun";
@@ -21,7 +22,7 @@ const TABLE_ROWS = 50;
 const TONE = { good: "▲ ", bad: "▼ ", neutral: "" } as const;
 
 /** Height of one picture, in CSS px of the page, that still fits on one sheet of paper */
-export const DOC_SLICE = 710;
+export const DOC_SLICE = 640;
 
 const line = { style: BorderStyle.SINGLE, size: 4, color: LINE };
 const borders = { top: line, bottom: line, left: line, right: line };
@@ -37,12 +38,13 @@ const bullet = (t: string) => new Paragraph({ numbering: { reference: "dot", lev
 const link = (t: string, url: string) =>
   new Paragraph({ spacing: { after: 160 }, children: [new ExternalHyperlink({ link: url, children: [text(t, { color: "2563EB", size: 18 })] })] });
 
-function picture(s: Shot, name: string, maxHeight: number): Paragraph {
-  const k = Math.min(IMAGE_WIDTH / s.width, maxHeight / s.height);
+/** One picture, or two narrow ones next to each other */
+function picture(shots: Shot[], name: string, maxHeight: number): Paragraph {
+  const k = Math.min(1, (IMAGE_WIDTH - 8 * (shots.length - 1)) / shots.reduce((n, s) => n + s.width, 0), maxHeight / Math.max(...shots.map((s) => s.height)));
   return new Paragraph({
     alignment: AlignmentType.CENTER,
     spacing: { after: 80 },
-    children: [new ImageRun({ type: "png", data: s.data, transformation: { width: Math.round(s.width * k), height: Math.round(s.height * k) }, altText: { name, title: name, description: name } })],
+    children: shots.map((s) => new ImageRun({ type: "png", data: s.data, transformation: { width: Math.round(s.width * k), height: Math.round(s.height * k) }, altText: { name, title: name, description: name } })),
   });
 }
 
@@ -99,11 +101,15 @@ export async function buildReportDocx(r: MarsReport, shots: Shots): Promise<Blob
       const title = tr(slide.block.title);
       const written = !!t && (t.headline !== "" || t.lines.length > 0 || t.watch.length > 0);
       out.push(heading(`${label}: ${title}`, 2, true));
-      out.push(para(`${slide.result.target.name}  ·  ${slide.n}`, { color: GREY, size: 18, after: 80 }));
+      out.push(para(slide.result.target.name, { color: GREY, size: 18, after: 80 }));
       if (t?.headline) out.push(para(t.headline, { bold: true, color: NAVY }));
       if (t) t.lines.length === 1 ? out.push(para(t.lines[0])) : t.lines.forEach((l) => out.push(bullet(l)));
       if (t?.watch.length) out.push(para(tr("สิ่งที่ต้องติดตาม"), { bold: true, color: NAVY, after: 60 }), ...t.watch.map(bullet));
-      (shots[slide.block.id] ?? []).forEach((s) => out.push(picture(s, `${label} ${title}`, written ? IMAGE_HEIGHT_WITH_TEXT : IMAGE_HEIGHT)));
+      // The first picture shares its page with the write-up, the others have a page of their own
+      const cards = shots[slide.block.id] ?? [];
+      const alone = written ? cards.slice(1) : cards;
+      if (written && cards.length) out.push(picture([cards[0]], `${label} ${title}`, IMAGE_HEIGHT_WITH_TEXT));
+      pairs(alone).forEach((row) => out.push(picture(row, `${label} ${title}`, IMAGE_HEIGHT)));
       slide.notes.forEach((n) => out.push(para(`${tr("หมายเหตุ")}: ${sentence(r, n)}`, { color: GREY, size: 18, after: 40 })));
     } else if (slide.kind === "outside") {
       out.push(heading(tr("ข้อมูลภายนอกที่เกี่ยวข้อง"), 2, true), para(tr(OUTSIDE_NOTICE), { color: GREY, size: 18 }));

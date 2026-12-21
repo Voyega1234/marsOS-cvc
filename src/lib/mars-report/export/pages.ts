@@ -1,13 +1,14 @@
 /**
- * Mars Report: the pages of the PDF. A page is laid out for paper (A4, landscape) and drawn from the report's data,
- * not photographed from the screen. Every page has a fixed height, so long text is cut and never runs into the footer.
+ * Mars Report: the pages of the PDF (A4, landscape). The frame, the numbers and the text are laid out for paper; the
+ * cards are pictures of the ones on the screen, so the file shows the same report. Every page has a fixed height.
  */
 import { buildSlides, type Slide } from "../slides";
 import { OUTSIDE_NOTICE, compareLabel, createdLabel, labels, originLine, periodLabel, priorityLabel, reportTitle, sentence, sourceLabel, unverifiedLine } from "../text";
 import type { MarsReport } from "../types";
 import { C, KPI_H, clamp, esc, kpiRow } from "./charts";
+import { isBeside, pairs, placeRow, spread, textLines, type Box } from "./layout";
 import { posterNumbers } from "./poster";
-import { isWide, visual } from "./visuals";
+import type { Shot, Shots } from "./snapshot";
 
 export const SHEET_W = 1240;
 export const SHEET_H = 877;
@@ -19,15 +20,18 @@ const BODY_H = SHEET_H - HEAD_H - FOOT_H - 16;
 /** Pages whose title is one short line need less room above the body */
 const LOW_HEAD_H = 160;
 const LOW_BODY_H = SHEET_H - LOW_HEAD_H - FOOT_H - 16;
-/** Room for the text next to a chart */
+/** Room for the text next to a card */
 const TEXT_W = 372;
 const GAP = 48;
+/** A small card is not blown up to fill the page */
+const MOST = 1.15;
+/** Height of a card on one page, in CSS px of the screen. A narrow card is shown larger, so more of it still reads well. */
+export const PDF_SHOT = (width: number) => (width <= 800 ? 630 : 500);
 const PER_PAGE = { highlights: 6, outside: 4, actions: 6 };
 
 const TONE_COLOR = { good: C.good, bad: C.bad, neutral: C.muted } as const;
 const PRIORITY = { high: "#B91C1C", medium: "#92400E", low: C.muted } as const;
 
-const chunks = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 const p = (text: string, style: string) => `<p style="margin:0;${style}">${esc(text)}</p>`;
 
 interface Sheet { label: string; title: string; sub?: string; body: string; /** the title is one short line */ low?: boolean }
@@ -60,8 +64,8 @@ function sheet(r: MarsReport, s: Sheet, n: number, total: number): string {
 function summary(r: MarsReport, paragraphs: string[]): Sheet {
   const tr = labels(r);
   const numbers = posterNumbers(r, 8);
-  const rows = chunks(numbers, 4);
-  const kpis = rows.map((row) => kpiRow(row.length === 4 ? BODY_W : Math.round((BODY_W * row.length) / 4), row)).join('<div style="height:24px"></div>');
+  const rows = spread(numbers, numbers.length === 5 ? 5 : 4);
+  const kpis = rows.map((row) => kpiRow(row.length >= 4 ? BODY_W : Math.round((BODY_W * row.length) / 4), row)).join('<div style="height:24px"></div>');
   const left = LOW_BODY_H - rows.length * KPI_H - Math.max(0, rows.length - 1) * 24 - 34;
   // The type shrinks with the amount of text and stops at a readable size
   const chars = paragraphs.join("").length;
@@ -73,29 +77,65 @@ function summary(r: MarsReport, paragraphs: string[]): Sheet {
   };
 }
 
-function block(r: MarsReport, s: Extract<Slide, { kind: "block" }>): Sheet {
+const pictures = (shots: Shot[], box: Box): string =>
+  placeRow(shots, box, 24, MOST).map((at, i) => `<img alt="" src="${shots[i].dataUrl}" style="position:absolute;left:${at.x.toFixed(1)}px;top:${at.y.toFixed(1)}px;width:${at.w.toFixed(1)}px;height:${at.h.toFixed(1)}px;max-width:none">`).join("");
+
+/** The write-up in columns above a card that is wider than it is high */
+function strip(lines: string[], watch: string[], watchTitle: string): { html: string; height: number } {
+  const size = 16;
+  const row = 27;
+  const columns: { title?: string; texts: string[] }[] = [...lines.map((l) => ({ texts: [l] })), ...(watch.length ? [{ title: watchTitle, texts: watch }] : [])];
+  // More points than columns: the shortest column takes the next one
+  while (columns.length > 4) {
+    const last = columns.pop()!;
+    const at = columns.reduce((best, c, i) => (c.texts.join("").length < columns[best].texts.join("").length ? i : best), 0);
+    columns[at].texts.push(...(last.title ? [`${last.title}: ${last.texts.join(" ")}`] : last.texts));
+  }
+  const width = (BODY_W - 36 * (columns.length - 1)) / columns.length;
+  const most = 7;
+  const need = Math.max(...columns.map((c) => (c.title ? 1 : 0) + c.texts.reduce((n, t) => n + textLines(t, size, width), 0)));
+  const rows = Math.min(most, need);
+  const cell = (c: (typeof columns)[number]) => {
+    const per = Math.max(2, Math.floor((rows - (c.title ? 1 : 0)) / c.texts.length));
+    return `<div style="border-top:2px solid ${C.line};padding-top:10px;min-width:0">${c.title ? p(c.title, `font-size:15px;line-height:${row}px;font-weight:600;color:${C.ink}`) : ""}${c.texts.map((t) => p(t, `font-size:${size}px;line-height:${row}px;color:${C.body};${clamp(per)}`)).join("")}</div>`;
+  };
+  return { height: rows * row + 14, html: `<div style="height:${rows * row + 14}px;overflow:hidden;display:grid;grid-template-columns:repeat(${columns.length},minmax(0,1fr));gap:36px">${columns.map(cell).join("")}</div>` };
+}
+
+/** What a card without a write-up is, so that its page does not open with a bare title */
+const ABOUT: Record<string, string> = { "brand-radar.latest": "ตัวอย่างคำตอบจริงที่ AI ตอบในรอบสแกนล่าสุด" };
+
+function block(r: MarsReport, s: Extract<Slide, { kind: "block" }>, shots: Shots): Sheet[] {
   const tr = labels(r);
   const title = tr(s.block.title);
-  const text = s.text;
+  const lines = s.text?.lines ?? [];
+  const watch = s.text?.watch ?? [];
+  const about = ABOUT[s.block.id];
   const label = sourceLabel(s.source);
-  const lines = text?.lines ?? [];
-  const watch = text?.watch ?? [];
-  const head = { label, title: text?.headline || title, sub: text?.headline ? title : undefined };
-  if (!lines.length && !watch.length) return { ...head, body: visual(r, s.result, s.block.id, BODY_W, BODY_H) ?? p(tr("ไม่มีข้อมูล"), `font-size:18px;color:${C.muted}`) };
-  const watchTitle = p(tr("สิ่งที่ต้องติดตาม"), `font-size:15px;line-height:1.6;font-weight:600;color:${C.ink}`);
-  if (isWide(s.block.id)) {
-    const top = 150;
-    const points = [...lines, ...watch].slice(0, 3);
-    const row = `<div style="height:${top}px;overflow:hidden;display:grid;grid-template-columns:repeat(${points.length},minmax(0,1fr));gap:36px">${points.map((t) => p(t, `border-top:2px solid ${C.line};padding-top:10px;font-size:16px;line-height:1.65;color:${C.body};${clamp(5)}`)).join("")}</div>`;
-    return { ...head, body: `${row}<div style="margin-top:20px">${visual(r, s.result, s.block.id, BODY_W, BODY_H - top - 20) ?? ""}</div>` };
+  const head = { label, title: s.text?.headline || title, sub: s.text?.headline ? title : about && tr(about) };
+  const cards = shots[s.block.id] ?? [];
+  const more = (rest: Shot[], from: number): Sheet[] => pairs(rest).map((row, i) => ({
+    label, title: i + from ? `${title} ${tr("(ต่อ)")}` : title, low: true, body: pictures(row, { x: 0, y: 0, w: BODY_W, h: LOW_BODY_H }),
+  }));
+
+  if (!lines.length && !watch.length) {
+    if (!cards.length) return [{ ...head, body: p(tr("ไม่มีข้อมูล"), `font-size:18px;color:${C.muted}`) }];
+    const [row, ...rest] = pairs(cards);
+    return [{ ...head, body: pictures(row, { x: 0, y: 0, w: BODY_W, h: BODY_H }) }, ...more(rest.flat(), 1)];
   }
-  const drawing = visual(r, s.result, s.block.id, BODY_W - TEXT_W - GAP, BODY_H);
+
+  const watchTitle = tr("สิ่งที่ต้องติดตาม");
+  const [first, ...rest] = cards;
+  const top = strip(lines, watch, watchTitle);
+  const beside: Box = { x: TEXT_W + GAP, y: 0, w: BODY_W - TEXT_W - GAP, h: BODY_H };
+  const below: Box = { x: 0, y: top.height + 18, w: BODY_W, h: BODY_H - top.height - 18 };
+  if (first && !isBeside(first, beside, below)) return [{ ...head, body: top.html + pictures([first], below) }, ...more(rest, 1)];
   const parts = lines.length + watch.length;
   const per = Math.max(3, Math.min(9, Math.floor((BODY_H - parts * 26 - (watch.length ? 40 : 0)) / parts / 27)));
   const item = (t: string, i: number) => p(t, `${i ? `margin-top:12px;border-top:1px solid ${C.line};padding-top:12px;` : ""}font-size:16.5px;line-height:1.65;color:${C.body};${clamp(per)}`);
-  const words = `${lines.map(item).join("")}${watch.length ? `<div style="margin-top:22px;background:${C.wash};border-radius:8px;padding:12px 16px">${watchTitle}${watch.map((t) => p(t, `font-size:15.5px;line-height:1.65;color:${C.body};${clamp(per)}`)).join("")}</div>` : ""}`;
-  if (!drawing) return { ...head, body: words };
-  return { ...head, body: `<div style="display:flex;gap:${GAP}px;align-items:flex-start"><div style="flex:none;width:${BODY_W - TEXT_W - GAP}px">${drawing}</div><div style="flex:1 1 0;min-width:0">${words}</div></div>` };
+  const words = `${lines.map(item).join("")}${watch.length ? `<div style="margin-top:22px;background:${C.wash};border-radius:8px;padding:12px 16px">${p(watchTitle, `font-size:15px;line-height:1.6;font-weight:600;color:${C.ink}`)}${watch.map((t) => p(t, `font-size:15.5px;line-height:1.65;color:${C.body};${clamp(per)}`)).join("")}</div>` : ""}`;
+  if (!first) return [{ ...head, body: words }];
+  return [{ ...head, body: `<div style="width:${TEXT_W}px">${words}</div>${pictures([first], beside)}` }, ...more(rest, 1)];
 }
 
 function highlights(r: MarsReport, items: Extract<Slide, { kind: "highlights" }>["items"]): string {
@@ -129,7 +169,7 @@ function about(r: MarsReport): Sheet {
 }
 
 /** Markup of the whole document; each page is one `[data-page]` */
-export function pagesMarkup(r: MarsReport): string {
+export function pagesMarkup(r: MarsReport, shots: Shots = {}): string {
   const tr = labels(r);
   const sheets: Sheet[] = [];
   const many = (n: number, i: number) => (n > 1 && i > 0 ? ` ${tr("(ต่อ)")}` : "");
@@ -137,10 +177,10 @@ export function pagesMarkup(r: MarsReport): string {
   if (!slides.some((s) => s.kind === "summary") && posterNumbers(r, 1).length) sheets.push(summary(r, []));
   for (const s of slides) {
     if (s.kind === "summary") sheets.push(summary(r, s.paragraphs));
-    else if (s.kind === "block") sheets.push(block(r, s));
-    else if (s.kind === "highlights") chunks(s.items, PER_PAGE.highlights).forEach((part, i, all) => sheets.push({ label: tr("สรุป"), title: tr("ประเด็นสำคัญ") + many(all.length, i), low: true, body: highlights(r, part) }));
-    else if (s.kind === "outside") chunks(s.items, PER_PAGE.outside).forEach((part, i, all) => sheets.push({ label: tr("ข้อมูลภายนอก"), title: tr("ข้อมูลภายนอกที่เกี่ยวข้อง") + many(all.length, i), low: true, body: outside(r, part) }));
-    else if (s.kind === "actions") chunks(s.items, PER_PAGE.actions).forEach((part, i, all) => sheets.push({ label: tr("สรุป"), title: tr("สิ่งที่ควรทำต่อ") + many(all.length, i), low: true, body: actions(r, part, i * PER_PAGE.actions) }));
+    else if (s.kind === "block") sheets.push(...block(r, s, shots));
+    else if (s.kind === "highlights") spread(s.items, PER_PAGE.highlights).forEach((part, i, all) => sheets.push({ label: tr("สรุป"), title: tr("ประเด็นสำคัญ") + many(all.length, i), low: true, body: highlights(r, part) }));
+    else if (s.kind === "outside") spread(s.items, PER_PAGE.outside).forEach((part, i, all) => sheets.push({ label: tr("ข้อมูลภายนอก"), title: tr("ข้อมูลภายนอกที่เกี่ยวข้อง") + many(all.length, i), low: true, body: outside(r, part) }));
+    else if (s.kind === "actions") spread(s.items, PER_PAGE.actions).forEach((part, i, all) => sheets.push({ label: tr("สรุป"), title: tr("สิ่งที่ควรทำต่อ") + many(all.length, i), low: true, body: actions(r, part, all.slice(0, i).flat().length) }));
   }
   sheets.push(about(r));
   return cover(r) + sheets.map((s, i) => sheet(r, s, i + 2, sheets.length + 1)).join("");

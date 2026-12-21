@@ -2,6 +2,7 @@
  * Mars Report: the report on the screen as one HTML file. Same markup and same CSS as the app, with fonts and pictures
  * inside the file, so it opens anywhere without MarsOS. Browser only. Always light.
  */
+import { prepareCards } from "./cards";
 
 const cache = new Map<string, Promise<string | null>>();
 
@@ -84,6 +85,7 @@ export async function buildReportHtml(article: HTMLElement, title: string, langu
     else if (from instanceof HTMLInputElement) { el.setAttribute("value", from.value); el.toggleAttribute("checked", from.checked); }
   });
   copy.querySelectorAll("[data-export-hide],script").forEach((el) => el.remove());
+  prepareCards(copy, language);
   copy.querySelectorAll("button,select,input").forEach((el) => el.setAttribute("tabindex", "-1"));
   copy.querySelectorAll("*").forEach((el) => {
     for (const a of Array.from(el.attributes)) if (a.name.startsWith("on")) el.removeAttribute(a.name);

@@ -9,7 +9,7 @@ import type { OutputId } from "../skills";
 import { labels, reportTitle } from "../text";
 import type { MarsReport } from "../types";
 import type { PdfPicture } from "./pdf";
-import type { Shot, Shots } from "./snapshot";
+import type { Shot, ShotOptions, Shots } from "./snapshot";
 
 export type ExportKind = OutputId;
 export interface ExportNotice { message: string; detail?: string; action?: { label: string; url: string } }
@@ -28,34 +28,35 @@ async function standalone(article: HTMLElement, r: MarsReport): Promise<string> 
   return (await import("./standalone")).buildReportHtml(article, reportTitle(r), languageById(r.language).id);
 }
 
-async function shots(article: HTMLElement, r: MarsReport, o: { maxSlice: number; scale: number }): Promise<Shots> {
+async function shots(article: HTMLElement, r: MarsReport, o: ShotOptions): Promise<Shots> {
   const [{ takeShots }, html] = await Promise.all([import("./snapshot"), standalone(article, r)]);
   return takeShots(html, o);
 }
 
 async function docxFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
   const { DOC_SLICE, buildReportDocx } = await import("./docx");
-  return buildReportDocx(r, await shots(article, r, { maxSlice: DOC_SLICE, scale: 2 }));
+  return buildReportDocx(r, await shots(article, r, { maxSlice: DOC_SLICE, scale: 2, white: true }));
 }
 
 async function xlsxFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
   const { SHEET_SLICE, buildReportXlsx } = await import("./xlsx");
-  return buildReportXlsx(r, await shots(article, r, { maxSlice: SHEET_SLICE, scale: 1.5 }));
+  return buildReportXlsx(r, await shots(article, r, { maxSlice: SHEET_SLICE, scale: 1.5, white: true }));
 }
 
 async function pptxFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
   const { SLIDE_SHOT, buildReportPptx } = await import("./pptx");
-  return buildReportPptx(r, await shots(article, r, { maxSlice: SLIDE_SHOT, scale: 2 }));
+  return buildReportPptx(r, await shots(article, r, { maxSlice: SLIDE_SHOT, scale: 2, white: true }));
 }
 
 const jpegOf = (s: Shot): PdfPicture => ({ jpeg: new Uint8Array(s.data), pixelWidth: s.pixelWidth!, pixelHeight: s.pixelHeight!, width: s.width, height: s.height });
 
-/** The PDF has its own pages, made for paper: nothing on the screen is photographed, only its fonts are used. */
+/** The PDF has the frame of a printed report (cover, running head, page numbers); the cards on its pages are the ones of the screen. */
 async function pdfFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
-  const [{ takeElements }, { PAGE_H, PAGE_W, buildPdf }, { pagesMarkup }, { buildReportHtml }] = await Promise.all([import("./snapshot"), import("./pdf"), import("./pages"), import("./standalone"), ready(article)]);
+  const [{ takeElements }, { PAGE_H, PAGE_W, buildPdf }, { PDF_SHOT, pagesMarkup }, { buildReportHtml }] = await Promise.all([import("./snapshot"), import("./pdf"), import("./pages"), import("./standalone"), ready(article)]);
   const lang = languageById(r.language).id;
+  const cards = await shots(article, r, { maxSlice: PDF_SHOT, scale: 2, white: true });
   const page = document.createElement("article");
-  page.innerHTML = pagesMarkup(r);
+  page.innerHTML = pagesMarkup(r, cards);
   const sheets = (await takeElements(await buildReportHtml(page, reportTitle(r), lang), "[data-page]", { maxSlice: Infinity, scale: 2, jpeg: true, pad: 0 })).flat();
   if (!sheets.length) throw new Error("สร้างไฟล์ PDF ไม่สำเร็จ ลองใหม่อีกครั้ง");
   const pages = sheets.map((s) => [{ picture: jpegOf(s), x: 0, y: 0, w: PAGE_W, h: PAGE_H }]);
