@@ -3380,3 +3380,85 @@ model LsUsage {
   @@map("ls_usage")
   @@schema("plans_seo_pipeline")
 }
+
+// ─── Seeding (sd_*): posts that rank on Google and can be answered ───────────
+
+model SdProject {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  brandName      String?
+  competitors    Json     @default("[]")
+  archived       Boolean  @default(false)
+  createdById    String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId, archived])
+  @@map("sd_projects")
+  @@schema("plans_seo_pipeline")
+}
+
+/// One keyword pulled from Google. A new pull of the same keyword is a new row.
+model SdSearch {
+  id              String    @id @default(cuid())
+  organizationId  String
+  projectId       String
+  keyword         String
+  language        String    @default("th")
+  depth           Int       @default(100)
+  status          String    @default("queued")
+  error           String?
+  organicCount    Int       @default(0)
+  answerableCount Int       @default(0)
+  costUsd         Float     @default(0)
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  createdById     String
+  createdAt       DateTime  @default(now())
+
+  @@index([organizationId, projectId, createdAt])
+  @@map("sd_searches")
+  @@schema("plans_seo_pipeline")
+}
+
+/// One post per project, however many keywords it ranks for, so the team never answers it twice.
+model SdPost {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String
+  postKey        String
+  url            String
+  platform       String
+  kind           String
+  answerable     Boolean  @default(false)
+  title          String
+  description    String?
+  domain         String
+  commentHint    Int?
+  selected       Boolean  @default(false)
+  workStatus     String   @default("todo")
+  assignee       String?
+  note           String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([projectId, postKey])
+  @@index([organizationId, projectId, answerable])
+  @@map("sd_posts")
+  @@schema("plans_seo_pipeline")
+}
+
+/// Position of a post in one search.
+model SdRank {
+  searchId  String
+  postId    String
+  projectId String
+  rank      Int
+
+  @@id([searchId, postId])
+  @@index([projectId])
+  @@index([postId])
+  @@map("sd_ranks")
+  @@schema("plans_seo_pipeline")
+}

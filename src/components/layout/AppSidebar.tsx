@@ -47,9 +47,11 @@ import {
   MapPin,
   LayoutDashboard,
   FileChartColumn,
+  MessagesSquare,
 } from "lucide-react";
 import { canUseLineTracking } from "@/lib/line-tracking/access";
 import { canUseLocalSeo } from "@/lib/local-seo/access";
+import { canUseSeeding } from "@/lib/seeding/access";
 import { canUseWebsiteBuilder } from "@/lib/website-builder/access";
 import { canUseWebsiteMonitor } from "@/lib/website-monitor/access";
 import type { Route } from "./nav-main";
@@ -147,6 +149,17 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
       icon: <SearchCheck className="size-4" />,
       link: "/keyword-research",
     },
+    // Seeding: social posts and threads that can be answered. Roles in lib/seeding/access.ts
+    ...(canUseSeeding(role)
+      ? [
+          {
+            id: "seeding",
+            title: "Seeding",
+            icon: <MessagesSquare className="size-4" />,
+            link: "/seeding",
+          },
+        ]
+      : []),
     // Local SEO: Google Maps rank grid. Roles in lib/local-seo/access.ts
     ...(canUseLocalSeo(role)
       ? [

@@ -35,6 +35,8 @@ const EXPECT: Record<string, string> = {
   competitor_gap_structure: 'report', competitor_gap_topics: 'report',
   // Local SEO
   LOCAL_SEO_SCAN: 'local_seo', LOCAL_SEO_PLACE_SEARCH: 'local_seo', LOCAL_SEO_REVIEWS: 'local_seo', LOCAL_SEO_ANALYSIS: 'local_seo',
+  // Seeding
+  SEEDING_SERP: 'seeding',
   // Website Monitor
   WEBSITE_MONITOR_UPTIME: 'website_monitor', WEBSITE_MONITOR_SCAN: 'website_monitor',
   // อื่นๆ
