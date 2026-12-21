@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { MAX_COMPETITORS, type ProjectDTO } from "@/lib/seeding/types";
-import { formatCompetitorLines, parseCompetitorLines } from "./filters";
+import { DEFAULT_WEIGHTS, MAX_BRAND_INFO, MAX_COMPETITORS, type ProjectDTO, type ScoreWeights } from "@/lib/seeding/types";
+import { formatAliasList, formatCompetitorLines, parseAliasList, parseCompetitorLines, parseWeight } from "./filters";
 import { SD_API, Field, api, errMsg } from "./shared";
 
 /** Creates a project (no project given) or edits one. Saving never starts a paid pull. */
@@ -23,19 +23,49 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
   const [name, setName] = useState("");
   const [brand, setBrand] = useState("");
   const [competitors, setCompetitors] = useState("");
+  const [aliases, setAliases] = useState("");
+  const [brandInfo, setBrandInfo] = useState("");
+  const [weights, setWeights] = useState<Record<keyof ScoreWeights, string>>({ rank: "", comments: "", competitor: "" });
   const [saving, setSaving] = useState(false);
 
+  const parsed: ScoreWeights = {
+    rank: parseWeight(weights.rank) ?? 0,
+    comments: parseWeight(weights.comments) ?? 0,
+    competitor: parseWeight(weights.competitor) ?? 0,
+  };
+  const weightsOk = parsed.rank + parsed.comments + parsed.competitor > 0;
+
+  // Filled once per opening. The page reloads the project every few seconds while a job runs, and that must not
+  // wipe what the user is typing.
+  const latest = useRef(project);
+  latest.current = project;
   useEffect(() => {
     if (!open) return;
+    const project = latest.current;
     setName(project?.name ?? "");
     setBrand(project?.brandName ?? "");
     setCompetitors(project ? formatCompetitorLines(project.competitors) : "");
-  }, [open, project]);
+    setAliases(project ? formatAliasList(project.brandAliases) : "");
+    setBrandInfo(project?.brandInfo ?? "");
+    const w = project?.weights ?? DEFAULT_WEIGHTS;
+    setWeights({ rank: String(w.rank), comments: String(w.comments), competitor: String(w.competitor) });
+  }, [open]);
 
   async function save() {
     if (!name.trim() || saving) return;
+    if (!weightsOk) {
+      toast.error("น้ำหนักคะแนนต้องมีอย่างน้อยหนึ่งช่องที่มากกว่า 0");
+      return;
+    }
     setSaving(true);
-    const body = { name: name.trim(), brandName: brand.trim() || null, competitors: parseCompetitorLines(competitors) };
+    const body = {
+      name: name.trim(),
+      brandName: brand.trim() || null,
+      brandAliases: parseAliasList(aliases),
+      brandInfo: brandInfo.trim() || null,
+      competitors: parseCompetitorLines(competitors),
+      weights: parsed,
+    };
     try {
       if (project) {
         const r = await api<{ project: ProjectDTO }>(`${SD_API}/projects/${project.id}`, { method: "PATCH", json: body });
@@ -60,7 +90,7 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{project ? "แก้ไขโปรเจกต์" : "สร้างโปรเจกต์"}</DialogTitle>
-          <DialogDescription>ใส่ชื่อแบรนด์และคู่แข่งไว้ให้ทีมรู้ว่าโปรเจกต์นี้เกี่ยวกับอะไร</DialogDescription>
+          <DialogDescription>ระบบใช้ชื่อแบรนด์และคู่แข่งหาว่าใครถูกพูดถึงใน comment และใช้เขียนคำแนะนำคำตอบ</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
           <Field label="ชื่อโปรเจกต์" htmlFor="sd-name">
@@ -69,6 +99,16 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
           <Field label="ชื่อแบรนด์ (ไม่บังคับ)" htmlFor="sd-brand">
             <Input id="sd-brand" value={brand} maxLength={120} onChange={(e) => setBrand(e.target.value)} />
           </Field>
+          <Field label="ชื่อเรียกแบรนด์อื่น ๆ (ไม่บังคับ)" htmlFor="sd-aliases" hint="คั่นด้วยเครื่องหมายจุลภาค เช่น ชื่อภาษาอังกฤษ ชื่อย่อ คำที่คนพิมพ์ใน comment">
+            <Input id="sd-aliases" value={aliases} onChange={(e) => setAliases(e.target.value)} />
+          </Field>
+          <Field
+            label="ข้อมูลแบรนด์ (ไม่บังคับ)"
+            htmlFor="sd-brand-info"
+            hint={`จุดเด่น ราคา ช่องทางติดต่อ ข้อที่ห้ามพูด AI จะใช้เฉพาะข้อเท็จจริงที่อยู่ในช่องนี้ (${brandInfo.length}/${MAX_BRAND_INFO})`}
+          >
+            <Textarea id="sd-brand-info" rows={5} value={brandInfo} maxLength={MAX_BRAND_INFO} onChange={(e) => setBrandInfo(e.target.value)} />
+          </Field>
           <Field
             label="คู่แข่ง (ไม่บังคับ)"
             htmlFor="sd-competitors"
@@ -76,10 +116,36 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
           >
             <Textarea id="sd-competitors" rows={4} value={competitors} onChange={(e) => setCompetitors(e.target.value)} />
           </Field>
+          <div className="grid gap-1.5">
+            <span className="text-[13px] text-brand-navy">น้ำหนักคะแนน</span>
+            <div className="grid grid-cols-3 gap-2">
+              {([
+                ["rank", "อันดับ Google"],
+                ["comments", "จำนวนคน comment"],
+                ["competitor", "คู่แข่งถูกพูดถึง"],
+              ] as const).map(([k, label]) => (
+                <label key={k} className="grid gap-1 text-xs text-gray-600">
+                  {label}
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={100}
+                    value={weights[k]}
+                    aria-label={`น้ำหนัก ${label}`}
+                    onChange={(e) => setWeights((w) => ({ ...w, [k]: e.target.value }))}
+                  />
+                </label>
+              ))}
+            </div>
+            <p className={weightsOk ? "text-xs text-gray-500" : "text-xs text-red-600"}>
+              {weightsOk ? "ใส่ 0 ถึง 100 ไม่ต้องรวมกันได้ 100 ระบบคิดสัดส่วนให้เอง" : "ต้องมีอย่างน้อยหนึ่งช่องที่มากกว่า 0"}
+            </p>
+          </div>
         </div>
         <DialogFooter className="gap-2 sm:gap-2">
           <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>ยกเลิก</Button>
-          <Button type="button" disabled={saving || !name.trim()} onClick={() => void save()}>
+          <Button type="button" disabled={saving || !name.trim() || !weightsOk} onClick={() => void save()}>
             {saving ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
             {project ? "บันทึก" : "สร้างโปรเจกต์"}
           </Button>

@@ -20,6 +20,7 @@ const PAGE_LABELS: Record<string, string> = {
   "/pbn-backlinks":        "PBN Backlinks",
   "/keyword-research":     "Keyword Research",
   "/brand-radar":          "Brand Radar",
+  "/seeding":             "Seeding",
   "/content-engine":       "Content Engine",
   "/image-studio":         "Image Studio",
   "/settings/ai-cost":     "AI Cost",

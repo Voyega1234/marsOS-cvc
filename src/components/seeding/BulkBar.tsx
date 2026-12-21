@@ -4,18 +4,34 @@ import { useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { WORK_STATUSES, WORK_STATUS_LABEL, type WorkStatus } from "@/lib/seeding/types";
+import { WORK_STATUSES, WORK_STATUS_LABEL, type PostDTO, type WorkStatus } from "@/lib/seeding/types";
+import AiJobDialog from "./AiJobDialog";
+import ReadCommentsDialog from "./ReadCommentsDialog";
+import type { CommentRequest } from "./usePaidJobs";
 
-/** Acts on the ticked posts. Nothing here calls a paid route. */
-export default function BulkBar({ count, onAssignee, onStatus, onClear }: {
-  count: number;
+/**
+ * Acts on the ticked posts. The buttons that cost money (read comments, replies, pictures) only open a dialog that
+ * shows the price; the paid work starts when the dialog's confirm button is clicked.
+ */
+export default function BulkBar({ posts, apifyReady, aiReady, onAssignee, onStatus, onClear, onReadComments, onReplies, onImages }: {
+  /** The ticked posts. */
+  posts: PostDTO[];
+  apifyReady: boolean;
+  aiReady: boolean;
   onAssignee: (name: string) => void;
   onStatus: (s: WorkStatus) => void;
   onClear: () => void;
+  onReadComments: (groups: CommentRequest[], perPost: number, reread: boolean) => void;
+  onReplies: (ids: string[]) => void;
+  onImages: (ids: string[]) => void;
 }) {
   const [name, setName] = useState("");
+  const [dialog, setDialog] = useState<"comments" | "reply" | "image" | null>(null);
+  const count = posts.length;
   if (count === 0) return null;
+  const aiTitle = aiReady ? undefined : "ยังไม่ได้ตั้งค่า OPENROUTER_API_KEY";
   return (
+    <>
     <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-brand-blue/30 bg-brand-mist/60 p-3 text-sm">
       <span className="font-medium text-brand-navy">ติ๊กแล้ว {count} โพสต์</span>
       <div className="flex items-center gap-1.5">
@@ -41,10 +57,21 @@ export default function BulkBar({ count, onAssignee, onStatus, onClear }: {
         <option value="">ตั้งสถานะ…</option>
         {WORK_STATUSES.map((w) => <option key={w} value={w}>{WORK_STATUS_LABEL[w]}</option>)}
       </select>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button type="button" size="sm" variant="outline" onClick={() => setDialog("comments")}>อ่าน comment</Button>
+        <Button type="button" size="sm" variant="outline" disabled={!aiReady} title={aiTitle} onClick={() => setDialog("reply")}>แนะนำคำตอบ</Button>
+        <Button type="button" size="sm" variant="outline" disabled={!aiReady} title={aiTitle} onClick={() => setDialog("image")}>สร้างรูป</Button>
+      </div>
       <Button type="button" size="sm" variant="ghost" className="ml-auto" onClick={onClear}>
         <X className="mr-1.5 h-4 w-4" />
         เอาติ๊กออก
       </Button>
     </div>
+    {dialog === "comments" ? (
+      <ReadCommentsDialog posts={posts} apifyReady={apifyReady} onClose={() => setDialog(null)} onConfirm={onReadComments} />
+    ) : null}
+    {dialog === "reply" ? <AiJobDialog kind="reply" posts={posts} onClose={() => setDialog(null)} onConfirm={onReplies} /> : null}
+    {dialog === "image" ? <AiJobDialog kind="image" posts={posts} onClose={() => setDialog(null)} onConfirm={onImages} /> : null}
+    </>
   );
 }

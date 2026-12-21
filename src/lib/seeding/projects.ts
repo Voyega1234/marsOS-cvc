@@ -4,23 +4,32 @@
  */
 import { prisma } from "@/lib/prisma";
 import { hasDfsCreds } from "@/lib/dfsClient";
+import { hasApify } from "./apify";
+import { cleanAliases, cleanCompetitors } from "./clean";
+import { failStalePostJobs, recomputeMentions } from "./comments";
+import { analyseMentions, buildTargets, hasPromo, namesIn, parseMentions, type MentionTarget } from "./mentions";
+import { parseAdvice, suggestedOf } from "./reply";
 import { failStaleSearches } from "./runner";
+import { parseWeights, scorePost, weightsOf } from "./score";
 import {
   DEPTHS,
   LANGUAGES,
-  MAX_COMPETITORS,
+  MAX_BRAND_INFO,
+  MAX_FINAL_REPLY,
   MAX_KEYWORDS_PER_REQUEST,
   MAX_KEYWORD_LENGTH,
   WORK_STATUSES,
-  type Competitor,
   type Depth,
+  type JobStatus,
   type PostDTO,
+  type PostDetail,
   type PostRank,
   type ProjectDetail,
   type ProjectDTO,
   type ProjectListItem,
   type SearchDTO,
   type SearchLanguage,
+  type ScoreWeights,
   type SearchStatus,
   type WorkStatus,
 } from "./types";
@@ -28,42 +37,13 @@ import type { SdCtx } from "./server";
 import { SdError } from "./util";
 
 const MAX_NAME = 120;
-const MAX_COMPETITOR_NAME = 100;
-const MAX_ALIASES = 10;
-const MAX_ALIAS = 100;
 const MAX_ASSIGNEE = 100;
 const MAX_NOTE = 2000;
 const MAX_POST_IDS = 500;
 
-// ─── pure helpers ────────────────────────────────────────────────────────────
+export { cleanCompetitors } from "./clean";
 
-/** Competitors from user input or from the database: trimmed, no empty names, no duplicates (case-insensitive), capped. */
-export function cleanCompetitors(v: unknown): Competitor[] {
-  if (!Array.isArray(v)) return [];
-  const out: Competitor[] = [];
-  const seen = new Set<string>();
-  for (const raw of v) {
-    if (out.length >= MAX_COMPETITORS) break;
-    const o = (typeof raw === "string" ? { name: raw } : raw) as { name?: unknown; aliases?: unknown } | null;
-    if (!o || typeof o !== "object") continue;
-    const name = typeof o.name === "string" ? o.name.trim().slice(0, MAX_COMPETITOR_NAME) : "";
-    if (!name || seen.has(name.toLowerCase())) continue;
-    seen.add(name.toLowerCase());
-    const aliases: string[] = [];
-    const aliasSeen = new Set<string>([name.toLowerCase()]);
-    if (Array.isArray(o.aliases)) {
-      for (const a of o.aliases) {
-        if (aliases.length >= MAX_ALIASES) break;
-        const t = typeof a === "string" ? a.trim().slice(0, MAX_ALIAS) : "";
-        if (!t || aliasSeen.has(t.toLowerCase())) continue;
-        aliasSeen.add(t.toLowerCase());
-        aliases.push(t);
-      }
-    }
-    out.push({ name, aliases });
-  }
-  return out;
-}
+// ─── pure helpers ────────────────────────────────────────────────────────────
 
 /** Trim, collapse spaces, drop empty and duplicate (case-insensitive) keywords; keeps the first spelling. */
 export function cleanKeywords(v: unknown): string[] {
@@ -101,13 +81,14 @@ export function newestDoneSearchIds(searches: SearchLite[]): Set<string> {
   return new Set(Array.from(best.values()).map((s) => s.id));
 }
 
-/** Answerable first, then best rank, then posts with no rank. Stable for equal keys. */
+/** Answerable first, then the highest score, then best rank, then posts with no rank. Stable for equal keys. */
 export function sortPosts(posts: PostDTO[]): PostDTO[] {
   const best = (p: PostDTO) => (p.ranks.length ? p.ranks[0].rank : Number.POSITIVE_INFINITY);
   return posts
     .map((p, i) => ({ p, i }))
     .sort((a, b) => {
       if (a.p.answerable !== b.p.answerable) return a.p.answerable ? -1 : 1;
+      if (a.p.answerable && a.p.score !== b.p.score) return b.p.score - a.p.score;
       const d = best(a.p) - best(b.p);
       if (d !== 0 && !Number.isNaN(d)) return d;
       return a.i - b.i;
@@ -136,7 +117,10 @@ interface ProjectRow {
   id: string;
   name: string;
   brandName: string | null;
+  brandAliases: unknown;
+  brandInfo: string | null;
   competitors: unknown;
+  scoreWeights: unknown;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -146,7 +130,10 @@ export function toProjectDTO(r: ProjectRow): ProjectDTO {
     id: r.id,
     name: r.name,
     brandName: r.brandName,
+    brandAliases: cleanAliases(r.brandAliases),
+    brandInfo: r.brandInfo,
     competitors: cleanCompetitors(r.competitors),
+    weights: weightsOf(r.scoreWeights),
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -218,15 +205,26 @@ export async function listProjects(orgId: string): Promise<ProjectListItem[]> {
   }));
 }
 
+function weightsField(v: unknown): ScoreWeights {
+  const w = parseWeights(v);
+  if (!w) throw new SdError("น้ำหนักคะแนนต้องเป็น 0 ถึง 100 และต้องมีอย่างน้อย 1 ข้อที่มากกว่า 0", 400);
+  return w;
+}
+
 export async function createProject(ctx: SdCtx, body: Record<string, unknown>): Promise<ProjectDTO> {
   const name = textField(body.name, "ชื่อโปรเจกต์", MAX_NAME, true) as string;
   const brandName = textField(body.brandName, "ชื่อแบรนด์", MAX_NAME, false);
+  const brandInfo = textField(body.brandInfo, "ข้อมูลแบรนด์", MAX_BRAND_INFO, false);
+  const weights = body.weights === undefined ? null : weightsField(body.weights);
   const row = await prisma.sdProject.create({
     data: {
       organizationId: ctx.orgId,
       name,
       brandName,
+      brandAliases: cleanAliases(body.brandAliases),
+      brandInfo,
       competitors: cleanCompetitors(body.competitors) as unknown as object,
+      ...(weights ? { scoreWeights: weights as unknown as object } : {}),
       createdById: ctx.userId,
     },
   });
@@ -235,13 +233,17 @@ export async function createProject(ctx: SdCtx, body: Record<string, unknown>): 
 
 export async function updateProject(ctx: SdCtx, id: string, body: Record<string, unknown>): Promise<ProjectDTO> {
   await requireProject(ctx.orgId, id);
-  const data: { name?: string; brandName?: string | null; competitors?: object } = {};
+  const data: { name?: string; brandName?: string | null; brandAliases?: string[]; brandInfo?: string | null; competitors?: object; scoreWeights?: object } = {};
   if ("name" in body) data.name = textField(body.name, "ชื่อโปรเจกต์", MAX_NAME, true) as string;
   if ("brandName" in body) data.brandName = textField(body.brandName, "ชื่อแบรนด์", MAX_NAME, false);
+  if ("brandAliases" in body) data.brandAliases = cleanAliases(body.brandAliases);
+  if ("brandInfo" in body) data.brandInfo = textField(body.brandInfo, "ข้อมูลแบรนด์", MAX_BRAND_INFO, false);
   if ("competitors" in body) data.competitors = cleanCompetitors(body.competitors) as unknown as object;
+  if ("weights" in body) data.scoreWeights = weightsField(body.weights) as unknown as object;
   if (!Object.keys(data).length) throw new SdError("ไม่มีข้อมูลที่จะแก้ไข", 400);
   const res = await prisma.sdProject.updateMany({ where: { id, organizationId: ctx.orgId, archived: false }, data });
   if (res.count === 0) throw new SdError("ไม่พบโปรเจกต์นี้", 404);
+  if ("brandName" in data || "brandAliases" in data || "competitors" in data) await recomputeMentions(ctx.orgId, id);
   return toProjectDTO(await requireProject(ctx.orgId, id));
 }
 
@@ -253,7 +255,54 @@ export async function archiveProject(orgId: string, id: string): Promise<void> {
 
 // ─── posts ───────────────────────────────────────────────────────────────────
 
-async function loadPosts(orgId: string, projectId: string, only?: { selected?: boolean; answerable?: boolean }, searches?: SearchLite[]): Promise<PostDTO[]> {
+/** Everything a post row shows. The text of the post itself is read only for one post at a time. */
+const POST_SELECT = {
+  id: true,
+  url: true,
+  platform: true,
+  kind: true,
+  answerable: true,
+  title: true,
+  description: true,
+  domain: true,
+  commentHint: true,
+  selected: true,
+  workStatus: true,
+  assignee: true,
+  note: true,
+  commentStatus: true,
+  commentError: true,
+  commentReadAt: true,
+  commentReadCount: true,
+  commentTotal: true,
+  commenters: true,
+  mentions: true,
+  replyStatus: true,
+  replyError: true,
+  reply: true,
+  finalReply: true,
+  imageStatus: true,
+  imageError: true,
+  imageId: true,
+} as const;
+
+interface ProjectRules {
+  targets: MentionTarget[];
+  weights: ScoreWeights;
+}
+
+function rulesOf(p: ProjectRow): ProjectRules {
+  const d = toProjectDTO(p);
+  return { targets: buildTargets(d), weights: d.weights };
+}
+
+async function loadPosts(
+  orgId: string,
+  projectId: string,
+  rules: ProjectRules,
+  only?: { id?: string; selected?: boolean; answerable?: boolean },
+  searches?: SearchLite[],
+): Promise<PostDTO[]> {
   const list =
     searches ??
     (await prisma.sdSearch.findMany({
@@ -263,9 +312,12 @@ async function loadPosts(orgId: string, projectId: string, only?: { selected?: b
   const keep = newestDoneSearchIds(list);
   const keywordOf = new Map(list.map((s) => [s.id, s.keyword]));
   const [posts, ranks] = await Promise.all([
-    prisma.sdPost.findMany({ where: { organizationId: orgId, projectId, ...(only ?? {}) } }),
+    prisma.sdPost.findMany({ where: { organizationId: orgId, projectId, ...(only ?? {}) }, select: POST_SELECT }),
     keep.size
-      ? prisma.sdRank.findMany({ where: { projectId, searchId: { in: Array.from(keep) } }, select: { searchId: true, postId: true, rank: true } })
+      ? prisma.sdRank.findMany({
+          where: { projectId, searchId: { in: Array.from(keep) }, ...(only?.id ? { postId: only.id } : {}) },
+          select: { searchId: true, postId: true, rank: true },
+        })
       : Promise.resolve([] as Array<{ searchId: string; postId: string; rank: number }>),
   ]);
   const byPost = new Map<string, PostRank[]>();
@@ -274,37 +326,96 @@ async function loadPosts(orgId: string, projectId: string, only?: { selected?: b
     arr.push({ searchId: r.searchId, keyword: keywordOf.get(r.searchId) ?? "", rank: r.rank });
     byPost.set(r.postId, arr);
   }
-  const dtos: PostDTO[] = posts.map((p) => ({
-    id: p.id,
-    url: p.url,
-    platform: p.platform as PostDTO["platform"],
-    kind: p.kind as PostDTO["kind"],
-    answerable: p.answerable,
-    title: p.title,
-    description: p.description,
-    domain: p.domain,
-    commentHint: p.commentHint,
-    selected: p.selected,
-    workStatus: p.workStatus as WorkStatus,
-    assignee: p.assignee,
-    note: p.note,
-    ranks: (byPost.get(p.id) ?? []).sort((a, b) => a.rank - b.rank),
-  }));
+  const dtos: PostDTO[] = posts.map((p) => {
+    const best = (byPost.get(p.id) ?? []).sort((a, b) => a.rank - b.rank);
+    const read = p.commentReadAt !== null;
+    const mentions =
+      (read ? parseMentions(p.mentions) : null) ??
+      analyseMentions({ postText: [p.title, p.description].filter(Boolean).join("\n"), comments: [], targets: rules.targets });
+    return {
+      id: p.id,
+      url: p.url,
+      platform: p.platform as PostDTO["platform"],
+      kind: p.kind as PostDTO["kind"],
+      answerable: p.answerable,
+      title: p.title,
+      description: p.description,
+      domain: p.domain,
+      commentHint: p.commentHint,
+      selected: p.selected,
+      workStatus: p.workStatus as WorkStatus,
+      assignee: p.assignee,
+      note: p.note,
+      ranks: best,
+      commentStatus: p.commentStatus as JobStatus,
+      commentError: p.commentError,
+      commentReadAt: p.commentReadAt ? p.commentReadAt.toISOString() : null,
+      commentReadCount: p.commentReadCount,
+      commentTotal: p.commentTotal,
+      commenters: p.commenters,
+      mentions,
+      score: p.answerable
+        ? scorePost({ rank: best.length ? best[0].rank : null, people: read ? p.commenters : p.commentHint, mentions, weights: rules.weights })
+        : 0,
+      scoreProvisional: !read,
+      replyStatus: p.replyStatus as JobStatus,
+      replyError: p.replyError,
+      suggestedReply: suggestedOf(parseAdvice(p.reply)),
+      finalReply: p.finalReply,
+      imageStatus: p.imageStatus as JobStatus,
+      imageError: p.imageError,
+      imageId: p.imageId,
+    };
+  });
   return sortPosts(dtos);
 }
 
 export async function loadProjectDetail(orgId: string, id: string): Promise<ProjectDetail> {
   const project = await requireProject(orgId, id);
-  await failStaleSearches(orgId, id);
+  await Promise.all([failStaleSearches(orgId, id), failStalePostJobs(orgId, id)]);
   const rows = await prisma.sdSearch.findMany({ where: { organizationId: orgId, projectId: id }, orderBy: { createdAt: "desc" } });
-  const posts = await loadPosts(orgId, id, undefined, rows);
-  return { project: toProjectDTO(project), searches: rows.map(toSearchDTO), posts, providerReady: hasDfsCreds() };
+  const posts = await loadPosts(orgId, id, rulesOf(project), undefined, rows);
+  return {
+    project: toProjectDTO(project),
+    searches: rows.map(toSearchDTO),
+    posts,
+    providerReady: hasDfsCreds(),
+    apifyReady: hasApify(),
+    aiReady: !!process.env.OPENROUTER_API_KEY,
+  };
+}
+
+/** One post with its text, its stored comments and the full advice. */
+export async function loadPostDetail(orgId: string, postId: string): Promise<PostDetail> {
+  const row = await prisma.sdPost.findFirst({ where: { id: postId, organizationId: orgId }, select: { projectId: true, postBody: true, reply: true } });
+  if (!row) throw new SdError("ไม่พบโพสต์นี้", 404);
+  const project = await requireProject(orgId, row.projectId);
+  const rules = rulesOf(project);
+  const [posts, comments] = await Promise.all([
+    loadPosts(orgId, row.projectId, rules, { id: postId }),
+    prisma.sdComment.findMany({ where: { postId, organizationId: orgId }, orderBy: { position: "asc" } }),
+  ]);
+  if (!posts.length) throw new SdError("ไม่พบโพสต์นี้", 404);
+  return {
+    post: posts[0],
+    body: row.postBody,
+    comments: comments.map((c) => ({
+      id: c.id,
+      text: c.text,
+      likes: c.likes,
+      isReply: c.isReply,
+      postedAt: c.postedAt ? c.postedAt.toISOString() : null,
+      mentions: namesIn(c.text, rules.targets),
+      promo: hasPromo(c.text),
+    })),
+    reply: parseAdvice(row.reply),
+  };
 }
 
 export async function loadPostsForExport(orgId: string, id: string, scope: string): Promise<PostDTO[]> {
-  await requireProject(orgId, id);
+  const project = await requireProject(orgId, id);
   const only = scope === "all" ? undefined : scope === "answerable" ? { answerable: true } : { selected: true };
-  return loadPosts(orgId, id, only);
+  return loadPosts(orgId, id, rulesOf(project), only);
 }
 
 export async function updatePosts(ctx: SdCtx, id: string, body: Record<string, unknown>): Promise<{ updated: number }> {
@@ -315,13 +426,17 @@ export async function updatePosts(ctx: SdCtx, id: string, body: Record<string, u
   }
   const where = { id: { in: ids as string[] }, projectId: id, organizationId: ctx.orgId };
 
-  const data: { workStatus?: string; assignee?: string | null; note?: string | null } = {};
+  const data: { workStatus?: string; assignee?: string | null; note?: string | null; finalReply?: string | null } = {};
   if ("workStatus" in body) {
     if (typeof body.workStatus !== "string" || !(WORK_STATUSES as readonly string[]).includes(body.workStatus)) throw new SdError("สถานะไม่ถูกต้อง", 400);
     data.workStatus = body.workStatus;
   }
   if ("assignee" in body) data.assignee = textField(body.assignee, "ผู้รับผิดชอบ", MAX_ASSIGNEE, false);
   if ("note" in body) data.note = textField(body.note, "หมายเหตุ", MAX_NOTE, false);
+  if ("finalReply" in body) {
+    if (ids.length !== 1) throw new SdError("แก้ข้อความตอบได้ทีละโพสต์", 400);
+    data.finalReply = textField(body.finalReply, "ข้อความที่จะใช้ตอบ", MAX_FINAL_REPLY, false);
+  }
   let selected: boolean | undefined;
   if ("selected" in body) {
     if (typeof body.selected !== "boolean") throw new SdError("ค่าการติ๊กไม่ถูกต้อง", 400);

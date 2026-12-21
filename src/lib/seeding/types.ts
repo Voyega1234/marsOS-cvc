@@ -49,6 +49,126 @@ export const MAX_COMPETITORS = 30;
 /** Billed price of one depth-100 search, measured on 2026-12-21. A depth-50 search never costs more. */
 export const SEARCH_MAX_USD = 0.0175;
 
+/** Platforms whose comments can be read. Pantip is read directly and free; the others go through Apify. */
+export const READABLE_PLATFORMS = ["pantip", "facebook", "tiktok", "youtube", "lemon8", "reddit", "instagram"] as const satisfies readonly Platform[];
+export type ReadablePlatform = (typeof READABLE_PLATFORMS)[number];
+export function canReadComments(p: Platform): p is ReadablePlatform {
+  return (READABLE_PLATFORMS as readonly string[]).includes(p);
+}
+
+/** Posts of one platform read by one request. */
+export const COMMENT_BATCH = 10;
+export const COMMENTS_PER_POST = [30, 50, 100] as const;
+export const DEFAULT_COMMENTS_PER_POST = 50;
+
+/**
+ * Highest list price in USD on any Apify plan, read from the scrapers' pricing on 2026-12-21, so a quote is a ceiling.
+ * perPost is a price for each post whatever its comments; perRun a price for each request.
+ */
+export const COMMENT_PRICE: Record<ReadablePlatform, { perComment: number; perPost: number; perRun: number }> = {
+  pantip: { perComment: 0, perPost: 0, perRun: 0 },
+  facebook: { perComment: 0.0006, perPost: 0, perRun: 0.00005 },
+  tiktok: { perComment: 0.00125, perPost: 0, perRun: 0 },
+  youtube: { perComment: 0.002, perPost: 0, perRun: 0 },
+  lemon8: { perComment: 0, perPost: 0.002, perRun: 0.03 },
+  reddit: { perComment: 0.00149, perPost: 0.00149, perRun: 0 },
+  instagram: { perComment: 0.0026, perPost: 0, perRun: 0 },
+};
+
+/** The most that reading `posts` posts of one platform can cost. */
+export function commentQuoteUsd(platform: ReadablePlatform, posts: number, perPost: number): number {
+  if (posts <= 0) return 0;
+  const p = COMMENT_PRICE[platform];
+  return Math.ceil(posts / COMMENT_BATCH) * p.perRun + posts * (p.perPost + perPost * p.perComment);
+}
+
+/** Rough cost of one recommended reply and one picture, shown before the click. */
+export const REPLY_EST_USD = 0.03;
+export const IMAGE_EST_USD = 0.05;
+
+export type JobStatus = "none" | "running" | "done" | "failed";
+
+export interface ScoreWeights {
+  rank: number;
+  comments: number;
+  competitor: number;
+}
+export const DEFAULT_WEIGHTS: ScoreWeights = { rank: 40, comments: 30, competitor: 30 };
+
+export const MAX_BRAND_INFO = 4000;
+export const MAX_FINAL_REPLY = 5000;
+export const MAX_IMAGE_IDEA = 600;
+
+/**
+ * Why a mention looks like seeding:
+ * promo  = the comment also sells (link, LINE, "ทักแชท", phone, discount code)
+ * repeat = the same person names the brand more than once in this post
+ * cross  = the same person names the brand in another post of the project
+ */
+export type SeedingSignal = "promo" | "repeat" | "cross";
+export const SEEDING_SIGNAL_LABEL: Record<SeedingSignal, string> = {
+  promo: "มีลิงก์หรือช่องทางขาย",
+  repeat: "คนเดิมพูดถึงซ้ำในโพสต์นี้",
+  cross: "คนเดิมพูดถึงในโพสต์อื่นด้วย",
+};
+
+export interface MentionEntry {
+  name: string;
+  /** Comments that name it. */
+  count: number;
+  /** Different people who name it. */
+  people: number;
+  /** Named in the title or text of the post itself. */
+  inPost: boolean;
+  /** Empty = nothing that looks like seeding. */
+  signals: SeedingSignal[];
+  sample: string | null;
+}
+
+export interface MentionSummary {
+  competitors: MentionEntry[];
+  own: MentionEntry | null;
+}
+
+export type ReplyTone = "helpful" | "option" | "brand";
+export const REPLY_TONE_LABEL: Record<ReplyTone, string> = {
+  helpful: "ให้ข้อมูล ไม่เอ่ยแบรนด์",
+  option: "เสนอแบรนด์เป็นทางเลือก",
+  brand: "ตอบในนามแบรนด์",
+};
+
+export interface ReplyVariant {
+  tone: ReplyTone;
+  text: string;
+}
+
+export interface ReplyAdvice {
+  /** What the thread is about and what people still want to know. */
+  summary: string;
+  /** What competitors do in this thread. Empty when nothing. */
+  competitorNote: string;
+  approach: string;
+  variants: ReplyVariant[];
+  /** Index in variants. */
+  recommended: number;
+  imageIdea: string;
+  cautions: string[];
+  /** False when the reply was written without the comments. */
+  usedComments: boolean;
+  createdAt: string;
+}
+
+export interface CommentDTO {
+  id: string;
+  text: string;
+  likes: number | null;
+  isReply: boolean;
+  postedAt: string | null;
+  /** Names of competitors (and the own brand) in this comment. */
+  mentions: string[];
+  promo: boolean;
+}
+
 export interface Competitor {
   name: string;
   /** Other spellings people use in comments (Thai / English / short names). */
@@ -59,7 +179,10 @@ export interface ProjectDTO {
   id: string;
   name: string;
   brandName: string | null;
+  brandAliases: string[];
+  brandInfo: string | null;
   competitors: Competitor[];
+  weights: ScoreWeights;
   createdAt: string;
   updatedAt: string;
 }
@@ -109,6 +232,39 @@ export interface PostDTO {
   note: string | null;
   /** Newest rank per keyword, best rank first. */
   ranks: PostRank[];
+
+  commentStatus: JobStatus;
+  commentError: string | null;
+  commentReadAt: string | null;
+  /** Comments stored by the last read. */
+  commentReadCount: number;
+  /** Comments the post has in total, when the platform says so. */
+  commentTotal: number | null;
+  /** Different people in the comments read. */
+  commenters: number | null;
+  /** Before the comments are read this covers the title and description only. */
+  mentions: MentionSummary;
+  /** 0 to 100, higher = seed here first. */
+  score: number;
+  /** True while the comments have not been read, so the score rests on what Google shows. */
+  scoreProvisional: boolean;
+
+  replyStatus: JobStatus;
+  replyError: string | null;
+  /** The recommended text of the last reply run, used when finalReply is empty. */
+  suggestedReply: string | null;
+  finalReply: string | null;
+
+  imageStatus: JobStatus;
+  imageError: string | null;
+  imageId: string | null;
+}
+
+export interface PostDetail {
+  post: PostDTO;
+  body: string | null;
+  comments: CommentDTO[];
+  reply: ReplyAdvice | null;
 }
 
 export interface ProjectDetail {
@@ -117,6 +273,10 @@ export interface ProjectDetail {
   posts: PostDTO[];
   /** False when DATAFORSEO_LOGIN / DATAFORSEO_PASSWORD are not set on this server. */
   providerReady: boolean;
+  /** False when APIFY_TOKEN is not set: only Pantip can be read. */
+  apifyReady: boolean;
+  /** False when OPENROUTER_API_KEY is not set: no replies, no pictures. */
+  aiReady: boolean;
 }
 
 /** One organic result, already classified. */

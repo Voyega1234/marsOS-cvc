@@ -1,15 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Download, MessagesSquare } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ClipboardCopy, Download, Loader2, MessagesSquare } from "lucide-react";
+import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip, EmptyState, Panel, SearchPill, Segmented } from "@/components/ds";
 import { cn } from "@/lib/utils";
-import { PLATFORMS, PLATFORM_LABEL, type Platform, type PostDTO, type SearchDTO, type WorkStatus } from "@/lib/seeding/types";
+import { rowsToHtmlTable, rowsToTsv } from "@/lib/seeding/sheet";
+import { PLATFORMS, PLATFORM_LABEL, type Platform, type PostDTO, type ProjectDTO, type SearchDTO, type WorkStatus } from "@/lib/seeding/types";
 import BulkBar from "./BulkBar";
 import { filterPosts, platformCounts, viewCounts, type PostView } from "./filters";
+import PostDetailDialog from "./PostDetailDialog";
 import PostRow, { type PostPatch } from "./PostRow";
-import { SD_API, selectCls } from "./shared";
+import { SD_API, api, errMsg, selectCls } from "./shared";
+import type { PaidJobs } from "./usePaidJobs";
 
 /** Rows drawn at once. A project can hold several hundred posts; the rest is one click away. */
 const PAGE = 100;
@@ -20,17 +24,25 @@ const EXPORTS = [
   { scope: "all", label: "ทั้งหมด" },
 ] as const;
 
-export default function PostsPanel({ projectId, posts, searches, onPatch }: {
+export default function PostsPanel({ projectId, project, posts, searches, apifyReady, aiReady, jobs, onPatch, onChanged }: {
   projectId: string;
+  project: ProjectDTO;
   posts: PostDTO[];
   searches: SearchDTO[];
+  apifyReady: boolean;
+  aiReady: boolean;
+  jobs: PaidJobs;
   onPatch: (ids: string[], patch: PostPatch) => void;
+  onChanged: () => void;
 }) {
   const [view, setView] = useState<PostView>("answerable");
   const [keyword, setKeyword] = useState("");
   const [platform, setPlatform] = useState<Platform | "all">("all");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [copying, setCopying] = useState(false);
+  const openDetail = useCallback((id: string) => setDetailId(id), []);
 
   // A keyword that was deleted must not leave the list empty with no way to see why.
   const keywords = useMemo(() => Array.from(new Set(searches.filter((s) => s.status === "done").map((s) => s.keyword))), [searches]);
@@ -45,7 +57,8 @@ export default function PostsPanel({ projectId, posts, searches, onPatch }: {
   const totals = useMemo(() => viewCounts(posts), [posts]);
   const shown = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
 
-  const selectedIds = useMemo(() => posts.filter((p) => p.selected).map((p) => p.id), [posts]);
+  const selectedPosts = useMemo(() => posts.filter((p) => p.selected), [posts]);
+  const selectedIds = useMemo(() => selectedPosts.map((p) => p.id), [selectedPosts]);
   const visibleAnswerable = useMemo(() => shown.filter((p) => p.answerable), [shown]);
   const allTicked = visibleAnswerable.length > 0 && visibleAnswerable.every((p) => p.selected);
 
@@ -54,15 +67,46 @@ export default function PostsPanel({ projectId, posts, searches, onPatch }: {
     if (ids.length > 0) onPatch(ids, { selected: !allTicked });
   }
 
+  // Copies the rows the CSV would hold, as a table Google Sheet pastes cell by cell.
+  async function copyForSheet() {
+    if (copying) return;
+    const scope = selectedIds.length > 0 ? "selected" : "answerable";
+    setCopying(true);
+    try {
+      const rowsP = api<{ rows: string[][] }>(`${SD_API}/projects/${projectId}/export?scope=${scope}&format=json`);
+      let rows: string[][];
+      try {
+        if (typeof ClipboardItem === "undefined") throw new Error("no ClipboardItem");
+        // Promises go into the item so Safari still sees the click that started the copy.
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/html": rowsP.then((r) => new Blob([rowsToHtmlTable(r.rows)], { type: "text/html" })),
+            "text/plain": rowsP.then((r) => new Blob([rowsToTsv(r.rows)], { type: "text/plain" })),
+          }),
+        ]);
+        rows = (await rowsP).rows;
+      } catch {
+        rows = (await rowsP).rows;
+        await navigator.clipboard.writeText(rowsToTsv(rows));
+      }
+      const n = Math.max(0, rows.length - 1);
+      toast.success(`คัดลอกแล้ว ${n} โพสต์${scope === "selected" ? " (ที่ติ๊กไว้)" : " (ตอบได้ทั้งหมด เพราะยังไม่ได้ติ๊ก)"} เปิด Google Sheet แล้วกดวาง`);
+    } catch (e) {
+      toast.error(`คัดลอกไม่สำเร็จ ${errMsg(e)}`);
+    } finally {
+      setCopying(false);
+    }
+  }
+
   const activePlatforms = PLATFORMS.filter((pl) => (counts.get(pl) ?? 0) > 0 || pl === platform);
 
   return (
     <Panel
       title="โพสต์ที่เจอ"
-      subtitle="โพสต์และกระทู้ที่ตอบได้อยู่ด้านบน เรียงตามอันดับที่ดีที่สุด"
+      subtitle="โพสต์ที่ตอบได้อยู่ด้านบน เรียงตามคะแนนว่าควรไปทำ seeding ก่อน"
       actions={
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-gray-500">ดาวน์โหลด CSV</span>
+          <span className="text-xs text-gray-500">ส่งออก</span>
           {EXPORTS.map((x) => (
             <a
               key={x.scope}
@@ -73,6 +117,10 @@ export default function PostsPanel({ projectId, posts, searches, onPatch }: {
               {x.label}
             </a>
           ))}
+          <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={copying} onClick={() => void copyForSheet()}>
+            {copying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ClipboardCopy className="h-3.5 w-3.5" />}
+            คัดลอกไปวางใน Google Sheet
+          </Button>
         </div>
       }
     >
@@ -107,8 +155,17 @@ export default function PostsPanel({ projectId, posts, searches, onPatch }: {
             ))}
           </div>
 
+          {!project.brandName && project.competitors.length === 0 ? (
+            <p className="mb-3 text-xs text-gray-500">ใส่ชื่อแบรนด์และคู่แข่งในโปรเจกต์ก่อน ระบบถึงจะบอกได้ว่าใครถูกพูดถึง</p>
+          ) : null}
+
           <BulkBar
-            count={selectedIds.length}
+            posts={selectedPosts}
+            apifyReady={apifyReady}
+            aiReady={aiReady}
+            onReadComments={jobs.readComments}
+            onReplies={jobs.writeReplies}
+            onImages={(ids) => jobs.drawImages(ids)}
             onAssignee={(name) => onPatch(selectedIds, { assignee: name })}
             onStatus={(s: WorkStatus) => onPatch(selectedIds, { workStatus: s })}
             onClear={() => onPatch(selectedIds, { selected: false })}
@@ -121,7 +178,7 @@ export default function PostsPanel({ projectId, posts, searches, onPatch }: {
           ) : (
             <>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[60rem] text-left">
+                <table className="w-full min-w-[84rem] text-left">
                   <thead>
                     <tr className="text-xs text-gray-500">
                       <th className="w-10 px-2 py-2">
@@ -134,18 +191,31 @@ export default function PostsPanel({ projectId, posts, searches, onPatch }: {
                           onChange={tickAllVisible}
                         />
                       </th>
+                      <th className="px-2 py-2 text-right font-medium">คะแนน</th>
                       <th className="px-2 py-2 text-center font-medium">อันดับ</th>
                       <th className="px-2 py-2 font-medium">ประเภท</th>
                       <th className="px-2 py-2 font-medium">หัวข้อ</th>
                       <th className="px-2 py-2 font-medium">Keyword</th>
                       <th className="px-2 py-2 text-center font-medium">comment</th>
+                      <th className="px-2 py-2 font-medium">คู่แข่ง</th>
+                      <th className="px-2 py-2 font-medium">คำตอบ/รูป</th>
                       <th className="px-2 py-2 font-medium">ผู้รับผิดชอบ</th>
                       <th className="px-2 py-2 font-medium">สถานะ</th>
                       <th className="px-2 py-2 font-medium">หมายเหตุ</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {shown.map((p) => <PostRow key={p.id} post={p} onPatch={onPatch} />)}
+                    {shown.map((p) => (
+                      <PostRow
+                        key={p.id}
+                        post={p}
+                        onPatch={onPatch}
+                        onOpen={openDetail}
+                        busyC={jobs.busyComments.has(p.id)}
+                        busyR={jobs.busyReplies.has(p.id)}
+                        busyI={jobs.busyImages.has(p.id)}
+                      />
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -159,6 +229,19 @@ export default function PostsPanel({ projectId, posts, searches, onPatch }: {
           )}
         </>
       )}
+      {detailId ? (
+        <PostDetailDialog
+          key={detailId}
+          projectId={projectId}
+          postId={detailId}
+          post={posts.find((p) => p.id === detailId)}
+          aiReady={aiReady}
+          apifyReady={apifyReady}
+          jobs={jobs}
+          onClose={() => setDetailId(null)}
+          onChanged={onChanged}
+        />
+      ) : null}
     </Panel>
   );
 }

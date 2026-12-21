@@ -1,10 +1,21 @@
 "use client";
 
 import { memo, useEffect, useRef, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ds";
-import { PLATFORM_LABEL, WORK_STATUSES, WORK_STATUS_LABEL, type PostDTO, type WorkStatus } from "@/lib/seeding/types";
-import { bestRank, isSafeHttpUrl } from "./filters";
+import {
+  PLATFORM_LABEL,
+  SEEDING_SIGNAL_LABEL,
+  WORK_STATUSES,
+  WORK_STATUS_LABEL,
+  canReadComments,
+  type MentionEntry,
+  type PostDTO,
+  type WorkStatus,
+} from "@/lib/seeding/types";
+import { bestRank, hasReply, isSafeHttpUrl } from "./filters";
+import { SD_API } from "./shared";
 
 export type PostPatch = { selected?: boolean; workStatus?: WorkStatus; assignee?: string; note?: string };
 
@@ -45,7 +56,86 @@ function kindLabel(p: PostDTO): string {
   return p.kind === "collection" ? "หน้ารวม" : "เว็บไซต์";
 }
 
-function PostRowImpl({ post: p, onPatch }: { post: PostDTO; onPatch: (ids: string[], patch: PostPatch) => void }) {
+function Spinner({ children }: { children: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-gray-500">
+      <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+      {children}
+    </span>
+  );
+}
+
+function CommentCell({ p, busy }: { p: PostDTO; busy: boolean }) {
+  if (!p.answerable) return <span className="text-gray-400">–</span>;
+  if (busy || p.commentStatus === "running") return <Spinner>กำลังอ่าน</Spinner>;
+  if (!canReadComments(p.platform)) {
+    return <span title="ยังไม่รองรับการอ่าน comment ของแพลตฟอร์มนี้" className="cursor-help text-xs text-gray-400">อ่านไม่ได้</span>;
+  }
+  if (p.commentStatus === "failed") {
+    return <span title={p.commentError ?? undefined} className="cursor-help text-xs text-red-600">อ่านไม่ได้</span>;
+  }
+  if (p.commentReadAt) {
+    return (
+      <div>
+        <div className="text-sm tabular-nums text-gray-700">{p.commenters ?? 0} คน</div>
+        <div className="text-[11px] tabular-nums text-gray-500">อ่าน {p.commentReadCount}{p.commentTotal != null ? ` จาก ${p.commentTotal}` : ""}</div>
+      </div>
+    );
+  }
+  return p.commentHint == null ? <span className="text-gray-400">–</span> : <span title="ตัวเลขนี้อ่านจากข้อความที่ Google แสดงในผลการค้นหา อาจไม่ตรงกับจำนวนจริง" className="cursor-help text-xs tabular-nums text-gray-600">~{p.commentHint}</span>;
+}
+
+function competitorTitle(m: MentionEntry): string {
+  return m.signals.length > 0 ? `น่าจะ seeding: ${m.signals.map((x) => SEEDING_SIGNAL_LABEL[x]).join(", ")}` : `${m.count} comment จาก ${m.people} คน`;
+}
+
+function MentionCell({ p }: { p: PostDTO }) {
+  if (!p.answerable) return <span className="text-gray-400">–</span>;
+  const { competitors, own } = p.mentions;
+  if (competitors.length === 0 && !own) return <span className="text-gray-400">–</span>;
+  const shown = competitors.slice(0, 3);
+  return (
+    <div className="flex flex-wrap gap-1">
+      {own ? <Chip tone="ok" title={`${own.count} comment จาก ${own.people} คน`}>แบรนด์เรา {own.count}</Chip> : null}
+      {shown.map((m) => (
+        <Chip key={m.name} tone={m.signals.length > 0 ? "warn" : "muted"} title={competitorTitle(m)}>
+          {m.name} {m.count}{m.signals.length > 0 ? " น่าจะ seeding" : ""}
+        </Chip>
+      ))}
+      {competitors.length > shown.length ? <Chip tone="muted">+{competitors.length - shown.length}</Chip> : null}
+    </div>
+  );
+}
+
+function ReplyCell({ p, busyR, busyI, onOpen }: { p: PostDTO; busyR: boolean; busyI: boolean; onOpen: (id: string) => void }) {
+  if (!p.answerable) return null;
+  const replyRunning = busyR || p.replyStatus === "running";
+  const imageRunning = busyI || p.imageStatus === "running";
+  return (
+    <div className="grid justify-items-start gap-1">
+      {replyRunning ? <Spinner>กำลังเขียนคำตอบ</Spinner> : p.replyStatus === "failed" ? (
+        <span title={p.replyError ?? undefined} className="cursor-help text-xs text-red-600">ล้มเหลว</span>
+      ) : hasReply(p) || p.finalReply ? <span className="text-xs text-gray-700">มีคำตอบ</span> : null}
+      {imageRunning ? <Spinner>กำลังสร้างรูป</Spinner> : p.imageStatus === "failed" ? (
+        <span title={p.imageError ?? undefined} className="cursor-help text-xs text-red-600">สร้างรูปไม่สำเร็จ</span>
+      ) : null}
+      {p.imageId ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={`${SD_API}/images/${p.imageId}`} alt="รูปประกอบคำตอบ" loading="lazy" className="h-8 w-8 rounded object-cover" />
+      ) : null}
+      <Button type="button" size="sm" variant="outline" className="h-8 px-3 text-xs" onClick={() => onOpen(p.id)}>เปิด</Button>
+    </div>
+  );
+}
+
+function PostRowImpl({ post: p, onPatch, onOpen, busyC, busyR, busyI }: {
+  post: PostDTO;
+  onPatch: (ids: string[], patch: PostPatch) => void;
+  onOpen: (id: string) => void;
+  busyC: boolean;
+  busyR: boolean;
+  busyI: boolean;
+}) {
   const best = bestRank(p);
   const link = isSafeHttpUrl(p.url);
   return (
@@ -60,6 +150,11 @@ function PostRowImpl({ post: p, onPatch }: { post: PostDTO; onPatch: (ids: strin
             onChange={(e) => onPatch([p.id], { selected: e.target.checked })}
           />
         ) : null}
+      </td>
+      <td className="w-16 px-2 py-2.5 text-right text-lg font-semibold tabular-nums text-brand-navy">
+        {p.answerable ? (
+          p.scoreProvisional ? <span title="คะแนนเบื้องต้น ยังไม่ได้อ่าน comment">~{p.score}</span> : p.score
+        ) : <span className="text-gray-400">–</span>}
       </td>
       <td className="w-14 px-2 py-2.5 text-center text-sm font-semibold tabular-nums text-brand-navy">{best ?? "–"}</td>
       <td className="px-2 py-2.5">
@@ -79,9 +174,9 @@ function PostRowImpl({ post: p, onPatch }: { post: PostDTO; onPatch: (ids: strin
       <td className="min-w-[10rem] px-2 py-2.5 text-xs text-gray-600">
         {p.ranks.length === 0 ? "–" : p.ranks.map((r) => <div key={r.searchId} className="break-words">{r.keyword} <span className="tabular-nums text-gray-500">#{r.rank}</span></div>)}
       </td>
-      <td className="w-16 px-2 py-2.5 text-center text-xs tabular-nums text-gray-600">
-        {p.commentHint == null ? "–" : <span title="ตัวเลขนี้อ่านจากข้อความที่ Google แสดงในผลการค้นหา อาจไม่ตรงกับจำนวนจริง" className="cursor-help">~{p.commentHint}</span>}
-      </td>
+      <td className="min-w-[5.5rem] px-2 py-2.5 text-center"><CommentCell p={p} busy={busyC} /></td>
+      <td className="min-w-[9rem] px-2 py-2.5"><MentionCell p={p} /></td>
+      <td className="min-w-[6.5rem] px-2 py-2.5"><ReplyCell p={p} busyR={busyR} busyI={busyI} onOpen={onOpen} /></td>
       <td className="px-2 py-2.5">
         {p.answerable ? <DraftInput value={p.assignee ?? ""} label="ผู้รับผิดชอบ" maxLength={80} onCommit={(v) => onPatch([p.id], { assignee: v })} /> : null}
       </td>

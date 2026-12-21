@@ -1,30 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { guardCell, postsToCsv } from "./csv";
-import type { PostDTO } from "./types";
+import { exportRows as exportRowsOf, guardCell, postsToCsv, rowsToCsv } from "./csv";
+import { makePost as post } from "./test-post";
+import type { MentionEntry } from "./types";
 
-function post(over: Partial<PostDTO> = {}): PostDTO {
-  return {
-    id: "p1",
-    url: "https://pantip.com/topic/1",
-    platform: "pantip",
-    kind: "post",
-    answerable: true,
-    title: "หัวข้อ",
-    description: null,
-    domain: "pantip.com",
-    commentHint: 20,
-    selected: true,
-    workStatus: "todo",
-    assignee: null,
-    note: null,
-    ranks: [
-      { searchId: "s1", keyword: "ครีมกันแดด", rank: 4 },
-      { searchId: "s2", keyword: "sunscreen", rank: 2 },
-    ],
-    ...over,
-  };
-}
+const COLS = 14;
+const exportRows = (posts: Parameters<typeof exportRowsOf>[0], origin = "") => exportRowsOf(posts, origin);
+const entry = (over: Partial<MentionEntry> & { name: string }): MentionEntry => ({ count: 0, people: 0, inPost: false, signals: [], sample: null, ...over });
 
 test("starts with a BOM and uses CRLF", () => {
   const out = postsToCsv([post()]);
@@ -34,36 +16,109 @@ test("starts with a BOM and uses CRLF", () => {
   assert.equal(lines[2], "");
 });
 
-test("every cell is quoted and the row has the agreed columns", () => {
-  const out = postsToCsv([post()]);
-  const row = out.slice(1).split("\r\n")[1];
-  assert.equal(row, '"2","ครีมกันแดด (#4) | sunscreen (#2)","Pantip","หัวข้อ","https://pantip.com/topic/1","20","","ยังไม่ทำ",""');
-  const head = out.slice(1).split("\r\n")[0];
-  assert.ok(head.startsWith('"อันดับดีสุด","Keyword","Platform"'));
-  assert.equal(head.split('","').length, 9);
+test("header has the 14 agreed columns in order", () => {
+  const head = exportRows([])[0];
+  assert.deepEqual(head, [
+    "คะแนน", "อันดับดีสุด", "Keyword", "Platform", "หัวข้อ", "ลิงก์", "จำนวนคน comment", "คู่แข่งที่ถูกพูดถึง",
+    "น่าจะมี seeding", "ข้อความที่จะใช้ตอบ", "ลิงก์รูป", "ผู้รับผิดชอบ", "สถานะ", "หมายเหตุ",
+  ]);
+  assert.equal(exportRows([post()])[1].length, COLS);
 });
 
-test("quotes are doubled and newlines stay inside the cell", () => {
-  const out = postsToCsv([post({ title: 'say "hi"\nline2', note: "a,b" })]);
+test("a plain post fills the columns", () => {
+  const row = exportRows([post()], "https://app.test")[1];
+  assert.deepEqual(row, [
+    "55 (เบื้องต้น)", "2", "ครีมกันแดด (#4) | sunscreen (#2)", "Pantip", "หัวข้อ", "https://pantip.com/topic/1", "~20", "", "", "", "", "", "ยังไม่ทำ", "",
+  ]);
+});
+
+test("score: number, provisional marker, empty when not answerable", () => {
+  assert.equal(exportRows([post({ scoreProvisional: false, score: 80 })])[1][0], "80");
+  assert.equal(exportRows([post({ scoreProvisional: true, score: 0 })])[1][0], "0 (เบื้องต้น)");
+  assert.equal(exportRows([post({ answerable: false, score: 70 })])[1][0], "");
+});
+
+test("people: read count wins, else ~hint, else empty", () => {
+  assert.equal(exportRows([post({ commentReadAt: "2026-12-21T00:00:00Z", commenters: 7, commentHint: 20 })])[1][6], "7");
+  assert.equal(exportRows([post({ commentReadAt: "2026-12-21T00:00:00Z", commenters: 0, commentHint: 20 })])[1][6], "0");
+  assert.equal(exportRows([post({ commentReadAt: null, commenters: 7, commentHint: 20 })])[1][6], "~20");
+  assert.equal(exportRows([post({ commentHint: null })])[1][6], "");
+});
+
+test("competitors with counts, 'in post' and signals", () => {
+  const row = exportRows([
+    post({
+      mentions: {
+        own: null,
+        competitors: [
+          entry({ name: "Anessa", count: 3, people: 2, signals: ["promo", "repeat"] }),
+          entry({ name: "Biore", count: 0, inPost: true }),
+          entry({ name: "Skin", count: 1, people: 1, signals: ["cross"] }),
+        ],
+      },
+    }),
+  ])[1];
+  assert.equal(row[7], "Anessa (3) | Biore (ในโพสต์) | Skin (1)");
+  assert.equal(row[8], "Anessa: มีลิงก์หรือช่องทางขาย, คนเดิมพูดถึงซ้ำในโพสต์นี้ | Skin: คนเดิมพูดถึงในโพสต์อื่นด้วย");
+});
+
+test("the reply is the final text when set, else the suggestion", () => {
+  assert.equal(exportRows([post({ finalReply: "final", suggestedReply: "sug" })])[1][9], "final");
+  assert.equal(exportRows([post({ finalReply: "   ", suggestedReply: "sug" })])[1][9], "sug");
+  assert.equal(exportRows([post({ finalReply: null, suggestedReply: "sug" })])[1][9], "sug");
+  assert.equal(exportRows([post({ finalReply: null, suggestedReply: null })])[1][9], "");
+});
+
+test("image link uses the origin; empty without an image", () => {
+  assert.equal(exportRows([post({ imageId: "img1" })], "https://app.test")[1][10], "https://app.test/api/seeding/images/img1");
+  assert.equal(exportRows([post()], "https://app.test")[1][10], "");
+});
+
+test("quotes are doubled and newlines (multi-line replies) stay inside the cell", () => {
+  const out = postsToCsv([post({ title: 'say "hi"\nline2', note: "a,b", finalReply: "บรรทัด 1\r\nบรรทัด 2" })]);
   assert.ok(out.includes('"say ""hi""\nline2"'));
   assert.ok(out.includes('"a,b"'));
+  assert.ok(out.includes('"บรรทัด 1\r\nบรรทัด 2"'));
 });
 
-test("formula guard on text cells", () => {
+test("every cell is quoted", () => {
+  const row = rowsToCsv([["a", "b,c"], ["", "x"]]).slice(1).split("\r\n");
+  assert.deepEqual(row.slice(0, 2), ['"a","b,c"', '"","x"']);
+});
+
+test("formula guard on text cells, in rows and in the CSV", () => {
   for (const v of ["=1+1", "+1", "-1", "@SUM(A1)", "  =cmd", "\tx", "\rx"]) assert.equal(guardCell(v), "'" + v, JSON.stringify(v));
   for (const v of ["hello", "", "1=1", "ครีม"]) assert.equal(guardCell(v), v);
-  const out = postsToCsv([post({ title: "=HYPERLINK(\"x\")", assignee: "@bob", note: "-1" })]);
-  assert.ok(out.includes("\"'=HYPERLINK(\"\"x\"\")\""));
+  const p = post({ title: '=HYPERLINK("x")', assignee: "@bob", note: "-1", finalReply: "=cmd|' /C calc'!A0", ranks: [{ searchId: "s", keyword: "=kw", rank: 1 }] });
+  const row = exportRows([p])[1];
+  assert.equal(row[2], "'=kw (#1)");
+  assert.equal(row[4], "'=HYPERLINK(\"x\")");
+  assert.equal(row[9], "'=cmd|' /C calc'!A0");
+  assert.equal(row[11], "'@bob");
+  assert.equal(row[13], "'-1");
+  const out = postsToCsv([p]);
   assert.ok(out.includes('"\'@bob"'));
-  assert.ok(out.includes('"\'-1"'));
+});
+
+test("competitor names and signal text are guarded", () => {
+  const row = exportRows([post({ mentions: { own: null, competitors: [entry({ name: "=evil", count: 1, signals: ["promo"] })] } })])[1];
+  assert.equal(row[7], "'=evil (1)");
+  assert.ok(row[8].startsWith("'=evil"));
 });
 
 test("posts without rank or count leave those cells empty", () => {
-  const out = postsToCsv([post({ ranks: [], commentHint: null })]);
-  assert.ok(out.includes('"","","Pantip"'));
-  assert.ok(out.includes('"https://pantip.com/topic/1","","",'));
+  const row = exportRows([post({ ranks: [], commentHint: null })])[1];
+  assert.equal(row[1], "");
+  assert.equal(row[2], "");
+  assert.equal(row[6], "");
 });
 
 test("no posts gives only the header", () => {
   assert.equal(postsToCsv([]).slice(1).split("\r\n").length, 2);
+  assert.equal(exportRows([]).length, 1);
+});
+
+test("postsToCsv equals rowsToCsv(exportRows)", () => {
+  const ps = [post(), post({ id: "p2", title: "x" })];
+  assert.equal(postsToCsv(ps, "https://o"), rowsToCsv(exportRows(ps, "https://o")));
 });

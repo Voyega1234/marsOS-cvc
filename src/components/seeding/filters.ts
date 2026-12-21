@@ -5,10 +5,14 @@
 import {
   MAX_COMPETITORS,
   MAX_KEYWORDS_PER_REQUEST,
+  READABLE_PLATFORMS,
   SEARCH_MAX_USD,
+  canReadComments,
+  commentQuoteUsd,
   type Competitor,
   type Platform,
   type PostDTO,
+  type ReadablePlatform,
 } from "@/lib/seeding/types";
 
 export type PostView = "answerable" | "selected" | "all";
@@ -49,7 +53,7 @@ function matchesKeyword(p: PostDTO, keyword: string): boolean {
   return !keyword || p.ranks.some((r) => r.keyword === keyword);
 }
 
-/** Keeps the order the server sent (answerable first, then best rank). */
+/** Keeps the order the server sent (answerable first, then score). */
 export function filterPosts(posts: PostDTO[], f: PostFilter): PostDTO[] {
   const q = f.query.trim().toLowerCase();
   return posts.filter(
@@ -125,4 +129,124 @@ export function isSafeHttpUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** "name, name": comma separated, trimmed, empty and case-insensitive duplicates dropped. Commas written in Thai text boxes may be full-width. */
+export function parseAliasList(text: string, max = 30): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of text.split(/[,，、\n]/)) {
+    const a = part.replace(/\s+/g, " ").trim();
+    if (!a) continue;
+    const key = a.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(a);
+  }
+  return out.slice(0, max);
+}
+
+export function formatAliasList(list: string[]): string {
+  return list.join(", ");
+}
+
+/** Reads a 0-100 weight from a text box. Empty or not a number = null. */
+export function parseWeight(text: string): number | null {
+  const t = text.trim();
+  if (!t) return null;
+  const n = Number(t);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(100, Math.max(0, Math.round(n)));
+}
+
+export interface CommentPlan {
+  /** Posts that will be read, grouped by platform. */
+  groups: { platform: ReadablePlatform; ids: string[]; maxUsd: number }[];
+  readCount: number;
+  totalUsd: number;
+  /** Posts that exist in the selection but were left out, with the reason. */
+  unsupported: number;
+  noApify: number;
+  alreadyRead: number;
+  running: number;
+  /** Ticked posts that were read before (whatever the checkbox says). */
+  readBefore: number;
+}
+
+/** What "อ่าน comment" would do for these posts. Pure: the dialog shows it and the click sends it. */
+export function planCommentRead(posts: PostDTO[], opts: { perPost: number; reread: boolean; apifyReady: boolean }): CommentPlan {
+  const byPlatform = new Map<ReadablePlatform, string[]>();
+  let unsupported = 0;
+  let noApify = 0;
+  let alreadyRead = 0;
+  let running = 0;
+  let readBefore = 0;
+  for (const p of posts) {
+    if (!p.answerable) continue;
+    if (!canReadComments(p.platform)) { unsupported++; continue; }
+    if (p.commentStatus === "done") readBefore++;
+    if (p.platform !== "pantip" && !opts.apifyReady) { noApify++; continue; }
+    if (p.commentStatus === "running") { running++; continue; }
+    if (p.commentStatus === "done" && !opts.reread) { alreadyRead++; continue; }
+    const list = byPlatform.get(p.platform) ?? [];
+    list.push(p.id);
+    byPlatform.set(p.platform, list);
+  }
+  const groups = READABLE_PLATFORMS.filter((pl) => byPlatform.has(pl)).map((platform) => {
+    const ids = byPlatform.get(platform) as string[];
+    return { platform, ids, maxUsd: commentQuoteUsd(platform, ids.length, opts.perPost) };
+  });
+  return {
+    groups,
+    readCount: groups.reduce((n, g) => n + g.ids.length, 0),
+    totalUsd: groups.reduce((n, g) => n + g.maxUsd, 0),
+    unsupported,
+    noApify,
+    alreadyRead,
+    running,
+    readBefore,
+  };
+}
+
+export interface AiPlan {
+  ids: string[];
+  /** Reply: ids whose comments have not been read. */
+  unread: number;
+  /** Left out because it already has the result and overwrite is off. */
+  hasResult: number;
+  /** Image only: no reply yet. */
+  needsReply: number;
+  running: number;
+  /** Ticked posts that already have the result (whatever the checkbox says). */
+  hadBefore: number;
+}
+
+export function hasReply(p: PostDTO): boolean {
+  return p.replyStatus === "done" || !!p.suggestedReply;
+}
+
+export function planReply(posts: PostDTO[], overwrite: boolean): AiPlan {
+  const plan: AiPlan = { ids: [], unread: 0, hasResult: 0, needsReply: 0, running: 0, hadBefore: 0 };
+  for (const p of posts) {
+    if (!p.answerable) continue;
+    if (hasReply(p)) plan.hadBefore++;
+    if (p.replyStatus === "running") { plan.running++; continue; }
+    if (hasReply(p) && !overwrite) { plan.hasResult++; continue; }
+    plan.ids.push(p.id);
+    if (!p.commentReadAt) plan.unread++;
+  }
+  return plan;
+}
+
+export function planImage(posts: PostDTO[], overwrite: boolean): AiPlan {
+  const plan: AiPlan = { ids: [], unread: 0, hasResult: 0, needsReply: 0, running: 0, hadBefore: 0 };
+  for (const p of posts) {
+    if (!p.answerable) continue;
+    if (p.imageId) plan.hadBefore++;
+    if (p.imageStatus === "running") { plan.running++; continue; }
+    if (!hasReply(p)) { plan.needsReply++; continue; }
+    if (p.imageId && !overwrite) { plan.hasResult++; continue; }
+    plan.ids.push(p.id);
+  }
+  return plan;
 }

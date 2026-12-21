@@ -3388,7 +3388,13 @@ model SdProject {
   organizationId String
   name           String
   brandName      String?
+  /// Other spellings of the own brand, as a list of strings.
+  brandAliases   Json     @default("[]")
+  /// Facts a recommended reply may use. Nothing else about the brand may be claimed.
+  brandInfo      String?
   competitors    Json     @default("[]")
+  /// {rank, comments, competitor}; null = the default weights.
+  scoreWeights   Json?
   archived       Boolean  @default(false)
   createdById    String
   createdAt      DateTime @default(now())
@@ -3440,8 +3446,37 @@ model SdPost {
   workStatus     String   @default("todo")
   assignee       String?
   note           String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+
+  // Comments. commentRun is the token of the request that owns the running read.
+  commentStatus    String    @default("none")
+  commentError     String?
+  commentRun       String?
+  commentStartedAt DateTime?
+  commentReadAt    DateTime?
+  commentReadCount Int       @default(0)
+  commentTotal     Int?
+  commenters       Int?
+  commentCostUsd   Float     @default(0)
+  postBody         String?
+  mentions         Json?
+
+  // Recommended reply, and the text the team should post.
+  replyStatus    String    @default("none")
+  replyError     String?
+  replyRun       String?
+  replyStartedAt DateTime?
+  reply          Json?
+  finalReply     String?
+
+  // Generated picture.
+  imageStatus    String    @default("none")
+  imageError     String?
+  imageRun       String?
+  imageStartedAt DateTime?
+  imageId        String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@unique([projectId, postKey])
   @@index([organizationId, projectId, answerable])
@@ -3460,5 +3495,39 @@ model SdRank {
   @@index([projectId])
   @@index([postId])
   @@map("sd_ranks")
+  @@schema("plans_seo_pipeline")
+}
+
+/// A public comment of a post. The writer is stored as a one-way hash only, never by name.
+model SdComment {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  postId         String
+  externalId     String?
+  authorKey      String?
+  text           String
+  likes          Int?
+  isReply        Boolean   @default(false)
+  postedAt       DateTime?
+  position       Int
+
+  @@index([postId, position])
+  @@index([organizationId, projectId])
+  @@map("sd_comments")
+  @@schema("plans_seo_pipeline")
+}
+
+/// Picture generated for a reply. A post keeps only its newest picture.
+model SdImage {
+  id             String   @id @default(cuid())
+  organizationId String
+  postId         String
+  mimeType       String
+  data           Bytes
+  createdAt      DateTime @default(now())
+
+  @@index([postId])
+  @@map("sd_images")
   @@schema("plans_seo_pipeline")
 }

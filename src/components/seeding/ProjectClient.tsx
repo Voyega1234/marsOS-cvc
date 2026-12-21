@@ -9,6 +9,7 @@ import KeywordList from "./KeywordList";
 import PostsPanel from "./PostsPanel";
 import type { PostPatch } from "./PostRow";
 import ProjectHeader from "./ProjectHeader";
+import { usePaidJobs } from "./usePaidJobs";
 import { SD_API, LoadError, LoadingBlock, StorageMissingNotice, api, errMsg, useApiData } from "./shared";
 
 /** At most this many pulls are in flight from one page at a time. */
@@ -73,8 +74,14 @@ export default function ProjectClient({ id }: { id: string }) {
     pump();
   }, [pump, syncBusy]);
 
-  // Reload every 5 s only while something is being pulled.
-  const anyRunning = (data?.searches.some((s) => s.status === "running") ?? false) || busyIds.size > 0;
+  // Paid work (comments, replies, pictures) is only ever sent from a click, through the hook below.
+  const jobs = usePaidJobs({ projectId: id, onSettled: () => void reload() });
+  // Reload every 5 s only while something is running.
+  const anyRunning =
+    (data?.searches.some((s) => s.status === "running") ?? false) ||
+    (data?.posts.some((p) => p.commentStatus === "running" || p.replyStatus === "running" || p.imageStatus === "running") ?? false) ||
+    busyIds.size > 0 ||
+    jobs.busy;
   useEffect(() => setPollMs(anyRunning ? POLL_MS : undefined), [anyRunning]);
 
   // Posts are kept in local state so a tick or a status shows at once. A reload never replaces them while a save is in flight.
@@ -149,7 +156,17 @@ export default function ProjectClient({ id }: { id: string }) {
           <ProjectHeader project={data.project} onSaved={() => void reload()} />
           <KeywordForm projectId={id} providerReady={data.providerReady} onCreated={onCreated} />
           <KeywordList searches={searches} busyIds={busyIds} providerReady={data.providerReady} onRun={onRun} onChanged={() => void reload()} />
-          <PostsPanel projectId={id} posts={posts} searches={searches} onPatch={onPatch} />
+          <PostsPanel
+            projectId={id}
+            project={data.project}
+            posts={posts}
+            searches={searches}
+            apifyReady={data.apifyReady}
+            aiReady={data.aiReady}
+            jobs={jobs}
+            onPatch={onPatch}
+            onChanged={() => void reload()}
+          />
         </div>
       ) : null}
     </div>

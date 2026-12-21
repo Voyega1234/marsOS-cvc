@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanCompetitors, cleanKeywords, newestDoneSearchIds, sortPosts } from "./projects";
 import { MAX_COMPETITORS, type PostDTO } from "./types";
+import { makePost } from "./test-post";
 
 test("cleanCompetitors trims, drops empty names and duplicates", () => {
   const out = cleanCompetitors([
@@ -49,15 +50,28 @@ test("only the newest done search per keyword and language counts", () => {
   assert.deepEqual(Array.from(ids).sort(), ["a2", "b1"]);
 });
 
-function p(id: string, answerable: boolean, ranks: number[]): PostDTO {
-  return {
-    id, url: "https://x.test/" + id, platform: "web", kind: "web", answerable, title: id, description: null, domain: "x.test",
-    commentHint: null, selected: false, workStatus: "todo", assignee: null, note: null,
+function p(id: string, answerable: boolean, ranks: number[], score = 0): PostDTO {
+  return makePost({
+    id, url: "https://x.test/" + id, platform: "web", kind: "web", answerable, title: id, domain: "x.test", commentHint: null, score,
     ranks: ranks.map((rank) => ({ searchId: "s", keyword: "k", rank })),
-  };
+  });
 }
 
-test("posts: answerable first, then best rank, then posts without a rank", () => {
-  const out = sortPosts([p("none", true, []), p("web1", false, [1]), p("r9", true, [9]), p("r2", true, [2, 5]), p("none2", false, [])]);
-  assert.deepEqual(out.map((x) => x.id), ["r2", "r9", "none", "web1", "none2"]);
+test("posts: answerable first, then score, then best rank, then posts without a rank", () => {
+  const out = sortPosts([
+    p("none", true, [], 10),
+    p("web1", false, [1], 99),
+    p("r9", true, [9], 50),
+    p("r2", true, [2, 5], 50),
+    p("hi", true, [30], 80),
+    p("none2", false, []),
+  ]);
+  assert.deepEqual(out.map((x) => x.id), ["hi", "r2", "r9", "none", "web1", "none2"]);
+});
+
+test("sorting is stable for equal keys and does not change the input", () => {
+  const input = [p("a", true, [3], 40), p("b", true, [3], 40), p("c", true, [3], 40)];
+  const copy = input.slice();
+  assert.deepEqual(sortPosts(input).map((x) => x.id), ["a", "b", "c"]);
+  assert.deepEqual(input, copy);
 });
