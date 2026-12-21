@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Copy, ExternalLink, Loader2 } from "lucide-react";
+import { CheckCircle2, Copy, ExternalLink, Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Chip } from "@/components/ds";
+import { fileToDownscaledDataUrl } from "@/lib/imageDownscale";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_IMAGE_STYLE,
@@ -32,6 +33,7 @@ import ReadCommentsBox from "./ReadCommentsBox";
 import type { PaidJobs } from "./usePaidJobs";
 
 const MAX_COMMENTS_SHOWN = 100;
+const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp"];
 
 async function copyText(text: string): Promise<void> {
   try {
@@ -155,6 +157,8 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
   const [imageStyle, setImageStyle] = useState<ImageStyle>(DEFAULT_IMAGE_STYLE);
   const [imageText, setImageText] = useState("");
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const pictureInput = useRef<HTMLInputElement>(null);
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmNoImage, setConfirmNoImage] = useState(false);
 
@@ -183,6 +187,26 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
   }
 
   const save = (text: string) => send({ finalReply: text }, text.trim() ? "บันทึกข้อความที่จะใช้ตอบแล้ว" : "ล้างข้อความแล้ว");
+
+  async function uploadPicture(file: File | undefined) {
+    if (!file || uploading || saving) return;
+    if (!PICTURE_TYPES.includes(file.type)) {
+      toast.error("รูปต้องเป็นไฟล์ PNG, JPG หรือ WebP");
+      return;
+    }
+    setUploading(true);
+    try {
+      const image = await fileToDownscaledDataUrl(file, 1600);
+      await api(`${SD_API}/posts/${postId}/image`, { method: "PUT", json: { image } });
+      await reload();
+      onChanged();
+      toast.success("ใส่รูปแล้ว");
+    } catch (e) {
+      toast.error(`อัปโหลดรูปไม่สำเร็จ ${errMsg(e)}`);
+    } finally {
+      setUploading(false);
+    }
+  }
 
   async function dropImage() {
     if (saving) return;
@@ -329,7 +353,7 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                     <Button
                       type="button"
                       size="sm"
-                      disabled={!aiReady || busyI || imageNoSource}
+                      disabled={!aiReady || busyI || uploading || imageNoSource}
                       title={!aiReady ? aiTitle : imageNoSource ? "แนะนำคำตอบก่อน หรือพิมพ์ว่าในรูปมีอะไร" : undefined}
                       onClick={() => jobs.drawImages([p.id], { idea: ideaText.trim() || undefined, style: imageStyle, text: imageText.trim() || undefined })}
                     >
@@ -337,6 +361,18 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                       {p.imageId ? "สร้างใหม่" : "สร้างรูป"}
                     </Button>
                     <span className="text-xs text-gray-500">ราคาประมาณ {thb(IMAGE_EST_USD)}</span>
+                    <Button type="button" size="sm" variant="outline" disabled={busyI || uploading || saving} title="ใช้รูปของเราเอง ไม่มีค่าใช้จ่าย" onClick={() => pictureInput.current?.click()}>
+                      {uploading ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Upload className="mr-1.5 h-3.5 w-3.5" />}
+                      {p.imageId ? "อัปโหลดรูปแทน" : "อัปโหลดรูปเอง"}
+                    </Button>
+                    <input
+                      ref={pictureInput}
+                      type="file"
+                      accept={PICTURE_TYPES.join(",")}
+                      aria-label="ไฟล์รูปประกอบ"
+                      className="hidden"
+                      onChange={(e) => { void uploadPicture(e.target.files?.[0]); e.target.value = ""; }}
+                    />
                   </div>
                   {p.imageStatus === "failed" ? <p className="text-xs text-red-600">สร้างรูปไม่สำเร็จ {p.imageError ?? ""}</p> : null}
                   {busyI && !p.imageId ? <ImageDrawing className="aspect-square w-full max-w-72 rounded-xl" /> : null}
@@ -349,11 +385,11 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         <a href={`${SD_API}/images/${p.imageId}?download=1`} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>ดาวน์โหลดรูป</a>
-                        <Button type="button" size="sm" variant="outline" disabled={saving || busyI} onClick={() => setConfirmNoImage(true)}>ไม่ใช้รูปนี้</Button>
+                        <Button type="button" size="sm" variant="outline" disabled={saving || busyI || uploading} onClick={() => setConfirmNoImage(true)}>ไม่ใช้รูปนี้</Button>
                       </div>
                     </div>
                   ) : null}
-                  <p className="text-xs text-gray-500">รูปนี้ AI สร้างขึ้นเพื่อประกอบคำอธิบาย ไม่ใช่รูปรีวิวจากผู้ใช้จริง อย่าเขียนว่าเป็นรูปจากการใช้จริง</p>
+                  <p className="text-xs text-gray-500">รูปที่ AI สร้างใช้ประกอบคำอธิบายเท่านั้น อย่าเขียนว่าเป็นรูปจากการใช้จริง ถ้าอัปโหลดรูปเอง ใช้รูปที่เรามีสิทธิ์ใช้</p>
                 </section>
               </div>
             </div>
@@ -388,8 +424,8 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                   type="button"
                   size="sm"
                   className="bg-emerald-700 text-white hover:bg-emerald-800"
-                  disabled={saving || busyI || !chosenText.trim()}
-                  title={busyI ? "รอรูปสร้างเสร็จก่อน" : undefined}
+                  disabled={saving || busyI || uploading || !chosenText.trim()}
+                  title={busyI ? "รอรูปสร้างเสร็จก่อน" : uploading ? "รออัปโหลดรูปเสร็จก่อน" : undefined}
                   onClick={() => void send({ finalReply: chosenText, workStatus: "ready" }, "เลือกแล้ว โพสต์นี้พร้อมส่งให้ทีมไปตอบ")}
                 >
                   {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />}
@@ -412,7 +448,7 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
         open={confirmNoImage}
         onOpenChange={setConfirmNoImage}
         title="ไม่ใช้รูปนี้"
-        description="รูปจะถูกลบออกจากโพสต์นี้ ถ้าอยากได้รูปอีกต้องกดสร้างใหม่ ซึ่งมีค่าใช้จ่าย"
+        description="รูปจะถูกลบออกจากโพสต์นี้ ถ้าอยากได้รูปอีกต้องอัปโหลดใหม่ หรือกดสร้างใหม่ ซึ่งมีค่าใช้จ่าย"
         confirmLabel="ลบรูป"
         onConfirm={() => void dropImage()}
       />

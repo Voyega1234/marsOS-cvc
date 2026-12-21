@@ -13,10 +13,10 @@ import { humanVoiceRules, stripAiDecoration } from "@/lib/website-builder/humani
 import { cleanAliases, cleanCompetitors } from "./clean";
 import { LINK_MARK, linksOf, placeLink } from "./links";
 import { buildTargets, namesIn, type MentionTarget } from "./mentions";
-import { LINK_NOTE, PLATFORM_LABEL, type JobStatus, type Platform, type ProjectLink, type ReplyAdvice, type ReplyTone, type ReplyVariant } from "./types";
+import { LINK_NOTE, PLATFORM_LABEL, REPLY_TONE_LABEL, type JobStatus, type Platform, type ProjectLink, type ReplyAdvice, type ReplyTone, type ReplyVariant } from "./types";
 import { SdError } from "./util";
 
-const TONES: readonly ReplyTone[] = ["helpful", "option", "brand"];
+const TONES: readonly ReplyTone[] = ["friend", "helpful", "option", "brand"];
 const MAX_COMMENTS = 40;
 const MAX_COMMENT_CHARS = 400;
 const MAX_POST_CHARS = 3000;
@@ -79,21 +79,29 @@ export function buildReplyPrompt(p: PromptInput): { system: string; user: string
     "- Do not attack or belittle a competitor and do not name one in a reply.",
     "- No medical promise and no absolute words such as หายขาด, 100%, ดีที่สุด, ปลอดภัยแน่นอน. Thai advertising law applies.",
     p.links.length
-      ? `- The team wants readers to reach its website. Pick from <our_links> the one page that best helps the people in this thread, and write ${LINK_MARK} exactly once in the "option" and "brand" replies, where a reader would want to open it. Say in plain words what the page has. Never write the address itself and never put ${LINK_MARK} in "helpful". No other link. No phone number or LINE id unless it stands in <brand_facts> and the tone is "brand".`
+      ? `- The team wants readers to reach its website. Pick from <our_links> the one page that best helps the people in this thread, and write ${LINK_MARK} exactly once in the "friend", "option" and "brand" replies, where a reader would want to open it. Say in plain words what the page has. Never write the address itself and never put ${LINK_MARK} in "helpful". No other link. No phone number or LINE id unless it stands in <brand_facts> and the tone is "brand".`
       : "- No links, phone numbers or LINE ids in a reply, unless one stands in <brand_facts> and the tone is \"brand\".",
     "- Answer the question people really ask in the thread. The reply must be useful even to a reader who never buys.",
     "",
-    "Write 3 replies, one for each tone:",
-    '1. "helpful": pure information that answers the thread. No brand name at all.',
-    `2. "option": helps first, then names ${brand ?? "[ชื่อแบรนด์]"} as one option among what a reader may consider, and says openly that the writer is from the team of the brand.`,
-    `3. "brand": answers in the name of ${brand ?? "[ชื่อแบรนด์]"} from the first sentence.`,
-    p.links.length ? 'Recommend "option" or "brand", the one that fits this thread better.' : "",
-    "Length: 2 to 6 short sentences each, in the tone of the platform. Same language as the thread (Thai unless the thread is in another language).",
+    "Write 4 replies, one for each tone:",
+    `1. "friend": the way one friend answers another in a chat. Helps first, then mentions ${brand ?? "[ชื่อแบรนด์]"} lightly, and lets slip in the same easy voice that the writer works there, for example "เราอยู่ทีม ${brand ?? "[ชื่อแบรนด์]"} นะ" or "ขอป้ายยาของที่ทำงานหน่อย". Never leave that part out: friendly is the voice, not a disguise.`,
+    '2. "helpful": pure information that answers the thread. No brand name at all.',
+    `3. "option": helps first, then names ${brand ?? "[ชื่อแบรนด์]"} as one option among what a reader may consider, and says openly that the writer is from the team of the brand.`,
+    `4. "brand": answers in the name of ${brand ?? "[ชื่อแบรนด์]"} from the first sentence.`,
+    'Recommend "friend" unless the thread is serious (a complaint, a health problem, money lost) or asks the brand itself; then recommend the tone that fits.',
+    "Length: 2 to 6 short sentences each, \"friend\" 2 to 4, in the tone of the platform. Same language as the thread (Thai unless the thread is in another language).",
     "",
     humanVoiceRules("copy", "th"),
     "",
+    "COMMENT VOICE (these are comments in a thread, not website copy. Where this differs from HUMAN VOICE, this wins):",
+    '- "friend", "helpful" and "option" sound spoken: short sentences, everyday words, small words such as นะ, เลย, แหละ, ลองดู where a Thai speaker would say them. One per sentence at most.',
+    "- React to something a person in this thread really wrote before giving the answer. No greeting formula, no thank-you for asking, no bullet list, no closing line that sells.",
+    '- Not stiff: avoid ท่าน, ทางเรา, ทางแบรนด์, สามารถ, ดังกล่าว, ขอแนะนำ, สอบถามเพิ่มเติม. Not overdone either: no slang nobody in the thread uses, no rude words, no แก or มึง to a stranger.',
+    '- In "friend" call yourself เรา and leave out ครับ and ค่ะ, because the person who posts may be a man or a woman.',
+    "- Each reply opens in a different way.",
+    "",
     "Answer with one JSON object and nothing else:",
-    `{"summary": string, "competitorNote": string, "approach": string, "variants": [{"tone": "helpful"|"option"|"brand", "text": string}], "recommended": "helpful"|"option"|"brand", "imageIdea": string, "cautions": string[]${p.links.length ? ', "link": number' : ""}}`,
+    `{"summary": string, "competitorNote": string, "approach": string, "variants": [{"tone": "friend"|"helpful"|"option"|"brand", "text": string}], "recommended": "friend"|"helpful"|"option"|"brand", "imageIdea": string, "cautions": string[]${p.links.length ? ', "link": number' : ""}}`,
     "- summary: in Thai, 1 to 3 sentences: what the thread is about and what people still want to know.",
     "- competitorNote: in Thai, what the listed competitors do in this thread and whether it looks like seeding. Empty text when none appears.",
     "- approach: in Thai, 1 to 3 sentences: the angle to take, whom to answer, and why the recommended tone fits this thread.",
@@ -162,12 +170,18 @@ export function readAdvice(raw: string, usedComments: boolean, now: Date = new D
   };
 }
 
+/** Words with which a writer says they belong to the brand. */
+const TEAM_RE = /ทีม|แอดมิน|ที่ทำงาน|ทำงาน(?:ที่|กับ|อยู่)|พนักงาน|เจ้าของ(?:ร้าน|แบรนด์)|\bteam\b|\bstaff\b|\bI work\b|\bwe make\b/i;
+
 /** Warnings that do not depend on the model noticing them. */
 export function replyChecks(variants: ReplyVariant[], competitors: MentionTarget[], brandInfo: string | null, links: ProjectLink[] = []): string[] {
   const out: string[] = [];
   const all = variants.map((v) => v.text).join("\n");
   const named = namesIn(all, competitors);
   if (named.length) out.push(`คำตอบมีชื่อคู่แข่ง (${named.join(", ")}) ควรเอาออกก่อนโพสต์`);
+  // A friendly comment that hides who wrote it is a covert advert, so this is checked here and not left to the model.
+  const hidden = variants.filter((v) => (v.tone === "friend" || v.tone === "option") && !TEAM_RE.test(v.text)).map((v) => REPLY_TONE_LABEL[v.tone]);
+  if (hidden.length) out.push(`คำตอบแบบ "${hidden.join('", "')}" ยังไม่ได้บอกว่าเราเป็นทีมของแบรนด์ เติมก่อนโพสต์`);
   const strange = (all.match(/https?:\/\/\S+|www\.\S+/gi) ?? []).filter((l) => {
     const bare = l.replace(/[).,]+$/, "");
     return !(brandInfo ?? "").includes(bare) && !links.some((k) => k.url === l || k.url === bare);

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildImagePrompt, parseImageStyle } from "./image";
+import sharp from "sharp";
+import { buildImagePrompt, parseImageStyle, uploadedJpeg } from "./image";
 import { IMAGE_STYLES, IMAGE_STYLE_INFO } from "./types";
 
 test("the image prompt carries the idea and the bans", () => {
@@ -48,4 +49,23 @@ test("the style in a request is checked", () => {
   assert.throws(() => parseImageStyle({ style: "nope" }));
   assert.throws(() => parseImageStyle({ style: 1 }));
   assert.throws(() => parseImageStyle({ style: "phone_text", text: "ก".repeat(61) }));
+});
+
+test("an uploaded picture becomes an upright JPEG on white, no larger than 1200 px, without camera data", async () => {
+  const asUrl = (b: Buffer, t: string) => `data:image/${t};base64,${b.toString("base64")}`;
+  const photo = await sharp({ create: { width: 2000, height: 1000, channels: 3, background: "#336699" } })
+    .withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  const meta = await sharp(await uploadedJpeg(asUrl(photo, "jpeg"))).metadata();
+  assert.deepEqual([meta.format, meta.width, meta.height, meta.exif, meta.orientation], ["jpeg", 600, 1200, undefined, undefined]);
+
+  const clear = await sharp({ create: { width: 10, height: 10, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toBuffer();
+  const px = await sharp(await uploadedJpeg(asUrl(clear, "png"))).raw().toBuffer();
+  assert.ok(px[0] > 250 && px[1] > 250 && px[2] > 250);
+});
+
+test("a file that is not a picture is refused with a 400", async () => {
+  const b64 = Buffer.from("hello").toString("base64");
+  for (const v of [`data:image/png;base64,${b64}`, `data:image/svg+xml;base64,${b64}`, null, ""]) {
+    await assert.rejects(uploadedJpeg(v), (e: { status?: number }) => e.status === 400);
+  }
 });

@@ -144,8 +144,9 @@ export interface MentionSummary {
   own: MentionEntry | null;
 }
 
-export type ReplyTone = "helpful" | "option" | "brand";
+export type ReplyTone = "friend" | "helpful" | "option" | "brand";
 export const REPLY_TONE_LABEL: Record<ReplyTone, string> = {
+  friend: "เป็นกันเอง เหมือนเพื่อนคุยกัน",
   helpful: "ให้ข้อมูล ไม่เอ่ยแบรนด์",
   option: "เสนอแบรนด์เป็นทางเลือก",
   brand: "ตอบในนามแบรนด์",

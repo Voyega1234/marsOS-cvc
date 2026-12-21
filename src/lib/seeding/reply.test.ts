@@ -183,3 +183,23 @@ test("replyChecks accepts a project link and warns about any other", () => {
   assert.deepEqual(replyChecks(v("ดู https://example.com/guide ครับ"), [], null, LINKS), []);
   assert.equal(replyChecks(v("ดู https://other.example/x ครับ"), [], null, LINKS).length, 1);
 });
+
+test("the friendly reply comes first, carries the link and may be recommended", () => {
+  const { system } = buildReplyPrompt(input({ links: LINKS }));
+  assert.match(system, /1\. "friend"/);
+  assert.match(system, /เราอยู่ทีม Mine นะ/);
+  assert.ok(system.indexOf("COMMENT VOICE") > system.indexOf("HUMAN VOICE"));
+  const raw = { ...good, link: 1, recommended: "friend", variants: [...good.variants, { tone: "friend", text: "เราอยู่ทีม Mine นะ ลองดู [LINK] ก่อนได้" }] };
+  const a = readAdvice(JSON.stringify(raw), true, NOW, LINKS);
+  assert.deepEqual(a.variants.map((v) => v.tone), ["friend", "helpful", "option", "brand"]);
+  assert.equal(a.recommended, 0);
+  assert.equal(suggestedOf(a), "เราอยู่ทีม Mine นะ ลองดู https://example.com ก่อนได้");
+});
+
+test("replyChecks warns when a friendly reply hides that the writer is from the brand", () => {
+  const friend = (text: string) => [{ tone: "friend" as const, text }];
+  assert.equal(replyChecks(friend("ลองตัวนี้ดูสิ ดีนะ"), [], null).length, 1);
+  assert.deepEqual(replyChecks(friend("เราอยู่ทีม Mine นะ ลองดูได้"), [], null), []);
+  assert.deepEqual(replyChecks(friend("ขอป้ายยาของที่ทำงานหน่อย"), [], null), []);
+  assert.deepEqual(replyChecks([{ tone: "helpful", text: "ดูขนาดห้องก่อนนะ" }], [], null), []);
+});

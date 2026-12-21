@@ -1,6 +1,6 @@
 /**
- * Seeding: draws one picture to go with a reply. Runs only when the user clicks.
- * The user picks a style. In every style: no logo, no recognisable person and no fake result.
+ * Seeding: the picture that goes with a reply, drawn by the AI or uploaded by the team. Runs only when the user clicks.
+ * For a drawn picture the user picks a style. In every style: no logo, no recognisable person and no fake result.
  */
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
@@ -8,11 +8,13 @@ import { prisma } from "@/lib/prisma";
 import { logAIJob } from "@/lib/logAIJob";
 import { OR_MODELS, orImage, type ORImageResult } from "@/lib/openrouter";
 import { clientSlugFromProject, withOrClient } from "@/lib/orClient";
+import { logoBytes } from "./logo-id";
 import { parseAdvice } from "./reply";
 import { DEFAULT_IMAGE_STYLE, IMAGE_STYLES, IMAGE_STYLE_INFO, MAX_IMAGE_IDEA, MAX_IMAGE_TEXT, type ImageStyle, type JobStatus } from "./types";
 import { SdError } from "./util";
 
 const EDGE = 1200;
+const MAX_UPLOAD = 3 * 1024 * 1024;
 
 export interface ImageDeps {
   ready: () => boolean;
@@ -158,6 +160,46 @@ export async function drawImage(
     await prisma.sdPost.updateMany({ where: { id: post.id, imageRun: token }, data: { imageStatus: "failed", imageError: error, imageRun: null } });
   }
   return { status: error ? "failed" : "done", error, imageId };
+}
+
+/** An uploaded picture as a plain JPEG: turned upright, shrunk, on white, without the camera's hidden data (place, device). */
+export async function uploadedJpeg(image: unknown): Promise<Buffer> {
+  const raw = logoBytes(image, MAX_UPLOAD);
+  if (!raw) throw new SdError("รูปต้องเป็นไฟล์ PNG, JPG หรือ WebP ขนาดไม่เกิน 3 MB", 400);
+  try {
+    return await sharp(raw)
+      .rotate()
+      .resize(EDGE, EDGE, { fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#ffffff" })
+      .jpeg({ quality: 88 })
+      .toBuffer();
+  } catch {
+    throw new SdError("อ่านไฟล์รูปนี้ไม่ได้ ลองบันทึกเป็น PNG หรือ JPG แล้วอัปโหลดใหม่", 400);
+  }
+}
+
+/** Puts the team's own picture on a post in place of the one it had. No AI, no cost. */
+export async function uploadImage(orgId: string, postId: string, image: unknown): Promise<{ imageId: string }> {
+  const post = await prisma.sdPost.findFirst({ where: { id: postId, organizationId: orgId }, select: { id: true, projectId: true, answerable: true } });
+  const project = post && (await prisma.sdProject.findFirst({ where: { id: post.projectId, organizationId: orgId, archived: false }, select: { id: true } }));
+  if (!post || !project) throw new SdError("ไม่พบโพสต์นี้", 404);
+  if (!post.answerable) throw new SdError("หน้านี้ไม่มีที่ให้ตอบ comment", 400);
+  const jpeg = await uploadedJpeg(image);
+  // A post that was already chosen stays chosen: the person picked this picture themselves.
+  const imageId = await prisma.$transaction(async (tx) => {
+    const img = await tx.sdImage.create({
+      data: { organizationId: orgId, postId: post.id, mimeType: "image/jpeg", data: new Uint8Array(jpeg) as never },
+      select: { id: true },
+    });
+    const res = await tx.sdPost.updateMany({
+      where: { id: post.id, imageStatus: { not: "running" } },
+      data: { imageStatus: "done", imageError: null, imageRun: null, imageId: img.id },
+    });
+    if (res.count === 0) throw new SdError("กำลังสร้างรูปของโพสต์นี้อยู่ รอให้เสร็จก่อนแล้วอัปโหลดใหม่", 409, "not_runnable");
+    await tx.sdImage.deleteMany({ where: { organizationId: orgId, postId: post.id, id: { not: img.id } } });
+    return img.id;
+  });
+  return { imageId };
 }
 
 /** Removes the picture of a post. A picture that is being drawn right now is left alone. */
