@@ -11,7 +11,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { DEFAULT_WEIGHTS, MAX_BRAND_INFO, MAX_COMPETITORS, type ProjectDTO, type ScoreWeights } from "@/lib/seeding/types";
 import { MAX_LINKS, formatLinkLines, parseLinkLines } from "@/lib/seeding/links";
 import { formatAliasList, formatCompetitorLines, parseAliasList, parseCompetitorLines, parseWeight } from "./filters";
+import ProjectLogo from "./ProjectLogo";
+import { fileToDownscaledDataUrl } from "@/lib/imageDownscale";
 import { SD_API, Field, api, errMsg } from "./shared";
+
+const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
 
 /** Creates a project (no project given) or edits one. Saving never starts a paid pull. */
 export default function ProjectDialog({ open, onOpenChange, project, onSaved }: {
@@ -29,6 +33,10 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
   const [linkText, setLinkText] = useState("");
   const [weights, setWeights] = useState<Record<keyof ScoreWeights, string>>({ rank: "", comments: "", competitor: "" });
   const [saving, setSaving] = useState(false);
+  // undefined = leave the saved logo as it is, null = remove it, text = a new picture that is not saved yet
+  const [logo, setLogo] = useState<string | null | undefined>(undefined);
+  const logoInput = useRef<HTMLInputElement>(null);
+  const hasLogo = logo === undefined ? !!project?.logoId : logo !== null;
 
   const parsed: ScoreWeights = {
     rank: parseWeight(weights.rank) ?? 0,
@@ -52,6 +60,7 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
   useEffect(() => {
     if (!open) return;
     const project = latest.current;
+    setLogo(undefined);
     setName(project?.name ?? "");
     setBrand(project?.brandName ?? "");
     setCompetitors(project ? formatCompetitorLines(project.competitors) : "");
@@ -61,6 +70,33 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
     const w = project?.weights ?? DEFAULT_WEIGHTS;
     setWeights({ rank: String(w.rank), comments: String(w.comments), competitor: String(w.competitor) });
   }, [open]);
+
+  async function pickLogo(file: File | undefined) {
+    if (!file) return;
+    if (!LOGO_TYPES.includes(file.type)) {
+      toast.error("โลโก้ต้องเป็นไฟล์ PNG, JPG หรือ WebP");
+      return;
+    }
+    try {
+      setLogo(await fileToDownscaledDataUrl(file, 512));
+    } catch {
+      toast.error("อ่านไฟล์รูปนี้ไม่ได้ ลองไฟล์อื่น");
+    }
+  }
+
+  /** Saved after the project itself, so a logo that fails never loses what was typed. */
+  async function saveLogo(p: ProjectDTO): Promise<ProjectDTO> {
+    if (logo === undefined || (logo === null && !p.logoId)) return p;
+    try {
+      const r = logo === null
+        ? await api<{ logoId: string | null }>(`${SD_API}/projects/${p.id}/logo`, { method: "DELETE" })
+        : await api<{ logoId: string | null }>(`${SD_API}/projects/${p.id}/logo`, { method: "POST", json: { image: logo } });
+      return { ...p, logoId: r.logoId };
+    } catch (e) {
+      toast.error(`บันทึกโปรเจกต์แล้ว แต่บันทึกโลโก้ไม่สำเร็จ ${errMsg(e)}`);
+      return p;
+    }
+  }
 
   async function save() {
     if (!name.trim() || saving || linksError) return;
@@ -81,11 +117,13 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
     try {
       if (project) {
         const r = await api<{ project: ProjectDTO }>(`${SD_API}/projects/${project.id}`, { method: "PATCH", json: body });
+        const saved = await saveLogo(r.project);
         toast.success("บันทึกแล้ว");
-        onSaved?.(r.project);
+        onSaved?.(saved);
         onOpenChange(false);
       } else {
         const r = await api<{ project: ProjectDTO }>(`${SD_API}/projects`, { method: "POST", json: body });
+        await saveLogo(r.project);
         toast.success("สร้างโปรเจกต์แล้ว ยังไม่ได้ดึงอันดับ ใส่ keyword ได้ที่หน้าโปรเจกต์");
         onOpenChange(false);
         router.push(`/seeding/${r.project.id}`);
@@ -105,6 +143,24 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
           <DialogDescription>ระบบใช้ชื่อแบรนด์และคู่แข่งหาว่าใครถูกพูดถึงใน comment และใช้เขียนคำแนะนำคำตอบ</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-1 gap-3">
+          <div className="flex items-center gap-3">
+            <ProjectLogo name={name || "?"} src={logo ?? null} logoId={logo === undefined ? project?.logoId : null} className="h-16 w-16 text-lg" />
+            <div className="grid min-w-0 grid-cols-1 gap-1.5">
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => logoInput.current?.click()}>{hasLogo ? "เปลี่ยนโลโก้" : "อัปโหลดโลโก้"}</Button>
+                {hasLogo ? <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setLogo(null)}>ลบโลโก้</Button> : null}
+              </div>
+              <p className="text-xs text-gray-500">ไม่บังคับ ไฟล์ PNG, JPG หรือ WebP</p>
+            </div>
+            <input
+              ref={logoInput}
+              type="file"
+              accept={LOGO_TYPES.join(",")}
+              aria-label="ไฟล์โลโก้"
+              className="hidden"
+              onChange={(e) => { void pickLogo(e.target.files?.[0]); e.target.value = ""; }}
+            />
+          </div>
           <Field label="ชื่อโปรเจกต์" htmlFor="sd-name">
             <Input id="sd-name" value={name} maxLength={120} autoFocus onChange={(e) => setName(e.target.value)} />
           </Field>

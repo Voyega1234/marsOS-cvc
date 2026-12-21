@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { COMMENT_BATCH, type Platform } from "@/lib/seeding/types";
+import { COMMENT_BATCH, type ImageStyle, type Platform } from "@/lib/seeding/types";
 import { SD_API, errMsg } from "./shared";
 
 const MAX_PARALLEL = 3;
@@ -62,6 +62,14 @@ export interface CommentRequest {
   ids: string[];
 }
 
+export interface ImageRequest {
+  /** What is in the picture. Empty = the idea in the recommended reply. */
+  idea?: string;
+  style: ImageStyle;
+  /** Text on the picture, for the styles that have text. Empty = the AI writes a short one. */
+  text?: string;
+}
+
 export interface PaidJobs {
   busyComments: ReadonlySet<string>;
   busyReplies: ReadonlySet<string>;
@@ -70,7 +78,7 @@ export interface PaidJobs {
   busy: boolean;
   readComments: (groups: CommentRequest[], perPost: number, reread: boolean) => void;
   writeReplies: (ids: string[]) => void;
-  drawImages: (ids: string[], idea?: string) => void;
+  drawImages: (ids: string[], req: ImageRequest) => void;
 }
 
 export function usePaidJobs(opts: { projectId: string; onSettled: () => void }): PaidJobs {
@@ -212,8 +220,8 @@ export function usePaidJobs(opts: { projectId: string; onSettled: () => void }):
     enqueue("reply", fresh("reply", ids).map((id) => one("reply", id, "reply", {})));
   }, [enqueue, fresh, one]);
 
-  const drawImages = useCallback((ids: string[], idea?: string) => {
-    enqueue("image", fresh("image", ids).map((id) => one("image", id, "image", idea ? { idea } : {})));
+  const drawImages = useCallback((ids: string[], req: ImageRequest) => {
+    enqueue("image", fresh("image", ids).map((id) => one("image", id, "image", req)));
   }, [enqueue, fresh, one]);
 
   // Jobs that are still waiting are lost when the tab closes (the ones already sent keep running on the server).

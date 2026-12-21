@@ -1,22 +1,25 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { REPLY_EST_USD, type PostDTO, type ProjectDTO } from "@/lib/seeding/types";
 import AiJobDialog from "./AiJobDialog";
-import { boardColumns, nextBatch, planCommentRead, planReply, type Stage } from "./filters";
+import { STAGES, STAGE_LABEL, boardColumns, moveTo, nextBatch, planCommentRead, planReply, stageOf, type Stage } from "./filters";
+import HScroll from "./HScroll";
 import PostCard from "./PostCard";
 import type { PostPatch } from "./PostRow";
 import ReadCommentsDialog, { DEFAULT_READ_PER_POST } from "./ReadCommentsDialog";
 import { thb } from "./shared";
 import type { PaidJobs } from "./usePaidJobs";
 
-const COLUMNS: { stage: Stage; title: string; dot: string; empty: string }[] = [
-  { stage: "found", title: "เจอแล้ว รออ่าน comment", dot: "bg-sky-500", empty: "ไม่มีโพสต์ที่รออ่าน comment" },
-  { stage: "reply", title: "รอคำตอบแนะนำ", dot: "bg-amber-500", empty: "ยังไม่มีโพสต์ที่รอคำตอบแนะนำ" },
-  { stage: "ready", title: "พร้อมไปตอบ", dot: "bg-emerald-500", empty: "ยังไม่มีโพสต์ที่พร้อมตอบ" },
-  { stage: "done", title: "ตอบแล้ว", dot: "bg-slate-500", empty: "ยังไม่มีโพสต์ที่ตอบแล้ว" },
+const COLUMNS: { stage: Stage; dot: string; empty: string }[] = [
+  { stage: "found", dot: "bg-sky-500", empty: "ไม่มีโพสต์ที่รออ่าน comment" },
+  { stage: "reply", dot: "bg-amber-500", empty: "ยังไม่มีโพสต์ที่รอคำตอบแนะนำ" },
+  { stage: "choose", dot: "bg-violet-500", empty: "ยังไม่มีคำตอบที่รอทีมเลือก" },
+  { stage: "ready", dot: "bg-emerald-500", empty: "ยังไม่มีโพสต์ที่พร้อมตอบ" },
+  { stage: "done", dot: "bg-slate-500", empty: "ยังไม่มีโพสต์ที่ตอบแล้ว" },
 ];
 
 const CARDS_PER_STEP = 6;
@@ -28,10 +31,10 @@ function failedLast(posts: PostDTO[], failed: (p: PostDTO) => boolean): PostDTO[
 }
 
 /**
- * Posts as cards in four columns, left to right. The buttons here only open the existing dialogs; the paid work
+ * Posts as cards in five columns, left to right. A card can be dragged to another column, or moved with the list on it. The buttons here only open the existing dialogs; the paid work
  * starts from the confirm button inside them.
  */
-export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, onPatch, onOpen }: {
+export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, onPatch, onOpen, onComments }: {
   /** Already filtered. Posts that are not on the board (not answerable, skipped) are ignored. */
   posts: PostDTO[];
   project: ProjectDTO;
@@ -40,11 +43,39 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
   jobs: PaidJobs;
   onPatch: (ids: string[], patch: PostPatch) => void;
   onOpen: (id: string) => void;
+  onComments: (id: string) => void;
 }) {
   const [dialog, setDialog] = useState<"comments" | "reply" | null>(null);
-  const [shown, setShown] = useState<Record<Stage, number>>({ found: CARDS_PER_STEP, reply: CARDS_PER_STEP, ready: CARDS_PER_STEP, done: CARDS_PER_STEP });
+  const [shown, setShown] = useState(() => Object.fromEntries(STAGES.map((s) => [s, CARDS_PER_STEP])) as Record<Stage, number>);
   const cols = useMemo(() => boardColumns(posts), [posts]);
   const hasLinks = project.links.length > 0;
+
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [over, setOver] = useState<Stage | null>(null);
+  const postsRef = useRef(posts);
+  postsRef.current = posts;
+  const onDrag = useCallback((id: string | null) => {
+    setDragId(id);
+    if (!id) setOver(null);
+  }, []);
+  const onMove = useCallback((id: string, to: Stage | "skip") => {
+    const p = postsRef.current.find((x) => x.id === id);
+    if (!p) return;
+    if (to === "skip") {
+      onPatch([id], { workStatus: "skip" });
+      toast.info("ข้ามโพสต์นี้แล้ว เปลี่ยนกลับได้ที่คอลัมน์สถานะในตารางด้านล่าง");
+      return;
+    }
+    if (stageOf(p) === to) return;
+    const r = moveTo(p, to);
+    if ("error" in r) {
+      toast.error(r.error);
+      return;
+    }
+    onPatch([id], { workStatus: r.workStatus });
+    const landed = stageOf({ ...p, workStatus: r.workStatus });
+    if (landed && landed !== to) toast.info(`ย้ายกลับไปที่ "${STAGE_LABEL[landed]}" เพราะโพสต์นี้ทำถึงขั้นนั้นแล้ว`);
+  }, [onPatch]);
 
   // A post that is already queued or running must not be sent a second time.
   const foundBatch = useMemo(() => nextBatch(failedLast(cols.found.filter((p) => !jobs.busyComments.has(p.id)), (p) => p.commentStatus === "failed"), BATCH), [cols.found, jobs.busyComments]);
@@ -67,15 +98,39 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
 
   return (
     <>
-      <div className="flex gap-3 overflow-x-auto pb-2">
-        {COLUMNS.map(({ stage, title, dot, empty }) => {
+      <HScroll label="บอร์ดงาน" className="pb-2">
+        <div className="flex min-w-[84rem] gap-3">
+        {COLUMNS.map(({ stage, dot, empty }) => {
+          const title = STAGE_LABEL[stage];
           const col = cols[stage];
           const top = col.reduce((m, p) => Math.max(m, p.score), 0);
           const visible = col.slice(0, shown[stage]);
           const reading = stage === "found" ? col.filter((p) => jobs.busyComments.has(p.id)).length : 0;
           const writing = stage === "reply" ? col.filter((p) => jobs.busyReplies.has(p.id)).length : 0;
           return (
-            <section key={stage} aria-label={title} className="grid grid-cols-1 min-w-[16rem] flex-1 basis-0 content-start gap-2 rounded-2xl bg-gray-100/60 p-2.5 dark:bg-white/5">
+            <section
+              key={stage}
+              aria-label={title}
+              onDragOver={(e) => {
+                if (!dragId) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                if (over !== stage) setOver(stage);
+              }}
+              onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((s) => (s === stage ? null : s)); }}
+              onDrop={(e) => {
+                if (!dragId) return;
+                e.preventDefault();
+                onMove(dragId, stage);
+                onDrag(null);
+              }}
+              className={cn(
+                "grid min-w-[16rem] flex-1 basis-0 grid-cols-1 content-start gap-2 rounded-2xl p-2.5 transition-colors",
+                stage === "ready" ? "bg-emerald-50/70 dark:bg-emerald-500/10" : "bg-gray-100/60 dark:bg-white/5",
+                dragId && "outline-dashed outline-1 outline-gray-300",
+                over === stage && "outline-2 outline-brand-blue",
+              )}
+            >
               <header>
                 <div className="flex items-center gap-2">
                   <span aria-hidden className={cn("h-2.5 w-2.5 rounded-full", dot)} />
@@ -116,6 +171,9 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
                   {batchNote(stage, col)}
                 </div>
               ) : null}
+              {stage === "choose" && col.length > 0 ? (
+                <p className="text-xs text-gray-500">อ่านข้อความแล้วกดเลือกใช้ ก่อนเลือก ข้อความและรูปจะยังไม่ขึ้นในไฟล์ที่ส่งให้ทีม</p>
+              ) : null}
               {stage === "ready" && col.length > 0 ? (
                 <p className="text-xs text-gray-500">กดคัดลอกแล้ววางคำตอบในโพสต์เอง ระบบไม่โพสต์แทน</p>
               ) : null}
@@ -133,8 +191,12 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
                       hasLinks={hasLinks}
                       busyC={jobs.busyComments.has(p.id)}
                       busyR={jobs.busyReplies.has(p.id)}
+                      busyI={jobs.busyImages.has(p.id)}
                       onPatch={onPatch}
                       onOpen={onOpen}
+                      onComments={onComments}
+                      onMove={onMove}
+                      onDrag={onDrag}
                     />
                   ))}
                 </ul>
@@ -147,7 +209,8 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
             </section>
           );
         })}
-      </div>
+        </div>
+      </HScroll>
       {dialog === "comments" ? (
         <ReadCommentsDialog posts={foundBatch} apifyReady={apifyReady} onClose={() => setDialog(null)} onConfirm={jobs.readComments} />
       ) : null}

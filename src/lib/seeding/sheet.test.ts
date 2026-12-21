@@ -38,3 +38,9 @@ test("html: newlines become same-cell line breaks", () => {
   const out = rowsToHtmlTable([["a\nb\r\nc"]]);
   assert.equal(out, '<table><tr><td>a<br style="mso-data-placement:same-cell">b<br style="mso-data-placement:same-cell">c</td></tr></table>');
 });
+
+test("html: only the rows asked for are green", () => {
+  const out = rowsToHtmlTable([["h"], ["ready"], ["todo"]], (r) => r[0] === "ready");
+  assert.equal((out.match(/background-color/g) ?? []).length, 1);
+  assert.ok(out.includes('<td style="background-color:#d9ead3">ready</td>'));
+});

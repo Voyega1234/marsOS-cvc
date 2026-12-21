@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exportRows as exportRowsOf, guardCell, postsToCsv, rowsToCsv } from "./csv";
+import { exportRows as exportRowsOf, guardCell, postsToCsv, rowsToCsv, STATUS_CELL } from "./csv";
 import { makePost as post } from "./test-post";
 import type { MentionEntry } from "./types";
 
@@ -62,25 +62,34 @@ test("competitors with counts, 'in post' and signals", () => {
   assert.equal(row[8], "Anessa: มีลิงก์หรือช่องทางขาย, คนเดิมพูดถึงซ้ำในโพสต์นี้ | Skin: คนเดิมพูดถึงในโพสต์อื่นด้วย");
 });
 
-test("the reply is the final text when set, else the suggestion", () => {
-  assert.equal(exportRows([post({ finalReply: "final", suggestedReply: "sug" })])[1][9], "final");
-  assert.equal(exportRows([post({ finalReply: "   ", suggestedReply: "sug" })])[1][9], "sug");
-  assert.equal(exportRows([post({ finalReply: null, suggestedReply: "sug" })])[1][9], "sug");
-  assert.equal(exportRows([post({ finalReply: null, suggestedReply: null })])[1][9], "");
+test("the reply of a chosen post is the final text when set, else the suggestion", () => {
+  const ready = { workStatus: "ready" as const };
+  assert.equal(exportRows([post({ ...ready, finalReply: "final", suggestedReply: "sug" })])[1][9], "final");
+  assert.equal(exportRows([post({ ...ready, finalReply: "   ", suggestedReply: "sug" })])[1][9], "sug");
+  assert.equal(exportRows([post({ ...ready, finalReply: null, suggestedReply: null })])[1][9], "");
+  assert.equal(exportRows([post({ workStatus: "done", finalReply: "final" })])[1][9], "final");
 });
 
 test("the page of our website that stands in the reply is the last column", () => {
-  assert.equal(exportRows([post({ replyLink: "https://example.com/a" })])[1][14], "https://example.com/a");
-  assert.equal(exportRows([post()])[1][14], "");
+  assert.equal(exportRows([post({ workStatus: "ready", replyLink: "https://example.com/a" })])[1][14], "https://example.com/a");
+  assert.equal(exportRows([post({ workStatus: "ready" })])[1][14], "");
 });
 
 test("image link uses the origin; empty without an image", () => {
-  assert.equal(exportRows([post({ imageId: "img1" })], "https://app.test")[1][10], "https://app.test/api/seeding/images/img1");
-  assert.equal(exportRows([post()], "https://app.test")[1][10], "");
+  assert.equal(exportRows([post({ workStatus: "ready", imageId: "img1" })], "https://app.test")[1][10], "https://app.test/api/seeding/images/img1");
+  assert.equal(exportRows([post({ workStatus: "ready" })], "https://app.test")[1][10], "");
+});
+
+test("a post the team has not chosen shows no reply, no picture and no link of ours", () => {
+  for (const workStatus of ["todo", "doing", "skip"] as const) {
+    const row = exportRows([post({ workStatus, finalReply: "f", suggestedReply: "s", imageId: "img1", replyLink: "https://example.com/a" })], "https://app.test")[1];
+    assert.deepEqual([row[9], row[10], row[14]], ["", "", ""], workStatus);
+  }
+  assert.equal(exportRows([post({ workStatus: "ready" })])[1][STATUS_CELL], "พร้อมตอบ");
 });
 
 test("quotes are doubled and newlines (multi-line replies) stay inside the cell", () => {
-  const out = postsToCsv([post({ title: 'say "hi"\nline2', note: "a,b", finalReply: "บรรทัด 1\r\nบรรทัด 2" })]);
+  const out = postsToCsv([post({ title: 'say "hi"\nline2', note: "a,b", workStatus: "ready", finalReply: "บรรทัด 1\r\nบรรทัด 2" })]);
   assert.ok(out.includes('"say ""hi""\nline2"'));
   assert.ok(out.includes('"a,b"'));
   assert.ok(out.includes('"บรรทัด 1\r\nบรรทัด 2"'));
@@ -94,7 +103,7 @@ test("every cell is quoted", () => {
 test("formula guard on text cells, in rows and in the CSV", () => {
   for (const v of ["=1+1", "+1", "-1", "@SUM(A1)", "  =cmd", "\tx", "\rx"]) assert.equal(guardCell(v), "'" + v, JSON.stringify(v));
   for (const v of ["hello", "", "1=1", "ครีม"]) assert.equal(guardCell(v), v);
-  const p = post({ title: '=HYPERLINK("x")', assignee: "@bob", note: "-1", finalReply: "=cmd|' /C calc'!A0", ranks: [{ searchId: "s", keyword: "=kw", rank: 1 }] });
+  const p = post({ title: '=HYPERLINK("x")', assignee: "@bob", note: "-1", workStatus: "ready", finalReply: "=cmd|' /C calc'!A0", ranks: [{ searchId: "s", keyword: "=kw", rank: 1 }] });
   const row = exportRows([p])[1];
   assert.equal(row[2], "'=kw (#1)");
   assert.equal(row[4], "'=HYPERLINK(\"x\")");

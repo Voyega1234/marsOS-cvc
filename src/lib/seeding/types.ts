@@ -33,11 +33,13 @@ export type SearchLanguage = (typeof LANGUAGES)[number];
 
 export type SearchStatus = "queued" | "running" | "done" | "failed";
 
-export const WORK_STATUSES = ["todo", "doing", "done", "skip"] as const;
+/** "ready" = the team chose the reply (and its picture); only then may the export show them. */
+export const WORK_STATUSES = ["todo", "doing", "ready", "done", "skip"] as const;
 export type WorkStatus = (typeof WORK_STATUSES)[number];
 export const WORK_STATUS_LABEL: Record<WorkStatus, string> = {
   todo: "ยังไม่ทำ",
   doing: "กำลังทำ",
+  ready: "พร้อมตอบ",
   done: "ตอบแล้ว",
   skip: "ข้าม",
 };
@@ -98,6 +100,18 @@ export const DEFAULT_WEIGHTS: ScoreWeights = { rank: 40, comments: 30, competito
 export const MAX_BRAND_INFO = 4000;
 export const MAX_FINAL_REPLY = 5000;
 export const MAX_IMAGE_IDEA = 600;
+/** Text on a picture stays short: the model draws long or small Thai text wrong. */
+export const MAX_IMAGE_TEXT = 60;
+
+export const IMAGE_STYLES = ["phone", "phone_text", "artwork", "artwork_text"] as const;
+export type ImageStyle = (typeof IMAGE_STYLES)[number];
+export const DEFAULT_IMAGE_STYLE: ImageStyle = "phone";
+export const IMAGE_STYLE_INFO: Record<ImageStyle, { label: string; hint: string; hasText: boolean }> = {
+  phone: { label: "ถ่ายจากมือถือ", hint: "รูปถ่ายธรรมดา ไม่มีตัวหนังสือ", hasText: false },
+  phone_text: { label: "มือถือ + ข้อความ", hint: "เหมือนถ่ายจากมือถือแล้วพิมพ์ข้อความทับ", hasText: true },
+  artwork: { label: "Artwork", hint: "ภาพกราฟิกวาดขึ้น ไม่มีตัวหนังสือ", hasText: false },
+  artwork_text: { label: "Artwork + ข้อความ", hint: "งานออกแบบมีหัวข้อใหญ่สั้น ๆ", hasText: true },
+};
 
 /**
  * Why a mention looks like seeding:
@@ -203,6 +217,8 @@ export interface ProjectDTO {
   competitors: Competitor[];
   weights: ScoreWeights;
   links: ProjectLink[];
+  /** The stored logo, served by /api/seeding/images/{id}. */
+  logoId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -211,8 +227,13 @@ export interface ProjectListItem extends ProjectDTO {
   searchCount: number;
   /** Posts that can be answered. */
   answerableCount: number;
-  selectedCount: number;
+  /** Posts the team still has to work on. Skipped posts are not counted. */
+  todoCount: number;
+  /** Posts whose reply the team chose and that wait to be answered. */
+  readyCount: number;
   doneCount: number;
+  /** Posts that can be answered, per platform, biggest first. */
+  platforms: { platform: Platform; count: number }[];
 }
 
 export interface SearchDTO {

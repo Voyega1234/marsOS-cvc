@@ -18,7 +18,14 @@ function esc(v: string): string {
     .replace(/\r\n|\r|\n/g, '<br style="mso-data-placement:same-cell">');
 }
 
+/** The green of a row that is ready to be answered. Read by the spreadsheet, not by the app, so it is a plain colour. */
+const GREEN = ' style="background-color:#d9ead3"';
+
 /** A `<table>`; a line break inside a cell stays inside that cell in Google Sheets and Excel. */
-export function rowsToHtmlTable(rows: string[][]): string {
-  return "<table>" + rows.map((r) => "<tr>" + r.map((c) => `<td>${esc(c)}</td>`).join("") + "</tr>").join("") + "</table>";
+export function rowsToHtmlTable(rows: string[][], isGreen: (row: string[], index: number) => boolean = () => false): string {
+  const line = (r: string[], i: number) => {
+    const style = isGreen(r, i) ? GREEN : "";
+    return "<tr>" + r.map((c) => `<td${style}>${esc(c)}</td>`).join("") + "</tr>";
+  };
+  return "<table>" + rows.map(line).join("") + "</table>";
 }

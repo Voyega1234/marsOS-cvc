@@ -11,6 +11,7 @@ import { cleanLinks, linkInText, linksOf, linkUrl, MAX_LINKS } from "./links";
 import { analyseMentions, buildTargets, hasPromo, namesIn, parseMentions, type MentionTarget } from "./mentions";
 import { parseAdvice, suggestedOf } from "./reply";
 import { failStaleSearches } from "./runner";
+import { logoIdOf } from "./logo-id";
 import { parseWeights, scorePost, weightsOf } from "./score";
 import {
   DEPTHS,
@@ -42,6 +43,9 @@ const MAX_NAME = 120;
 const MAX_ASSIGNEE = 100;
 const MAX_NOTE = 2000;
 const MAX_POST_IDS = 500;
+
+/** Rows saved before the links were resolved: every one points at google.com/goto and names no real page. */
+const GOTO_ROWS = { domain: "google.com", url: { contains: "google.com/goto?" } };
 
 export { cleanCompetitors } from "./clean";
 
@@ -137,6 +141,7 @@ export function toProjectDTO(r: ProjectRow): ProjectDTO {
     competitors: cleanCompetitors(r.competitors),
     weights: weightsOf(r.scoreWeights),
     links: linksOf(r.scoreWeights),
+    logoId: logoIdOf(r.scoreWeights),
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -189,24 +194,37 @@ export async function listProjects(orgId: string): Promise<ProjectListItem[]> {
   if (!rows.length) return [];
   const projectIds = rows.map((r) => r.id);
   const base = { organizationId: orgId, projectId: { in: projectIds } };
-  const [searches, answerable, selected, done] = await Promise.all([
+  const posts = { ...base, NOT: GOTO_ROWS };
+  const [searches, platforms, todo, ready, done] = await Promise.all([
     prisma.sdSearch.groupBy({ by: ["projectId"], where: base, _count: { _all: true } }),
-    prisma.sdPost.groupBy({ by: ["projectId"], where: { ...base, answerable: true }, _count: { _all: true } }),
-    prisma.sdPost.groupBy({ by: ["projectId"], where: { ...base, selected: true }, _count: { _all: true } }),
-    prisma.sdPost.groupBy({ by: ["projectId"], where: { ...base, answerable: true, workStatus: "done" }, _count: { _all: true } }),
+    prisma.sdPost.groupBy({ by: ["projectId", "platform"], where: { ...posts, answerable: true }, _count: { _all: true } }),
+    prisma.sdPost.groupBy({ by: ["projectId"], where: { ...posts, answerable: true, workStatus: { in: ["todo", "doing"] } }, _count: { _all: true } }),
+    prisma.sdPost.groupBy({ by: ["projectId"], where: { ...posts, answerable: true, workStatus: "ready" }, _count: { _all: true } }),
+    prisma.sdPost.groupBy({ by: ["projectId"], where: { ...posts, answerable: true, workStatus: "done" }, _count: { _all: true } }),
   ]);
   const toMap = (g: Array<{ projectId: string; _count: { _all: number } }>) => new Map(g.map((x) => [x.projectId, x._count._all]));
   const sm = toMap(searches);
-  const am = toMap(answerable);
-  const tm = toMap(selected);
+  const tm = toMap(todo);
+  const rm = toMap(ready);
   const dm = toMap(done);
-  return rows.map((r) => ({
-    ...toProjectDTO(r),
-    searchCount: sm.get(r.id) ?? 0,
-    answerableCount: am.get(r.id) ?? 0,
-    selectedCount: tm.get(r.id) ?? 0,
-    doneCount: dm.get(r.id) ?? 0,
-  }));
+  const pm = new Map<string, ProjectListItem["platforms"]>();
+  for (const g of platforms) {
+    const arr = pm.get(g.projectId) ?? [];
+    arr.push({ platform: g.platform as ProjectListItem["platforms"][number]["platform"], count: g._count._all });
+    pm.set(g.projectId, arr);
+  }
+  return rows.map((r) => {
+    const list = (pm.get(r.id) ?? []).sort((a, b) => b.count - a.count);
+    return {
+      ...toProjectDTO(r),
+      searchCount: sm.get(r.id) ?? 0,
+      answerableCount: list.reduce((n, p) => n + p.count, 0),
+      todoCount: tm.get(r.id) ?? 0,
+      readyCount: rm.get(r.id) ?? 0,
+      doneCount: dm.get(r.id) ?? 0,
+      platforms: list,
+    };
+  });
 }
 
 function weightsField(v: unknown): ScoreWeights {
@@ -222,9 +240,10 @@ function linksField(v: unknown): ProjectLink[] {
   return cleanLinks(v);
 }
 
-/** Weights and links share one JSON column; changing one keeps the other. Weights never set stay unset. */
-export function mergeSettings(stored: unknown, change: { weights?: ScoreWeights; links?: ProjectLink[] }): object {
-  return { ...(change.weights ?? parseWeights(stored) ?? {}), links: change.links ?? linksOf(stored) };
+/** Weights, links and the logo id share one JSON column; changing one keeps the others. What was never set stays unset. */
+export function mergeSettings(stored: unknown, change: { weights?: ScoreWeights; links?: ProjectLink[]; logoId?: string | null }): object {
+  const logoId = change.logoId === undefined ? logoIdOf(stored) : change.logoId;
+  return { ...(change.weights ?? parseWeights(stored) ?? {}), links: change.links ?? linksOf(stored), ...(logoId ? { logoId } : {}) };
 }
 
 export async function createProject(ctx: SdCtx, body: Record<string, unknown>): Promise<ProjectDTO> {
@@ -320,9 +339,6 @@ function rulesOf(p: ProjectRow): ProjectRules {
   const d = toProjectDTO(p);
   return { targets: buildTargets(d), weights: d.weights, links: d.links };
 }
-
-/** Rows saved before the links were resolved: every one points at google.com/goto and names no real page. */
-const GOTO_ROWS = { domain: "google.com", url: { contains: "google.com/goto?" } };
 
 async function loadPosts(
   orgId: string,
@@ -469,7 +485,7 @@ export async function loadPostsForExport(orgId: string, id: string, scope: strin
   return loadPosts(orgId, id, rulesOf(project), only);
 }
 
-export async function updatePosts(ctx: SdCtx, id: string, body: Record<string, unknown>): Promise<{ updated: number }> {
+export async function updatePosts(ctx: SdCtx, id: string, body: Record<string, unknown>): Promise<{ updated: number; skipped: number }> {
   await requireProject(ctx.orgId, id);
   const ids = body.ids;
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > MAX_POST_IDS || ids.some((x) => typeof x !== "string" || !x)) {
@@ -496,6 +512,22 @@ export async function updatePosts(ctx: SdCtx, id: string, body: Record<string, u
   const hasData = Object.keys(data).length > 0;
   if (!hasData && selected === undefined) throw new SdError("ไม่มีข้อมูลที่จะแก้ไข", 400);
 
+  // Ready = the team chose this text, so the chosen text is stored with it. A post without any text is left alone.
+  let skipped = 0;
+  if (data.workStatus === "ready") {
+    const rows = await prisma.sdPost.findMany({ where: { ...where, answerable: true }, select: { id: true, reply: true, finalReply: true } });
+    const chosen = rows
+      .map((r) => ({ id: r.id, text: ("finalReply" in data ? data.finalReply : r.finalReply)?.trim() || suggestedOf(parseAdvice(r.reply)) }))
+      .filter((r): r is { id: string; text: string } => !!r.text);
+    if (!chosen.length) throw new SdError("ยังไม่มีข้อความตอบให้เลือก กดแนะนำคำตอบ หรือพิมพ์ข้อความเองก่อน", 400, "no_reply");
+    skipped = ids.length - chosen.length;
+    await prisma.$transaction([
+      ...chosen.map((c) => prisma.sdPost.updateMany({ where: { ...where, id: c.id }, data: { ...data, finalReply: c.text } })),
+      ...(selected === undefined ? [] : [prisma.sdPost.updateMany({ where: selected ? { ...where, answerable: true } : where, data: { selected } })]),
+    ]);
+    return { updated: chosen.length, skipped };
+  }
+
   const ops = [];
   if (hasData) ops.push(prisma.sdPost.updateMany({ where, data }));
   // Only a post that can be answered may be ticked; un-ticking is always allowed.
@@ -503,7 +535,11 @@ export async function updatePosts(ctx: SdCtx, id: string, body: Record<string, u
     ops.push(prisma.sdPost.updateMany({ where: selected ? { ...where, answerable: true } : where, data: { selected } }));
   }
   const results = await prisma.$transaction(ops);
-  return { updated: results[0].count };
+  // Clearing the text of a post that was ready takes the choice back.
+  if ("finalReply" in data && !data.finalReply && data.workStatus === undefined) {
+    await prisma.sdPost.updateMany({ where: { ...where, workStatus: "ready" }, data: { workStatus: "todo" } });
+  }
+  return { updated: results[0].count, skipped };
 }
 
 // ─── searches ────────────────────────────────────────────────────────────────

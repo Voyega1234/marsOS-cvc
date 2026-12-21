@@ -4,6 +4,7 @@ import {
   boardColumns,
   filterPosts,
   initials,
+  moveTo,
   nextBatch,
   reasonFor,
   replyText,
@@ -131,11 +132,25 @@ test("stageOf puts a post in its board column", () => {
   assert.equal(stageOf(post({ id: "a", answerable: false })), null);
   assert.equal(stageOf(post({ id: "a", workStatus: "skip" })), null);
   assert.equal(stageOf(post({ id: "a", workStatus: "done", suggestedReply: "x" })), "done");
-  assert.equal(stageOf(post({ id: "a", suggestedReply: "x" })), "ready");
-  assert.equal(stageOf(post({ id: "a", finalReply: " y " })), "ready");
+  assert.equal(stageOf(post({ id: "a", suggestedReply: "x" })), "choose");
+  assert.equal(stageOf(post({ id: "a", finalReply: " y " })), "choose");
+  assert.equal(stageOf(post({ id: "a", workStatus: "ready", finalReply: "y" })), "ready");
   assert.equal(stageOf(post({ id: "a", commentReadAt: "2026-01-01" })), "reply");
   assert.equal(stageOf(post({ id: "a", platform: "x" })), "reply");
   assert.equal(stageOf(post({ id: "a" })), "found");
+});
+
+test("moveTo: the hand moves only the team's own status", () => {
+  const written = { id: "a", suggestedReply: "x", commentReadAt: "2026-01-01" };
+  assert.deepEqual(moveTo(post(written), "ready"), { workStatus: "ready" });
+  assert.deepEqual(moveTo(post(written), "done"), { workStatus: "done" });
+  assert.deepEqual(moveTo(post({ ...written, workStatus: "ready", finalReply: "x" }), "choose"), { workStatus: "todo" });
+  assert.deepEqual(moveTo(post({ ...written, workStatus: "done" }), "found"), { workStatus: "todo" });
+  assert.deepEqual(moveTo(post({ id: "a", workStatus: "done" }), "found"), { workStatus: "todo" });
+  assert.ok("error" in moveTo(post({ id: "a" }), "ready"));
+  assert.ok("error" in moveTo(post({ id: "a" }), "reply"));
+  assert.ok("error" in moveTo(post(written), "found"));
+  assert.ok("error" in moveTo(post(written), "reply"));
 });
 
 test("boardColumns sorts by score then rank and keeps the input", () => {

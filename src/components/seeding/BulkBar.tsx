@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { X } from "lucide-react";
+import { CheckCircle2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { WORK_STATUSES, WORK_STATUS_LABEL, type PostDTO, type WorkStatus } from "@/lib/seeding/types";
 import AiJobDialog from "./AiJobDialog";
 import ReadCommentsDialog from "./ReadCommentsDialog";
-import type { CommentRequest } from "./usePaidJobs";
+import { replyText } from "./filters";
+import type { CommentRequest, ImageRequest } from "./usePaidJobs";
 
 /**
  * Acts on the ticked posts. The buttons that cost money (read comments, replies, pictures) only open a dialog that
@@ -23,12 +24,13 @@ export default function BulkBar({ posts, apifyReady, aiReady, onAssignee, onStat
   onClear: () => void;
   onReadComments: (groups: CommentRequest[], perPost: number, reread: boolean) => void;
   onReplies: (ids: string[]) => void;
-  onImages: (ids: string[]) => void;
+  onImages: (ids: string[], image: ImageRequest) => void;
 }) {
   const [name, setName] = useState("");
   const [dialog, setDialog] = useState<"comments" | "reply" | "image" | null>(null);
   const count = posts.length;
   if (count === 0) return null;
+  const canChoose = posts.some((p) => p.answerable && p.workStatus !== "ready" && p.workStatus !== "done" && replyText(p).trim());
   const aiTitle = aiReady ? undefined : "ยังไม่ได้ตั้งค่า OPENROUTER_API_KEY";
   return (
     <>
@@ -61,6 +63,17 @@ export default function BulkBar({ posts, apifyReady, aiReady, onAssignee, onStat
         <Button type="button" size="sm" variant="outline" onClick={() => setDialog("comments")}>อ่าน comment</Button>
         <Button type="button" size="sm" variant="outline" disabled={!aiReady} title={aiTitle} onClick={() => setDialog("reply")}>แนะนำคำตอบ</Button>
         <Button type="button" size="sm" variant="outline" disabled={!aiReady} title={aiTitle} onClick={() => setDialog("image")}>สร้างรูป</Button>
+        <Button
+          type="button"
+          size="sm"
+          className="bg-emerald-700 text-white hover:bg-emerald-800"
+          disabled={!canChoose}
+          title={canChoose ? "ใช้ข้อความและรูปที่มีอยู่ของโพสต์ที่ติ๊กไว้" : "โพสต์ที่ติ๊กยังไม่มีข้อความตอบให้เลือก หรือเลือกไปแล้ว"}
+          onClick={() => onStatus("ready")}
+        >
+          <CheckCircle2 className="mr-1.5 h-4 w-4" />
+          เลือกใช้ พร้อมตอบ
+        </Button>
       </div>
       <Button type="button" size="sm" variant="ghost" className="ml-auto" onClick={onClear}>
         <X className="mr-1.5 h-4 w-4" />

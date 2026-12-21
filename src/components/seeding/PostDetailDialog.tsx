@@ -1,35 +1,34 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Copy, ExternalLink, Loader2 } from "lucide-react";
+import { CheckCircle2, Copy, ExternalLink, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { Chip, Segmented } from "@/components/ds";
+import { Chip } from "@/components/ds";
 import { cn } from "@/lib/utils";
 import {
-  COMMENTS_PER_POST,
-  DEFAULT_COMMENTS_PER_POST,
+  DEFAULT_IMAGE_STYLE,
   IMAGE_EST_USD,
   MAX_FINAL_REPLY,
   MAX_IMAGE_IDEA,
   PLATFORM_LABEL,
   REPLY_EST_USD,
   REPLY_TONE_LABEL,
-  SEEDING_SIGNAL_LABEL,
-  canReadComments,
-  commentQuoteUsd,
   type CommentDTO,
-  type MentionEntry,
-  type MentionSummary,
+  type ImageStyle,
   type PostDetail,
   type PostDTO,
   type ReplyAdvice,
 } from "@/lib/seeding/types";
 import { copyReplyAndOpen } from "./copyReply";
 import { bestRank, isSafeHttpUrl, replyText } from "./filters";
-import { ConfirmDialog, Field, LoadError, LoadingBlock, SD_API, api, errMsg, fmtDateTime, thb, useApiData } from "./shared";
+import { ConfirmDialog, Field, LoadError, LoadingBlock, SD_API, api, errMsg, thb, useApiData } from "./shared";
+import ImageDrawing from "./ImageDrawing";
+import ImageStylePicker from "./ImageStylePicker";
+import MentionBlock from "./MentionBlock";
+import ReadCommentsBox from "./ReadCommentsBox";
 import type { PaidJobs } from "./usePaidJobs";
 
 const MAX_COMMENTS_SHOWN = 100;
@@ -41,38 +40,6 @@ async function copyText(text: string): Promise<void> {
   } catch {
     toast.error("คัดลอกไม่สำเร็จ ลองเลือกข้อความแล้วคัดลอกเอง");
   }
-}
-
-function MentionRow({ m, own }: { m: MentionEntry; own?: boolean }) {
-  return (
-    <li className="rounded-xl border border-gray-200 bg-white/70 p-2.5 text-sm">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-medium text-brand-navy">{m.name}</span>
-        {own ? <Chip tone="ok">แบรนด์เรา</Chip> : null}
-        {m.inPost ? <Chip tone="muted">อยู่ในโพสต์</Chip> : null}
-        <span className="text-xs tabular-nums text-gray-600">{m.count} comment จาก {m.people} คน</span>
-        {m.signals.map((s) => <Chip key={s} tone="warn">{SEEDING_SIGNAL_LABEL[s]}</Chip>)}
-      </div>
-      {m.sample ? <p className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-600">&ldquo;{m.sample}&rdquo;</p> : null}
-    </li>
-  );
-}
-
-function MentionBlock({ mentions, read }: { mentions: MentionSummary; read: boolean }) {
-  const empty = mentions.competitors.length === 0 && !mentions.own;
-  return (
-    <section>
-      <h3 className="mb-1.5 text-sm font-semibold text-brand-navy">ใครถูกพูดถึง</h3>
-      {empty ? (
-        <p className="text-xs text-gray-500">{read ? "ไม่พบชื่อแบรนด์หรือคู่แข่งใน comment" : "ยังไม่ได้อ่าน comment ตรวจจากหัวข้อและคำอธิบายแล้วไม่พบชื่อ"}</p>
-      ) : (
-        <ul className="grid grid-cols-1 gap-1.5">
-          {mentions.own ? <MentionRow m={mentions.own} own /> : null}
-          {mentions.competitors.map((m) => <MentionRow key={m.name} m={m} />)}
-        </ul>
-      )}
-    </section>
-  );
 }
 
 function CommentList({ comments }: { comments: CommentDTO[] }) {
@@ -182,12 +149,14 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
     void reload();
   }, [trigger, reload]);
 
-  const [perPost, setPerPost] = useState<number>(DEFAULT_COMMENTS_PER_POST);
   // null = not editing, show what the server has. A reload never overwrites a draft.
   const [draft, setDraft] = useState<string | null>(null);
   const [idea, setIdea] = useState<string | null>(null);
+  const [imageStyle, setImageStyle] = useState<ImageStyle>(DEFAULT_IMAGE_STYLE);
+  const [imageText, setImageText] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [confirmNoImage, setConfirmNoImage] = useState(false);
 
   const saved = data?.post.finalReply ?? p?.finalReply ?? "";
   const finalText = draft ?? saved;
@@ -195,20 +164,39 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
   const reply = data?.reply ?? null;
   const ideaText = idea ?? reply?.imageIdea ?? "";
 
-  async function save(text: string) {
+  async function send(patch: { finalReply?: string; workStatus?: "todo" | "ready" }, done: string) {
     if (saving) return;
     setSaving(true);
     try {
-      await api(`${SD_API}/projects/${projectId}/posts`, { method: "PATCH", json: { ids: [postId], finalReply: text } });
+      await api(`${SD_API}/projects/${projectId}/posts`, { method: "PATCH", json: { ids: [postId], ...patch } });
       await reload();
       // Anything typed while the save was running stays as a draft.
-      setDraft((cur) => (cur === null || cur === text ? null : cur));
+      const text = patch.finalReply;
+      if (text !== undefined) setDraft((cur) => (cur === null || cur === text ? null : cur));
       onChanged();
-      toast.success(text.trim() ? "บันทึกข้อความที่จะใช้ตอบแล้ว" : "ล้างข้อความแล้ว");
+      toast.success(done);
     } catch (e) {
       toast.error(`บันทึกไม่สำเร็จ ${errMsg(e)}`);
     } finally {
       setSaving(false);
+    }
+  }
+
+  const save = (text: string) => send({ finalReply: text }, text.trim() ? "บันทึกข้อความที่จะใช้ตอบแล้ว" : "ล้างข้อความแล้ว");
+
+  async function dropImage() {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await api(`${SD_API}/posts/${postId}/image`, { method: "DELETE" });
+      await reload();
+      onChanged();
+      toast.success("เอารูปออกแล้ว");
+    } catch (e) {
+      toast.error(`เอารูปออกไม่สำเร็จ ${errMsg(e)}`);
+    } finally {
+      setSaving(false);
+      setConfirmNoImage(false);
     }
   }
 
@@ -219,14 +207,13 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
 
   const link = p ? isSafeHttpUrl(p.url) : false;
   const best = p ? bestRank(p) : null;
-  const readable = p ? canReadComments(p.platform) : false;
-  const needsApify = !!p && p.platform !== "pantip" && !apifyReady;
-  const busyC = !!p && (jobs.busyComments.has(p.id) || p.commentStatus === "running");
   const busyR = !!p && (jobs.busyReplies.has(p.id) || p.replyStatus === "running");
   const busyI = !!p && (jobs.busyImages.has(p.id) || p.imageStatus === "running");
-  const quote = p && p.platform !== "pantip" && canReadComments(p.platform) ? commentQuoteUsd(p.platform, 1, perPost) : 0;
   const aiTitle = aiReady ? undefined : "ยังไม่ได้ตั้งค่า OPENROUTER_API_KEY";
   const imageNoSource = !reply && !ideaText.trim();
+  const isReady = p?.workStatus === "ready";
+  const isDone = p?.workStatus === "done";
+  const chosenText = finalText.trim() ? finalText : p ? replyText(p) : "";
 
   return (
     <>
@@ -252,6 +239,8 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                 <section className="grid grid-cols-1 gap-1.5 text-sm">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Chip tone="info">{PLATFORM_LABEL[p.platform]}</Chip>
+                    {isReady ? <Chip tone="ok" dot>พร้อมตอบ</Chip> : null}
+                    {isDone ? <Chip tone="muted" dot>ตอบแล้ว</Chip> : null}
                     <span className="text-xs text-gray-600">คะแนน {p.scoreProvisional ? "~" : ""}{p.score}{p.scoreProvisional ? " (เบื้องต้น ยังไม่ได้อ่าน comment)" : ""}</span>
                     {best != null ? <span className="text-xs text-gray-600">อันดับดีสุด {best}</span> : null}
                   </div>
@@ -268,38 +257,7 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                   ) : null}
                 </section>
 
-                <section className="grid grid-cols-1 gap-2 rounded-xl border border-gray-200 bg-white/70 p-3">
-                  {readable ? (
-                    <>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Segmented<string>
-                          ariaLabel="จำนวน comment ที่จะอ่าน"
-                          size="sm"
-                          value={String(perPost)}
-                          onChange={(v) => setPerPost(Number(v))}
-                          options={COMMENTS_PER_POST.map((n) => ({ value: String(n), label: String(n) }))}
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={busyC || needsApify}
-                          title={needsApify ? "ยังไม่ได้ตั้งค่า APIFY_TOKEN" : undefined}
-                          onClick={() => jobs.readComments([{ platform: p.platform, ids: [p.id] }], perPost, !!p.commentReadAt)}
-                        >
-                          {busyC ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
-                          {p.commentReadAt ? "อ่านใหม่" : "อ่าน comment"}
-                        </Button>
-                      </div>
-                      <p className="text-xs text-gray-500">
-                        ราคา {quote <= 0 ? "ฟรี" : `ไม่เกิน ${thb(quote)}`} (ราคาสูงสุด คิดเงินตามจำนวน comment ที่ได้จริง)
-                        {p.commentReadAt ? ` · อ่านล่าสุด ${fmtDateTime(p.commentReadAt)} ได้ ${p.commentReadCount} comment${p.commentTotal != null ? ` จาก ${p.commentTotal}` : ""}` : ""}
-                      </p>
-                      {p.commentStatus === "failed" ? <p className="text-xs text-red-600">อ่านไม่ได้ {p.commentError ?? ""}</p> : null}
-                    </>
-                  ) : (
-                    <p className="text-xs text-gray-500">ยังอ่าน comment ของแพลตฟอร์มนี้ไม่ได้</p>
-                  )}
-                </section>
+                <ReadCommentsBox post={p} apifyReady={apifyReady} jobs={jobs} />
 
                 <MentionBlock mentions={data?.post.mentions ?? p.mentions} read={!!p.commentReadAt} />
                 {data ? <CommentList comments={data.comments} /> : loading ? <LoadingBlock /> : null}
@@ -327,7 +285,7 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                   <Field
                     label="ข้อความที่จะใช้ตอบ"
                     htmlFor="sd-final-reply"
-                    hint={finalText.trim() ? `${finalText.length}/${MAX_FINAL_REPLY}` : "ถ้าเว้นว่าง ไฟล์ส่งออกจะใช้ข้อความที่แนะนำ"}
+                    hint={finalText.trim() ? `${finalText.length}/${MAX_FINAL_REPLY}` : "ถ้าเว้นว่าง ตอนกดเลือกใช้จะเอาข้อความที่แนะนำ"}
                   >
                     <Textarea
                       id="sd-final-reply"
@@ -363,7 +321,8 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
 
                 <section className="grid grid-cols-1 gap-2">
                   <h3 className="text-sm font-semibold text-brand-navy">รูปประกอบ</h3>
-                  <Field label="อยากได้รูปแบบไหน" htmlFor="sd-image-idea" hint={`${ideaText.length}/${MAX_IMAGE_IDEA}`}>
+                  <ImageStylePicker idPrefix="sd-image" style={imageStyle} onStyle={setImageStyle} text={imageText} onText={setImageText} />
+                  <Field label="ในรูปมีอะไร" htmlFor="sd-image-idea" hint={`${ideaText.length}/${MAX_IMAGE_IDEA}`}>
                     <Textarea id="sd-image-idea" rows={3} value={ideaText} maxLength={MAX_IMAGE_IDEA} onChange={(e) => setIdea(e.target.value)} />
                   </Field>
                   <div className="flex flex-wrap items-center gap-2">
@@ -371,8 +330,8 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                       type="button"
                       size="sm"
                       disabled={!aiReady || busyI || imageNoSource}
-                      title={!aiReady ? aiTitle : imageNoSource ? "แนะนำคำตอบก่อน หรือพิมพ์รูปแบบที่ต้องการ" : undefined}
-                      onClick={() => jobs.drawImages([p.id], ideaText.trim() || undefined)}
+                      title={!aiReady ? aiTitle : imageNoSource ? "แนะนำคำตอบก่อน หรือพิมพ์ว่าในรูปมีอะไร" : undefined}
+                      onClick={() => jobs.drawImages([p.id], { idea: ideaText.trim() || undefined, style: imageStyle, text: imageText.trim() || undefined })}
                     >
                       {busyI ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
                       {p.imageId ? "สร้างใหม่" : "สร้างรูป"}
@@ -380,16 +339,63 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                     <span className="text-xs text-gray-500">ราคาประมาณ {thb(IMAGE_EST_USD)}</span>
                   </div>
                   {p.imageStatus === "failed" ? <p className="text-xs text-red-600">สร้างรูปไม่สำเร็จ {p.imageError ?? ""}</p> : null}
+                  {busyI && !p.imageId ? <ImageDrawing className="aspect-square w-full max-w-72 rounded-xl" /> : null}
                   {p.imageId ? (
                     <div className="grid justify-items-start gap-1.5">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={`${SD_API}/images/${p.imageId}`} alt="รูปประกอบคำตอบ" className="max-h-72 rounded-xl border border-gray-200 object-contain" />
-                      <a href={`${SD_API}/images/${p.imageId}?download=1`} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>ดาวน์โหลดรูป</a>
+                      <div className="relative overflow-hidden rounded-xl border border-gray-200">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img key={p.imageId} src={`${SD_API}/images/${p.imageId}`} alt="รูปประกอบคำตอบ" className="max-h-72 object-contain duration-700 animate-in fade-in-0 zoom-in-95" />
+                        {busyI ? <ImageDrawing over className="absolute inset-0" /> : null}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <a href={`${SD_API}/images/${p.imageId}?download=1`} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>ดาวน์โหลดรูป</a>
+                        <Button type="button" size="sm" variant="outline" disabled={saving || busyI} onClick={() => setConfirmNoImage(true)}>ไม่ใช้รูปนี้</Button>
+                      </div>
                     </div>
                   ) : null}
                   <p className="text-xs text-gray-500">รูปนี้ AI สร้างขึ้นเพื่อประกอบคำอธิบาย ไม่ใช่รูปรีวิวจากผู้ใช้จริง อย่าเขียนว่าเป็นรูปจากการใช้จริง</p>
                 </section>
               </div>
+            </div>
+          ) : null}
+
+          {p?.answerable ? (
+            <div
+              className={cn(
+                "sticky -bottom-6 -mx-6 -mb-6 flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-6 py-3 text-sm",
+                isReady ? "border-emerald-300 bg-emerald-50 text-emerald-900" : "border-gray-200 bg-white text-gray-700",
+              )}
+            >
+              <div className="min-w-0 flex-1 basis-64">
+                <p className="flex items-center gap-1.5 font-medium">
+                  {isReady ? <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden /> : null}
+                  {isReady ? "พร้อมตอบ ส่งให้ทีมได้เลย" : isDone ? "ตอบแล้ว" : "ยังไม่ได้เลือก"}
+                </p>
+                <p className="text-xs">
+                  {isReady || isDone
+                    ? `ข้อความ${p.imageId ? "และรูปนี้" : " (ไม่มีรูป) "}ขึ้นในไฟล์ส่งออกแล้ว`
+                    : chosenText.trim()
+                      ? `จะใช้ข้อความในช่อง${finalText.trim() ? "ข้อความที่จะใช้ตอบ" : "ที่แนะนำ"} ${p.imageId ? "พร้อมรูปนี้" : "โดยไม่มีรูป"} ไฟล์ส่งออกจะว่างไว้จนกว่าจะกดเลือก`
+                      : "ยังไม่มีข้อความตอบ กดแนะนำคำตอบ หรือพิมพ์เองก่อน"}
+                </p>
+              </div>
+              {isReady ? (
+                <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => void send({ workStatus: "todo" }, "ยกเลิกการเลือกแล้ว")}>ยกเลิกการเลือก</Button>
+              ) : isDone ? (
+                <Button type="button" size="sm" variant="outline" disabled={saving || !chosenText.trim()} onClick={() => void send({ workStatus: "ready" }, "ย้ายกลับมาพร้อมตอบแล้ว")}>ย้ายกลับมาพร้อมตอบ</Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="bg-emerald-700 text-white hover:bg-emerald-800"
+                  disabled={saving || busyI || !chosenText.trim()}
+                  title={busyI ? "รอรูปสร้างเสร็จก่อน" : undefined}
+                  onClick={() => void send({ finalReply: chosenText, workStatus: "ready" }, "เลือกแล้ว โพสต์นี้พร้อมส่งให้ทีมไปตอบ")}
+                >
+                  {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />}
+                  เลือกใช้ พร้อมตอบ
+                </Button>
+              )}
             </div>
           ) : null}
         </DialogContent>
@@ -401,6 +407,14 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
         description="ข้อความที่จะใช้ตอบยังไม่ได้บันทึก ถ้าปิดตอนนี้ข้อความที่แก้จะหายไป"
         confirmLabel="ปิดโดยไม่บันทึก"
         onConfirm={() => { setConfirmClose(false); onClose(); }}
+      />
+      <ConfirmDialog
+        open={confirmNoImage}
+        onOpenChange={setConfirmNoImage}
+        title="ไม่ใช้รูปนี้"
+        description="รูปจะถูกลบออกจากโพสต์นี้ ถ้าอยากได้รูปอีกต้องกดสร้างใหม่ ซึ่งมีค่าใช้จ่าย"
+        confirmLabel="ลบรูป"
+        onConfirm={() => void dropImage()}
       />
     </>
   );

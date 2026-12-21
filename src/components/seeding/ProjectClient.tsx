@@ -8,6 +8,7 @@ import KeywordForm from "./KeywordForm";
 import KeywordList from "./KeywordList";
 import PostsPanel from "./PostsPanel";
 import type { PostPatch } from "./PostRow";
+import { replyText } from "./filters";
 import ProjectHeader from "./ProjectHeader";
 import { usePaidJobs } from "./usePaidJobs";
 import { SD_API, LoadError, LoadingBlock, StorageMissingNotice, api, errMsg, useApiData } from "./shared";
@@ -93,8 +94,17 @@ export default function ProjectClient({ id }: { id: string }) {
     if (data && pending.current === 0) setPosts(data.posts);
   }, [data]);
 
-  const onPatch = useCallback((ids: string[], patch: PostPatch) => {
-    if (ids.length === 0) return;
+  const onPatch = useCallback((allIds: string[], patch: PostPatch) => {
+    if (allIds.length === 0) return;
+    // "ready" means the text is chosen, so a post without any text cannot become ready.
+    const choosing = patch.workStatus === "ready";
+    const textOf = new Map(choosing ? postsRef.current.map((p) => [p.id, replyText(p).trim()] as const) : []);
+    const ids = choosing ? allIds.filter((pid) => textOf.get(pid)) : allIds;
+    if (ids.length === 0) {
+      toast.error("ยังไม่มีข้อความตอบ กดแนะนำคำตอบ หรือพิมพ์ข้อความเองก่อน");
+      return;
+    }
+    if (ids.length < allIds.length) toast.info(`${allIds.length - ids.length} โพสต์ยังไม่มีข้อความตอบ จึงยังไม่เปลี่ยนเป็นพร้อมตอบ`);
     const idSet = new Set(ids);
     const before = new Map<string, PostDTO>();
     setPosts((cur) => cur.map((p) => {
@@ -106,6 +116,7 @@ export default function ProjectClient({ id }: { id: string }) {
         ...p,
         ...(patch.selected !== undefined ? { selected: patch.selected } : {}),
         ...(patch.workStatus !== undefined ? { workStatus: patch.workStatus } : {}),
+        ...(choosing && !p.finalReply?.trim() ? { finalReply: textOf.get(p.id) } : {}),
         ...(patch.assignee !== undefined ? { assignee: patch.assignee || null } : {}),
         ...(patch.note !== undefined ? { note: patch.note || null } : {}),
       };

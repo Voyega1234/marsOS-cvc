@@ -251,20 +251,46 @@ export function planImage(posts: PostDTO[], overwrite: boolean): AiPlan {
   return plan;
 }
 
-export type Stage = "found" | "reply" | "ready" | "done";
+export const STAGES = ["found", "reply", "choose", "ready", "done"] as const;
+export type Stage = (typeof STAGES)[number];
+export const STAGE_LABEL: Record<Stage, string> = {
+  found: "เจอแล้ว รออ่าน comment",
+  reply: "รอคำตอบแนะนำ",
+  choose: "รอทีมเลือก",
+  ready: "พร้อมตอบ",
+  done: "ตอบแล้ว",
+};
 
 /** The board column a post belongs to. Null = not on the board (cannot be answered, or skipped). */
 export function stageOf(p: PostDTO): Stage | null {
   if (!p.answerable || p.workStatus === "skip") return null;
   if (p.workStatus === "done") return "done";
-  if (hasReply(p) || p.finalReply?.trim()) return "ready";
+  if (p.workStatus === "ready") return "ready";
+  if (hasReply(p) || p.finalReply?.trim()) return "choose";
   if (p.commentReadAt || !canReadComments(p.platform)) return "reply";
   return "found";
 }
 
+export type MoveResult = { workStatus: "todo" | "ready" | "done" } | { error: string };
+
+/**
+ * What dropping a post on a column does. Only the team's own status can be moved by hand:
+ * the first three columns say what has been read and written, so a card goes back to the one it belongs to.
+ */
+export function moveTo(p: PostDTO, to: Stage): MoveResult {
+  if (to === "done") return { workStatus: "done" };
+  if (to === "ready") return replyText(p).trim() ? { workStatus: "ready" } : { error: "ยังไม่มีข้อความตอบ กดแนะนำคำตอบ หรือพิมพ์ข้อความเองก่อน" };
+  const natural = stageOf({ ...p, workStatus: "todo" });
+  if (natural === to) return { workStatus: "todo" };
+  if (p.workStatus === "ready" || p.workStatus === "done") return { workStatus: "todo" };
+  if (to === "found") return { error: "โพสต์นี้ผ่านขั้นอ่าน comment แล้ว" };
+  if (to === "reply") return { error: natural === "found" ? "ต้องอ่าน comment ของโพสต์นี้ก่อน" : "โพสต์นี้มีคำตอบแนะนำแล้ว" };
+  return { error: "ยังไม่มีข้อความตอบให้เลือก กดแนะนำคำตอบก่อน" };
+}
+
 /** Posts per board column, best score first, then best Google rank. The input is not changed. */
 export function boardColumns(posts: PostDTO[]): Record<Stage, PostDTO[]> {
-  const out: Record<Stage, PostDTO[]> = { found: [], reply: [], ready: [], done: [] };
+  const out: Record<Stage, PostDTO[]> = { found: [], reply: [], choose: [], ready: [], done: [] };
   for (const p of posts) {
     const s = stageOf(p);
     if (s) out[s].push(p);
@@ -337,6 +363,7 @@ export type VerdictTone = "ok" | "info" | "warn" | "muted";
 export function verdict(p: PostDTO): { label: string; tone: VerdictTone } {
   if (!p.answerable) return { label: "ตอบไม่ได้", tone: "muted" };
   if (p.workStatus === "done") return { label: "ตอบแล้ว", tone: "muted" };
+  if (p.workStatus === "ready") return { label: "พร้อมตอบ", tone: "ok" };
   if (p.workStatus === "skip") return { label: "ข้าม", tone: "muted" };
   if (p.scoreProvisional && canReadComments(p.platform)) return { label: "อ่าน comment ก่อน", tone: "warn" };
   if (p.score >= 60) return { label: "ควรไปตอบก่อน", tone: "ok" };

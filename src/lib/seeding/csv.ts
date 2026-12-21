@@ -33,6 +33,14 @@ function quote(v: string): string {
   return '"' + v.replace(/"/g, '""') + '"';
 }
 
+/** Where the status sits in a row, for the green rows of the Google Sheet copy. */
+export const STATUS_CELL = 12;
+
+/** Only a post the team chose (or already answered) may carry its reply, picture and our link out of the app. */
+export function isChosen(p: PostDTO): boolean {
+  return p.workStatus === "ready" || p.workStatus === "done";
+}
+
 /** Header first, then one row per post. Every cell that carries outside or user text is already guarded. */
 export function exportRows(posts: PostDTO[], origin: string): string[][] {
   const rows: string[][] = [HEADER];
@@ -50,7 +58,8 @@ export function exportRows(posts: PostDTO[], origin: string): string[][] {
       .filter((c) => c.signals.length > 0)
       .map((c) => `${c.name}: ${c.signals.map((s) => SEEDING_SIGNAL_LABEL[s] ?? s).join(", ")}`)
       .join(" | ");
-    const reply = p.finalReply && p.finalReply.trim() ? p.finalReply : (p.suggestedReply ?? "");
+    const chosen = isChosen(p);
+    const reply = !chosen ? "" : p.finalReply && p.finalReply.trim() ? p.finalReply : (p.suggestedReply ?? "");
     rows.push([
       score,
       best === null ? "" : String(best),
@@ -62,11 +71,11 @@ export function exportRows(posts: PostDTO[], origin: string): string[][] {
       guardCell(competitors),
       guardCell(seeding),
       guardCell(reply),
-      p.imageId ? guardCell(`${origin}/api/seeding/images/${p.imageId}`) : "",
+      chosen && p.imageId ? guardCell(`${origin}/api/seeding/images/${p.imageId}`) : "",
       guardCell(p.assignee ?? ""),
       WORK_STATUS_LABEL[p.workStatus] ?? p.workStatus,
       guardCell(p.note ?? ""),
-      guardCell(p.replyLink ?? ""),
+      guardCell(chosen ? (p.replyLink ?? "") : ""),
     ]);
   }
   return rows;

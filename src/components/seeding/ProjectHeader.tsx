@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ds";
 import type { ProjectDTO } from "@/lib/seeding/types";
 import ProjectDialog from "./ProjectDialog";
+import ProjectLogo from "./ProjectLogo";
 import { SD_API, BackLink, ConfirmDialog, api, errMsg } from "./shared";
 
 export default function ProjectHeader({ project, onSaved }: { project: ProjectDTO; onSaved: () => void }) {
@@ -35,7 +36,12 @@ export default function ProjectHeader({ project, onSaved }: { project: ProjectDT
       <BackLink href="/seeding">กลับไปโปรเจกต์ทั้งหมด</BackLink>
       <PageHeader
         eyebrow="Seeding"
-        title={project.name}
+        title={
+          <span className="flex min-w-0 items-center gap-3">
+            <ProjectLogo name={project.name} logoId={project.logoId} className="h-12 w-12" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">{project.name}</span>
+          </span>
+        }
         subtitle={
           <>
             {project.brandName ? `แบรนด์ ${project.brandName}` : "ยังไม่ระบุแบรนด์"}

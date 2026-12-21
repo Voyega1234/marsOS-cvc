@@ -7,9 +7,12 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip, EmptyState, Panel, SearchPill, Segmented } from "@/components/ds";
 import { cn } from "@/lib/utils";
 import { rowsToHtmlTable, rowsToTsv } from "@/lib/seeding/sheet";
-import { PLATFORMS, PLATFORM_LABEL, type Platform, type PostDTO, type ProjectDTO, type SearchDTO, type WorkStatus } from "@/lib/seeding/types";
+import { STATUS_CELL } from "@/lib/seeding/csv";
+import { PLATFORMS, PLATFORM_LABEL, WORK_STATUS_LABEL, type Platform, type PostDTO, type ProjectDTO, type SearchDTO, type WorkStatus } from "@/lib/seeding/types";
 import BulkBar from "./BulkBar";
-import { filterPosts, platformCounts, viewCounts, type PostView } from "./filters";
+import CommentsViewer from "./CommentsViewer";
+import { boardColumns, filterPosts, platformCounts, viewCounts, type PostView } from "./filters";
+import HScroll from "./HScroll";
 import PostBoard from "./PostBoard";
 import PostDetailDialog from "./PostDetailDialog";
 import ProjectDialog from "./ProjectDialog";
@@ -19,6 +22,27 @@ import type { PaidJobs } from "./usePaidJobs";
 
 /** Rows drawn at once. A project can hold several hundred posts; the rest is one click away. */
 const PAGE = 100;
+
+/** Columns of the summary table. Fixed widths: with less room the table scrolls sideways and nothing is squeezed. */
+const COLUMNS: { label: string; width: string; align?: string }[] = [
+  { label: "คะแนน", width: "w-[4.5rem]", align: "text-right" },
+  { label: "แนะนำ", width: "w-[14rem]" },
+  { label: "อันดับ", width: "w-[4rem]", align: "text-center" },
+  { label: "ประเภท", width: "w-[7rem]" },
+  { label: "หัวข้อ", width: "w-[19rem]" },
+  { label: "Keyword", width: "w-[11rem]" },
+  { label: "comment", width: "w-[8rem]", align: "text-center" },
+  { label: "คู่แข่ง", width: "w-[12rem]" },
+  { label: "คำตอบ/รูป", width: "w-[9.5rem]" },
+  { label: "ผู้รับผิดชอบ", width: "w-[9.5rem]" },
+  { label: "สถานะ", width: "w-[9rem]" },
+  { label: "หมายเหตุ", width: "w-[12rem]" },
+];
+
+/** The table a Google Sheet pastes: rows the team chose come in green, like on this page. */
+function greenTable(rows: string[][]): string {
+  return rowsToHtmlTable(rows, (row, i) => i > 0 && row[STATUS_CELL] === WORK_STATUS_LABEL.ready);
+}
 
 const EXPORTS = [
   { scope: "selected", label: "ที่ติ๊กแล้ว" },
@@ -45,7 +69,10 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
   const [detailId, setDetailId] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
-  const openDetail = useCallback((id: string) => setDetailId(id), []);
+  const [comments, setComments] = useState<{ id: string; from: "board" | "table" } | null>(null);
+  const openDetail = useCallback((id: string) => { setComments(null); setDetailId(id); }, []);
+  const boardComments = useCallback((id: string) => setComments({ id, from: "board" }), []);
+  const tableComments = useCallback((id: string) => setComments({ id, from: "table" }), []);
 
   // A keyword that was deleted must not leave the list empty with no way to see why.
   const keywords = useMemo(() => Array.from(new Set(searches.filter((s) => s.status === "done").map((s) => s.keyword))), [searches]);
@@ -63,6 +90,16 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
   const skipped = useMemo(() => boardPosts.filter((p) => p.workStatus === "skip").length, [boardPosts]);
   const totals = useMemo(() => viewCounts(posts), [posts]);
   const shown = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
+
+  // Previous / next in the comment viewer follow the list it was opened from.
+  const commentsPost = comments ? posts.find((p) => p.id === comments.id) : undefined;
+  const commentsList = useMemo(() => {
+    if (!comments) return [];
+    if (comments.from === "table") return filtered.filter((p) => p.answerable).map((p) => p.id);
+    return Object.values(boardColumns(boardPosts)).flat().map((p) => p.id);
+  }, [comments, filtered, boardPosts]);
+  const commentsAt = comments ? commentsList.indexOf(comments.id) : -1;
+  const goComments = (at: number) => setComments((c) => (c && commentsList[at] ? { ...c, id: commentsList[at] } : c));
 
   const selectedPosts = useMemo(() => posts.filter((p) => p.selected), [posts]);
   const selectedIds = useMemo(() => selectedPosts.map((p) => p.id), [selectedPosts]);
@@ -87,7 +124,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
         // Promises go into the item so Safari still sees the click that started the copy.
         await navigator.clipboard.write([
           new ClipboardItem({
-            "text/html": rowsP.then((r) => new Blob([rowsToHtmlTable(r.rows)], { type: "text/html" })),
+            "text/html": rowsP.then((r) => new Blob([greenTable(r.rows)], { type: "text/html" })),
             "text/plain": rowsP.then((r) => new Blob([rowsToTsv(r.rows)], { type: "text/plain" })),
           }),
         ]);
@@ -109,7 +146,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
 
   return (
     <div className="grid grid-cols-1 gap-4">
-      <Panel title="บอร์ดงาน Seeding" subtitle="ทำจากซ้ายไปขวา อ่าน comment แล้วขอคำตอบ จากนั้นคัดลอกไปวางในโพสต์">
+      <Panel title="บอร์ดงาน Seeding" subtitle="อ่าน comment ขอคำตอบ แล้วเลือกข้อความที่จะใช้ โพสต์ที่เลือกแล้วจะเป็นสีเขียว ลาก card ไปคอลัมน์อื่นได้ถ้ากดผิด">
         {posts.length === 0 ? (
           <EmptyState className="py-8" icon={<MessagesSquare className="h-6 w-6" />} title="ยังไม่มีโพสต์" description="ดึงอันดับของ keyword ก่อน โพสต์ที่เจอจะขึ้นที่นี่" />
         ) : (
@@ -145,7 +182,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
             {totals.answerable === 0 ? (
               <p className="py-8 text-center text-sm text-gray-500">keyword นี้ไม่เจอโพสต์ที่ตอบ comment ได้ ลองคำที่คนใช้ถามกัน เช่น เติมคำว่า รีวิว หรือ pantip</p>
             ) : (
-              <PostBoard posts={boardPosts} project={project} apifyReady={apifyReady} aiReady={aiReady} jobs={jobs} onPatch={onPatch} onOpen={openDetail} />
+              <PostBoard posts={boardPosts} project={project} apifyReady={apifyReady} aiReady={aiReady} jobs={jobs} onPatch={onPatch} onOpen={openDetail} onComments={boardComments} />
             )}
             {skipped > 0 ? <p className="mt-2 text-xs text-gray-500">ข้ามไว้ {skipped} โพสต์ ดูได้ในตารางด้านล่าง</p> : null}
           </>
@@ -155,7 +192,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
       {posts.length > 0 ? (
         <Panel
           title="สรุปโพสต์ที่แนะนำให้ไปตอบ"
-          subtitle="เรียงจากควรไปก่อน พร้อมเหตุผล"
+          subtitle="เรียงจากควรไปก่อน ข้อความตอบและลิงก์รูปจะขึ้นในไฟล์ส่งออกเฉพาะโพสต์ที่เลือกเป็นพร้อมตอบแล้ว"
           actions={
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs text-gray-500">ส่งออก</span>
@@ -195,7 +232,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
             aiReady={aiReady}
             onReadComments={jobs.readComments}
             onReplies={jobs.writeReplies}
-            onImages={(ids) => jobs.drawImages(ids)}
+            onImages={jobs.drawImages}
             onAssignee={(name) => onPatch(selectedIds, { assignee: name })}
             onStatus={(s: WorkStatus) => onPatch(selectedIds, { workStatus: s })}
             onClear={() => onPatch(selectedIds, { selected: false })}
@@ -207,9 +244,9 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
             </p>
           ) : (
             <>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[96rem] text-left">
-                  <thead>
+              <HScroll label="ตารางสรุป" className="max-h-[75vh] rounded-xl border border-gray-200">
+                <table className="w-full min-w-[124rem] table-fixed text-left">
+                  <thead className="sticky top-0 z-10 bg-white">
                     <tr className="text-xs text-gray-500">
                       <th className="w-10 px-2 py-2">
                         <input
@@ -221,18 +258,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
                           onChange={tickAllVisible}
                         />
                       </th>
-                      <th className="px-2 py-2 text-right font-medium">คะแนน</th>
-                      <th className="px-2 py-2 font-medium">แนะนำ</th>
-                      <th className="px-2 py-2 text-center font-medium">อันดับ</th>
-                      <th className="px-2 py-2 font-medium">ประเภท</th>
-                      <th className="px-2 py-2 font-medium">หัวข้อ</th>
-                      <th className="px-2 py-2 font-medium">Keyword</th>
-                      <th className="px-2 py-2 text-center font-medium">comment</th>
-                      <th className="px-2 py-2 font-medium">คู่แข่ง</th>
-                      <th className="px-2 py-2 font-medium">คำตอบ/รูป</th>
-                      <th className="px-2 py-2 font-medium">ผู้รับผิดชอบ</th>
-                      <th className="px-2 py-2 font-medium">สถานะ</th>
-                      <th className="px-2 py-2 font-medium">หมายเหตุ</th>
+                      {COLUMNS.map((c) => <th key={c.label} className={cn("px-2 py-2 font-medium", c.width, c.align)}>{c.label}</th>)}
                     </tr>
                   </thead>
                   <tbody>
@@ -242,6 +268,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
                         post={p}
                         onPatch={onPatch}
                         onOpen={openDetail}
+                        onComments={tableComments}
                         busyC={jobs.busyComments.has(p.id)}
                         busyR={jobs.busyReplies.has(p.id)}
                         busyI={jobs.busyImages.has(p.id)}
@@ -249,7 +276,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </HScroll>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
                 <span>แสดง {shown.length} จาก {filtered.length} โพสต์</span>
                 {shown.length < filtered.length ? (
@@ -272,6 +299,19 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
           jobs={jobs}
           onClose={() => setDetailId(null)}
           onChanged={onChanged}
+        />
+      ) : null}
+      {commentsPost ? (
+        <CommentsViewer
+          key={commentsPost.id}
+          post={commentsPost}
+          project={project}
+          apifyReady={apifyReady}
+          jobs={jobs}
+          onPrev={commentsAt > 0 ? () => goComments(commentsAt - 1) : undefined}
+          onNext={commentsAt >= 0 && commentsAt < commentsList.length - 1 ? () => goComments(commentsAt + 1) : undefined}
+          onOpenDetail={openDetail}
+          onClose={() => setComments(null)}
         />
       ) : null}
       {linksOpen ? <ProjectDialog open onOpenChange={setLinksOpen} project={project} onSaved={() => onChanged()} /> : null}

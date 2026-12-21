@@ -97,7 +97,7 @@ export function buildReplyPrompt(p: PromptInput): { system: string; user: string
     "- summary: in Thai, 1 to 3 sentences: what the thread is about and what people still want to know.",
     "- competitorNote: in Thai, what the listed competitors do in this thread and whether it looks like seeding. Empty text when none appears.",
     "- approach: in Thai, 1 to 3 sentences: the angle to take, whom to answer, and why the recommended tone fits this thread.",
-    "- imageIdea: in Thai, one picture that supports the reply: an illustrative photo with no text, no logo, no recognisable person, no before-and-after. Say what is in it.",
+    "- imageIdea: in Thai, one picture that supports the reply: only what is in it (subject, place, objects). Do not name a style, because the team picks photo or artwork later. No logo, no recognisable person, no before-and-after.",
     "- cautions: in Thai, 0 to 4 short points to check before posting, such as group rules, a missing fact, or a claim that needs proof.",
     p.links.length ? "- link: the number of the page you picked in <our_links>." : "",
   ].join("\n");
