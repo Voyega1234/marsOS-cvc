@@ -132,6 +132,17 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
       icon: <Radar className="size-4" />,
       link: "/brand-radar",
     },
+    // Seeding: social posts and threads that can be answered. Roles in lib/seeding/access.ts
+    ...(canUseSeeding(role)
+      ? [
+          {
+            id: "seeding",
+            title: "Seeding",
+            icon: <MessagesSquare className="size-4" />,
+            link: "/seeding",
+          },
+        ]
+      : []),
     // LINE Tracking: แสดงเฉพาะ role ที่ใช้โมดูลได้ (ดู lib/line-tracking/access.ts)
     ...(canUseLineTracking(role)
       ? [
@@ -149,17 +160,6 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
       icon: <SearchCheck className="size-4" />,
       link: "/keyword-research",
     },
-    // Seeding: social posts and threads that can be answered. Roles in lib/seeding/access.ts
-    ...(canUseSeeding(role)
-      ? [
-          {
-            id: "seeding",
-            title: "Seeding",
-            icon: <MessagesSquare className="size-4" />,
-            link: "/seeding",
-          },
-        ]
-      : []),
     // Local SEO: Google Maps rank grid. Roles in lib/local-seo/access.ts
     ...(canUseLocalSeo(role)
       ? [
