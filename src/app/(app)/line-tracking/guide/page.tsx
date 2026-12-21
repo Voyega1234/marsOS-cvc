@@ -449,7 +449,7 @@ export default function LineTrackingGuidePage() {
       </section>
 
       <div className="flex justify-end">
-        <Link href="/line-tracking" className="btn-secondary">← กลับหน้าแดชบอร์ด</Link>
+        <Link href="/line-tracking/projects" className="btn-secondary">← กลับหน้าโปรเจกต์</Link>
       </div>
     </div>
   );

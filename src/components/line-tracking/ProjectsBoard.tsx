@@ -6,7 +6,7 @@
 // and every action (status, duplicate, rename, open) is the same as before.
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, Home, Plus, Radio } from "lucide-react";
+import { ArrowDown, ArrowUp, BookOpen, Plus, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip, EmptyState, EntityAvatar, EntityCard, EntityGrid, PageHeader, Panel, SearchPill, Segmented } from "@/components/ds";
 import { useUrlState } from "@/hooks/use-url-state";
@@ -150,7 +150,7 @@ export function ProjectsBoard({ rows, createHref, setStatusAction, duplicateActi
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button asChild variant="outline">
-              <Link href="/line-tracking"><Home size={14} className="mr-1.5" /> หน้าแรก LINE Tracking</Link>
+              <Link href="/line-tracking/guide"><BookOpen size={14} className="mr-1.5" /> คู่มือติดตั้ง</Link>
             </Button>
             <Button asChild>
               <Link href={createHref}><Plus size={14} className="mr-1.5" /> Create Project</Link>

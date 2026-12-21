@@ -4,7 +4,7 @@ import { CONNECTION_TYPES } from "@/lib/line-tracking/enums";
 import type { ConnectionType, ProjectStatus } from "@/lib/line-tracking/enums";
 import { createdAtWhere, type ResolvedRange } from "@/lib/line-tracking/date-range";
 import { bucketDailyLeads, dailyWindow, EMPTY_DAILY, type DailySeries } from "@/lib/line-tracking/overview";
-import { foldByProject, foldByStatus, foldClicks } from "@/lib/line-tracking/leadGroups";
+import { foldByStatus, foldClicks } from "@/lib/line-tracking/leadGroups";
 import { getProjectHeader } from "@/lib/line-tracking/projectHeader";
 import { isAutoPaidProject } from "./autoPaidProjects";
 import { seedDefaultRules } from "./conversionRuleService";
@@ -270,9 +270,6 @@ const lineUserGroupsCached = cache(async (projectId: string, fromMs: number | nu
 const lineUserGroups = (projectId: string, range?: ResolvedRange) =>
   lineUserGroupsCached(projectId, ms(range?.from), ms(range?.to));
 
-/** Every lead in the agency by status (landing page: KPI tiles and the status donut). */
-const agencyLeadStatus = cache(async () => prisma.lead.groupBy({ by: ["status"], _count: true }));
-
 // Funnel stages are CUMULATIVE — a lead sitting in WON has already passed
 // contacted/qualified/quoted, so each stage is the set of statuses at or beyond it.
 // Exported so the Looker feed reports the same funnel as the dashboard. Duplicating
@@ -282,26 +279,6 @@ export const REACHED_BOOKED: readonly string[] = ["BOOKED", ...PURCHASED];
 export const REACHED_QUOTED: readonly string[] = ["QUOTED", ...REACHED_BOOKED];
 export const REACHED_QUALIFIED: readonly string[] = ["QUALIFIED", ...REACHED_QUOTED];
 export const REACHED_CONTACTED: readonly string[] = ["CONTACTED", ...REACHED_QUALIFIED];
-
-export async function getAgencyDashboardStats() {
-  // Was 7 separate counts (2 project + 3 lead + 2 conversionEvent). Each table is now
-  // asked once, grouped by status, and the buckets are summed here.
-  const [projectRows, leadRows, eventRows] = await Promise.all([
-    prisma.ltProject.groupBy({ by: ["status"], _count: true }),
-    agencyLeadStatus(),
-    prisma.conversionEvent.groupBy({ by: ["status"], _count: true }),
-  ]);
-
-  return {
-    totalProjects: sumAll(projectRows),
-    activeProjects: sumOf(projectRows, ["LIVE"]),
-    totalLeads: sumAll(leadRows),
-    qualifiedLeads: sumOf(leadRows, ["QUALIFIED"]),
-    purchases: sumOf(leadRows, PURCHASED),
-    conversionSent: sumOf(eventRows, ["SENT"]),
-    conversionFailed: sumOf(eventRows, ["FAILED"]),
-  };
-}
 
 /** Lead counts grouped by channelGroup, with purchases per channel. */
 export async function getChannelBreakdown(projectId: string, range?: ResolvedRange) {
@@ -441,31 +418,6 @@ export async function getFunnel(
     blocked,
     revenue,
   };
-}
-
-/** Agency-wide: leads + purchases per project (for a bar chart). */
-export async function getAgencyLeadsByProject() {
-  // Was an N+1 loop (1 + 2×projects queries, sequential over a remote DB). Now 2 fixed
-  // queries: all projects + leads per project × status, folded in memory into leads and
-  // purchases (WON/PAID) per project. Output is identical — projects with 0 leads are kept
-  // (groupBy omits them, so we start from the full project list and default to 0).
-  const [projects, leadsByProjectStatus] = await Promise.all([
-    prisma.ltProject.findMany({ select: { id: true, name: true } }),
-    prisma.lead.groupBy({ by: ["projectId", "status"], _count: true }),
-  ]);
-  const { leads: leadMap, purchases: purchaseMap } = foldByProject(leadsByProjectStatus, ["WON", "PAID"]);
-  return projects
-    .map((p) => ({ name: p.name, leads: leadMap.get(p.id) ?? 0, purchases: purchaseMap.get(p.id) ?? 0 }))
-    .sort((a, b) => b.leads - a.leads);
-}
-
-/** Agency-wide lead status distribution (donut). */
-export async function getAgencyStatusDistribution() {
-  const rows = await agencyLeadStatus();
-  const order = ["NEW", "CONTACTED", "QUALIFIED", "QUOTED", "BOOKED", "WON", "PAID", "LOST"];
-  return rows
-    .map((r) => ({ status: r.status, count: r._count }))
-    .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
 }
 
 export async function getProjectStats(projectId: string, range?: ResolvedRange) {

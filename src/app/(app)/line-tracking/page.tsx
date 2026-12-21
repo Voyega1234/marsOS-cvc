@@ -1,33 +1,6 @@
-import {
-  getAgencyDashboardStats,
-  getAgencyLeadsByProject,
-  getAgencyStatusDistribution,
-} from "@/lib/line-tracking/services/projectService";
-import { AgencyDashboardView } from "@/components/line-tracking/AgencyDashboardView";
-import { LEAD_STATUS_LABEL } from "@/lib/line-tracking/enums";
+import { redirect } from "next/navigation";
 
-export const dynamic = "force-dynamic";
-
-// ภาพรวมทุกโปรเจกต์ — ทุกคนที่ล้อกอินเห็นเหมือนกัน
-export default async function LineTrackingDashboard() {
-  const [stats, leadsByProject, statusDist] = await Promise.all([
-    getAgencyDashboardStats(),
-    getAgencyLeadsByProject(),
-    getAgencyStatusDistribution(),
-  ]);
-
-  const donutData = statusDist.map((s) => ({
-    name: (LEAD_STATUS_LABEL as Record<string, string>)[s.status] ?? s.status,
-    value: s.count,
-  }));
-
-  return (
-    <AgencyDashboardView
-      stats={stats}
-      leadsByProject={leadsByProject}
-      donutData={donutData}
-      guideHref="/line-tracking/guide"
-      projectsHref="/line-tracking/projects"
-    />
-  );
+// The module opens on its project list; this address stays for the sidebar and old links.
+export default function LineTrackingPage() {
+  redirect("/line-tracking/projects");
 }

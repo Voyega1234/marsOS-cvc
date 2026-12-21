@@ -40,20 +40,3 @@ export function foldClicks(rows: readonly ClickGroupRow[]): { _all: number; line
     { _all: 0, lineClickedAt: 0 },
   );
 }
-
-/**
- * Leads and purchases per project from one `groupBy(["projectId", "status"])`, as the two
- * former `groupBy(["projectId"])` reads (all leads, and leads in a purchased status).
- */
-export function foldByProject(
-  rows: readonly { projectId: string; status: string; _count: number }[],
-  purchased: readonly string[],
-): { leads: Map<string, number>; purchases: Map<string, number> } {
-  const leads = new Map<string, number>();
-  const purchases = new Map<string, number>();
-  for (const r of rows) {
-    leads.set(r.projectId, (leads.get(r.projectId) ?? 0) + r._count);
-    if (purchased.includes(r.status)) purchases.set(r.projectId, (purchases.get(r.projectId) ?? 0) + r._count);
-  }
-  return { leads, purchases };
-}

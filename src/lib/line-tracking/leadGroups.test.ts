@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { foldByProject, foldByStatus, foldClicks, type LeadGroupRow } from "./leadGroups";
+import { foldByStatus, foldClicks, type LeadGroupRow } from "./leadGroups";
 
 const row = (channelGroup: string | null, status: string, count: number, value: number | null): LeadGroupRow => ({
   channelGroup,
@@ -47,18 +47,4 @@ test("foldClicks sums every channel", () => {
     foldClicks([{ _count: { _all: 10, lineClickedAt: 4 } }, { _count: { _all: 5, lineClickedAt: 0 } }]),
     { _all: 15, lineClickedAt: 4 },
   );
-});
-
-test("foldByProject counts all leads and purchased leads per project", () => {
-  const { leads, purchases } = foldByProject(
-    [
-      { projectId: "p1", status: "NEW", _count: 3 },
-      { projectId: "p1", status: "WON", _count: 2 },
-      { projectId: "p1", status: "PAID", _count: 1 },
-      { projectId: "p2", status: "LOST", _count: 4 },
-    ],
-    ["WON", "PAID"],
-  );
-  assert.deepEqual(Array.from(leads), [["p1", 6], ["p2", 4]]);
-  assert.deepEqual(Array.from(purchases), [["p1", 3]]);
 });

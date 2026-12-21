@@ -3,7 +3,7 @@
 import { useSession } from "@/components/layout/SessionProvider";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
 import { ChevronsUpDown, LogOut } from "lucide-react";
-import { UserMenu } from "./UserMenu";
+import { UserMenu, type UserMenuLink } from "./UserMenu";
 import NextImage from "next/image";
 import {
   Sidebar,
@@ -79,7 +79,7 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
     ];
   }
 
-  // เมนูหลัก: News & Update / Mars Report / SEO SME / Upload Article / PBN Backlinks / Keyword Research / Website Builder / Studio / Setting
+  // เมนูหลัก: News & Update / Mars Report / SEO SME / Upload Article / PBN Backlinks / Keyword Research / Website Builder / Studio (Setting อยู่ในเมนูชื่อผู้ใช้ท้าย sidebar)
   const base: Route[] = [
     {
       id: "morning-brief",
@@ -236,24 +236,16 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
     },
   ];
 
-  // ADMIN only: Setting หน้า home — AI Cost + Activity Logs + Users เท่านั้น
-  // (Content Engine อยู่ในฟันเฟืองของแต่ละ project และใน Studio)
-  if (role === "ADMIN") {
-    base.push({
-      id: "settings",
-      title: "Setting",
-      icon: <Settings className="size-4" />,
-      link: "/settings",
-      subs: [
-        { title: "AI Cost",       link: "/settings/ai-cost", icon: <BarChart2  className="size-3.5" /> },
-        { title: "Activity Logs", link: "/activity-logs",    icon: <ScrollText className="size-3.5" /> },
-        { title: "Users",         link: "/admin/users",      icon: <Users      className="size-3.5" /> },
-      ],
-    });
-  }
-
   return base;
 }
+
+// ADMIN only: AI Cost + Activity Logs + Users อยู่ในเมนูชื่อผู้ใช้ เหนือโหมดแสดงผล
+// (Content Engine อยู่ในฟันเฟืองของแต่ละ project และใน Studio)
+const ADMIN_SETTING_LINKS: UserMenuLink[] = [
+  { title: "AI Cost",       link: "/settings/ai-cost", icon: BarChart2 },
+  { title: "Activity Logs", link: "/activity-logs",    icon: ScrollText },
+  { title: "Users",         link: "/admin/users",      icon: Users },
+];
 
 const teams = [
   { id: "1", name: "MarsOS", plan: "Pro" },
@@ -287,6 +279,7 @@ function SidebarInner() {
 
   const userRole = session?.user?.role ?? "USER";
   const dashboardRoutes = buildRoutes(briefBadge, userRole);
+  const settingLinks = userRole === "ADMIN" ? ADMIN_SETTING_LINKS : undefined;
 
   const roleBadgeColor: Record<string, string> = {
     ADMIN: "bg-red-100 text-red-700",
@@ -353,9 +346,9 @@ function SidebarInner() {
         </SidebarContent>
 
         <SidebarFooter className={cn("pb-3 space-y-1", isCollapsed ? "px-2 items-center" : "px-3")}>
-          {/* พับอยู่: โชว์แค่วงกลมชื่อย่อ — กดเปิดเมนูผู้ใช้ (โหมดแสดงผล + ออกจากระบบ) */}
+          {/* พับอยู่: โชว์แค่วงกลมชื่อย่อ — กดเปิดเมนูผู้ใช้ (Setting + โหมดแสดงผล + ออกจากระบบ) */}
           {isCollapsed && (
-            <UserMenu name={userName} detail={userDetail} onLogout={logout} side="right" align="end">
+            <UserMenu name={userName} detail={userDetail} settingLinks={settingLinks} onLogout={logout} side="right" align="end">
               <button
                 type="button"
                 title={userName}
@@ -369,7 +362,7 @@ function SidebarInner() {
           {/* User info — กดที่การ์ดเปิดเมนูผู้ใช้, ปุ่มออกจากระบบแบบ hover ยังอยู่เหมือนเดิม */}
           {!isCollapsed && (
             <div className="flex items-center gap-1 pr-1.5 rounded-2xl bg-white/60 hover:bg-white/90 transition-colors group">
-              <UserMenu name={userName} detail={userDetail} onLogout={logout}>
+              <UserMenu name={userName} detail={userDetail} settingLinks={settingLinks} onLogout={logout}>
                 <button type="button" aria-label="เมนูผู้ใช้" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-2 py-2 text-left">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-navy text-[12px] font-semibold text-white">
                     {userName[0]?.toUpperCase()}
