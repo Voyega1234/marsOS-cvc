@@ -389,8 +389,11 @@ export async function orChatStream(params: {
   /** ระดับการคิดของโมเดลแบบ reasoning — ส่งเฉพาะโมเดลที่รองรับ (ดู efforts ใน openrouter-models) */
   reasoningEffort?: 'low' | 'medium' | 'high'
   timeoutMs?: number
+  /** ค้นเว็บสดก่อนตอบ (ปลั๊กอินเดียวกับ orChat) — ไม่ส่ง = ไม่ค้น */
+  webSearch?: boolean
+  webSearchOptions?: { maxResults?: number }
   onDelta: (text: string) => void
-}): Promise<{ text: string; usage: ORUsage; finishReason: string }> {
+}): Promise<{ text: string; usage: ORUsage; finishReason: string; citations: { url: string; title: string }[] }> {
   const body: Record<string, unknown> = {
     model: params.model || OR_MODELS.writer(),
     messages: params.messages,
@@ -401,6 +404,8 @@ export async function orChatStream(params: {
   if (params.maxTokens) body.max_tokens = params.maxTokens
   if (typeof params.temperature === 'number') body.temperature = params.temperature
   if (params.reasoningEffort) body.reasoning = { effort: params.reasoningEffort }
+
+  if (params.webSearch) body.plugins = [{ id: 'web', max_results: params.webSearchOptions?.maxResults ?? 8 }]
 
   await acquireSlot()
   let res: Response
@@ -428,6 +433,7 @@ export async function orChatStream(params: {
   let usage: ORUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0 }
   // เหตุที่สตรีมจบ — 'length' = ชน max_tokens (เนื้อหาถูกตัดกลางทาง) ให้ผู้เรียกเขียนต่อเองได้
   let finishReason = ''
+  const citations: { url: string; title: string }[] = []
   try {
   while (true) {
     const { done, value } = await reader.read()
@@ -447,6 +453,11 @@ export async function orChatStream(params: {
         }
         const delta: string = chunk.choices?.[0]?.delta?.content ?? ''
         if (delta) { full += delta; params.onDelta(delta) }
+        const notes = chunk.choices?.[0]?.delta?.annotations ?? chunk.choices?.[0]?.message?.annotations
+        for (const a of Array.isArray(notes) ? notes : []) {
+          const c = a?.url_citation
+          if (typeof c?.url === 'string' && !citations.some((x) => x.url === c.url)) citations.push({ url: c.url, title: String(c.title ?? '') })
+        }
         const finish = chunk.choices?.[0]?.finish_reason
         if (typeof finish === 'string' && finish) finishReason = finish
         if (chunk.usage) usage = parseUsage(chunk.usage)
@@ -466,7 +477,7 @@ export async function orChatStream(params: {
     ;(err as Error & { usage?: ORUsage }).usage = usage
     throw err
   }
-  return { text: full, usage, finishReason }
+  return { text: full, usage, finishReason, citations }
 }
 
 export interface ORImageResult {

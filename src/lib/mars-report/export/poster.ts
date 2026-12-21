@@ -3,8 +3,9 @@
  * never by an image model. The styles are inline because the app's stylesheet is not generated from this folder.
  */
 import { SOURCES } from "../sources";
-import { originLine, reportTitle, unverifiedLine } from "../text";
+import { compareLabel, labels, originLine, periodLabel, reportTitle, unverifiedLine, type Tr } from "../text";
 import type { BlockText, MarsReport, SourceId, SourceResult, Tone } from "../types";
+import { clamp, esc, fmt } from "./charts";
 
 export const POSTER_W = 1240;
 export const POSTER_H = 1754;
@@ -17,17 +18,16 @@ const at = (f: Facts, path: string): number | null => {
   for (const k of path.split(".")) v = v && typeof v === "object" ? (v as Facts)[k] : undefined;
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 };
-const fmt = (n: number, digits = 0) => n.toLocaleString("en-US", { maximumFractionDigits: digits });
 
-interface Spec { label: string; path: string; unit?: string; digits?: number; change?: string; changeUnit?: string; lowerIsBetter?: boolean; /** more is neither good nor bad */ plain?: boolean }
+interface Spec { label: string; path: string; unit?: string; digits?: number; /** in the facts, or in the data when it starts with "data." */ change?: string; /** no change is shown when this is empty: there was nothing before */ was?: string; changeUnit?: string; lowerIsBetter?: boolean; /** more is neither good nor bad */ plain?: boolean }
 
 /** In order of importance inside each source */
 const SPECS: Record<SourceId, Spec[]> = {
   gsc: [
     { label: "คลิกจาก Google", path: "totals.clicks", change: "changePct.clicks", changeUnit: "%" },
     { label: "การแสดงผล", path: "totals.impressions", change: "changePct.impressions", changeUnit: "%" },
-    { label: "CTR", path: "totals.ctrPct", unit: "%", digits: 2 },
-    { label: "อันดับเฉลี่ย", path: "totals.avgPositionLowerIsBetter", digits: 1 },
+    { label: "CTR", path: "totals.ctrPct", unit: "%", digits: 2, change: "data.overview.deltaPct.ctr", changeUnit: "%", was: "previousTotals.ctrPct" },
+    { label: "อันดับเฉลี่ย", path: "totals.avgPositionLowerIsBetter", digits: 1, change: "data.overview.deltaPct.position", changeUnit: "%", was: "previousTotals.avgPositionLowerIsBetter", lowerIsBetter: true },
   ],
   "brand-radar": [
     { label: "AI พูดถึงแบรนด์", path: "totals.mentionRatePct", unit: "%", digits: 1, change: "changeInPercentagePoints.mentionRate", changeUnit: " จุด" },
@@ -57,25 +57,31 @@ const SPECS: Record<SourceId, Spec[]> = {
   ],
 };
 
-function numberOf(r: SourceResult, s: Spec): PosterNumber | null {
+function numberOf(r: SourceResult, s: Spec, tr: Tr): PosterNumber | null {
   const v = at(r.facts, s.path);
   if (v === null) return null;
-  const c = s.change ? at(r.facts, s.change) : null;
+  const c = s.change && (!s.was || at(r.facts, s.was)) ? at(s.change.startsWith("data.") ? { data: r.data } : r.facts, s.change) : null;
   const shown = c === null ? "" : fmt(Math.abs(c), 1);
   const flat = c === null || shown === "0";
   const currency = r.source === "line-tracking" && s.path === "totals.revenue" && typeof r.facts.currency === "string" ? ` ${r.facts.currency}` : "";
   return {
-    label: s.label,
-    value: `${fmt(v, s.digits)}${s.unit ?? currency}`,
-    change: c === null ? "" : flat ? "เท่าเดิม" : `${c > 0 ? "+" : "-"}${shown}${s.changeUnit ?? ""}`,
+    label: tr(s.label),
+    value: `${fmt(v, s.digits)}${s.unit ? tr(s.unit) : currency}`,
+    change: c === null ? "" : flat ? tr("เท่าเดิม") : `${c > 0 ? "+" : "-"}${shown}${s.changeUnit ? tr(s.changeUnit) : ""}`,
     tone: flat || s.plain ? "neutral" : (c! > 0) !== !!s.lowerIsBetter ? "good" : "bad",
     source: r.source,
   };
 }
 
+/** The headline numbers of one source, most important first */
+export const sourceNumbers = (r: Pick<MarsReport, "language">, x: SourceResult): PosterNumber[] => {
+  const tr = labels(r);
+  return SPECS[x.source].flatMap((s) => numberOf(x, s, tr) ?? []);
+};
+
 /** Up to six numbers, taken in turns so that every source of the report is on the poster. */
 export function posterNumbers(r: MarsReport, max = 6): PosterNumber[] {
-  const lists = r.results.filter((x) => !x.empty).map((x) => SPECS[x.source].flatMap((s) => numberOf(x, s) ?? []));
+  const lists = r.results.filter((x) => !x.empty).map((x) => sourceNumbers(r, x));
   const out: PosterNumber[] = [];
   for (let i = 0; lists.some((l) => l.length > i); i++) for (const l of lists) if (l[i] && out.length < max) out.push(l[i]);
   // Numbers of one source next to each other
@@ -97,15 +103,14 @@ const CHART: Record<SourceId, string[]> = {
 export const posterCharts = (r: MarsReport, available: string[]): string[] =>
   r.results.filter((x) => !x.empty).flatMap((x) => CHART[x.source].find((id) => available.includes(id) && !r.hidden?.includes(id)) ?? []).slice(0, 2);
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const INK: Record<Tone, string> = { good: "#047857", bad: "#B91C1C", neutral: "#475569" };
-const clamp = (lines: number) => `display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:${lines};overflow:hidden`;
 const H2 = "margin:0 0 14px;font-size:24px;line-height:1.5;font-weight:600;color:#1E293B";
 
 export interface PosterChart { dataUrl: string; title: string; /** what the AI wrote about this card */ text?: BlockText }
 
 export function posterMarkup(r: MarsReport, charts: PosterChart[]): string {
   const a = r.analysis;
+  const tr = labels(r);
   const numbers = posterNumbers(r);
   const cols = numbers.length <= 4 && numbers.length !== 3 ? Math.max(1, Math.min(numbers.length, 2)) : 3;
   const highlights = a?.highlights.slice(0, 3) ?? [];
@@ -129,7 +134,7 @@ export function posterMarkup(r: MarsReport, charts: PosterChart[]): string {
 <header style="flex:none;box-sizing:border-box;padding:56px 64px 44px;background:#1E293B;color:#FFFFFF">
   <p style="margin:0;font-size:22px;line-height:1.5;font-weight:500;color:#BFDBFE">${esc(r.subject)}</p>
   <h1 style="margin:8px 0 0;font-size:44px;line-height:1.45;font-weight:700;color:#FFFFFF;${clamp(3)}">${esc(reportTitle(r))}</h1>
-  <p style="margin:16px 0 0;font-size:19px;line-height:1.6;color:#E2E8F0">${esc(r.period.label)}  เทียบกับ ${esc(r.period.compareLabel)}</p>
+  <p style="margin:16px 0 0;font-size:19px;line-height:1.6;color:#E2E8F0">${esc(periodLabel(r))}  ${tr("เทียบกับ")} ${esc(compareLabel(r))}</p>
   <p style="margin:2px 0 0;font-size:17px;line-height:1.6;color:#CBD5E1">${esc(sources)}</p>
 </header>
 ${numbers.length ? `<section style="flex:none;padding:0 64px;display:grid;grid-template-columns:repeat(${cols},minmax(0,1fr));gap:22px 36px">
@@ -139,8 +144,8 @@ ${charts.length ? `<section style="flex:1 1 0;min-height:0;padding:0 64px;displa
 ${charts.map(chart).join("\n")}
 </section>` : `<div style="flex:1 1 0"></div>`}
 ${highlights.length || actions.length ? `<section style="flex:none;padding:0 64px;display:flex;gap:48px">
-${list("ประเด็นสำคัญ", highlights.map((h) => ({ title: h.title, detail: h.detail, ink: INK[h.tone] })))}
-${list("สิ่งที่ควรทำต่อ", actions.map((x) => ({ title: x.title, detail: x.reason, ink: "#2563EB" })))}
+${list(tr("ประเด็นสำคัญ"), highlights.map((h) => ({ title: h.title, detail: h.detail, ink: INK[h.tone] })))}
+${list(tr("สิ่งที่ควรทำต่อ"), actions.map((x) => ({ title: x.title, detail: x.reason, ink: "#2563EB" })))}
 </section>` : ""}
 <footer style="flex:none;padding:18px 64px 32px;border-top:1px solid #CBD5E1;font-size:14px;line-height:1.7;color:#475569">
   ${warning ? `<p style="margin:0;color:#92400E">${esc(warning)}</p>` : ""}<p style="margin:0">${esc(originLine(r))}</p>

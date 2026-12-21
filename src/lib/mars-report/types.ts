@@ -5,6 +5,8 @@
  * the database (or Search Console). The AI only receives `facts` and only returns text.
  */
 
+import type { LanguageId } from "./language";
+
 export const SOURCE_IDS = [
   "brand-radar",
   "gsc",
@@ -74,6 +76,9 @@ export interface CollectCtx {
 
 // ── AI text ──────────────────────────────────────────────────────────────────
 
+/** Something found on the web, never mixed with the numbers of the system */
+export interface OutsideNote { title: string; detail: string; url: string; site: string }
+
 export type Tone = "good" | "bad" | "neutral";
 
 export interface AnalysisHighlight { tone: Tone; title: string; detail: string }
@@ -114,6 +119,10 @@ export interface MarsReport {
   /** why there is no analysis (the charts and tables are still complete) */
   analysisError?: string;
   usage?: UsageInfo;
+  /** the language of the text and the labels; missing = Thai (reports made before the choice existed) */
+  language?: LanguageId;
+  /** context from the web, with its sources. Missing = not asked for; empty = nothing usable was found */
+  outside?: OutsideNote[];
 }
 
 // ── Model choice ─────────────────────────────────────────────────────────────

@@ -1,27 +1,23 @@
 "use client";
 
-import { useState } from "react";
 import { Check, Loader2 } from "lucide-react";
 import { fmtThb } from "@/lib/ai-cost-format";
 import { OUTPUTS, estimateCost, outlineIds, outlineOf, type OutputId } from "@/lib/mars-report/skills";
-import type { ReportMsg } from "@/lib/mars-report/thread";
+import { DEFAULT_LANGUAGE } from "@/lib/mars-report/language";
+import { planChoice, type PlanChange, type ReportMsg } from "@/lib/mars-report/thread";
 import type { ReportModel } from "@/lib/mars-report/types";
 import { cn } from "@/lib/utils";
-import { OutputIcon, toggle } from "./SkillPicker";
-
-export interface PlanChoice { outputs: OutputId[]; hidden: string[]; focus: string }
+import { LanguageChoice, OutputIcon, toggle } from "./ReportPicker";
 
 /** The plan, shown when the data is ready and before the AI writes: what goes in, and what it becomes. */
-export function PlanCard({ msg, model, onStart }: { msg: ReportMsg; model: ReportModel | null; onStart: (id: string, choice: PlanChoice) => void }) {
+export function PlanCard({ msg, model, onDraft, onStart }: { msg: ReportMsg; model: ReportModel | null; onDraft: (id: string, change: PlanChange) => void; onStart: (id: string) => void }) {
   const report = msg.report!;
   const proposal = msg.proposal;
-  // null = not touched yet: follows the AI's plan, which arrives a little later
-  const [outputs, setOutputs] = useState<OutputId[] | null>(msg.outputs?.length ? msg.outputs : null);
-  const [hidden, setHidden] = useState<string[] | null>(null);
-  const [focus, setFocus] = useState<string | null>(null);
-  const picked = outputs ?? proposal?.outputs ?? [];
-  const left = hidden ?? proposal?.hidden ?? [];
-  const about = focus ?? proposal?.focus ?? "";
+  // Untouched parts follow the AI's plan, which arrives a little later
+  const { outputs: picked, hidden: left, focus: about } = planChoice(msg);
+  const setOutputs = (outputs: OutputId[]) => onDraft(msg.id, { outputs });
+  const setHidden = (hidden: string[]) => onDraft(msg.id, { hidden });
+  const web = msg.web !== false;
 
   const groups = outlineOf(report);
   const total = outlineIds(report).length;
@@ -61,7 +57,7 @@ export function PlanCard({ msg, model, onStart }: { msg: ReportMsg; model: Repor
 
       <label className="block">
         <span className="mb-1.5 block text-sm font-medium text-brand-navy">ให้บทวิเคราะห์เน้นเรื่องอะไร <span className="font-normal text-gray-500">ไม่บังคับ</span></span>
-        <input type="text" value={about} maxLength={300} onChange={(e) => setFocus(e.target.value)} placeholder="เช่น สาเหตุที่คลิกลดลง" className="h-10 w-full rounded-xl border border-border bg-transparent px-3 text-sm text-brand-navy placeholder:text-gray-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue" />
+        <input type="text" value={about} maxLength={300} onChange={(e) => onDraft(msg.id, { focus: e.target.value })} placeholder="เช่น สาเหตุที่คลิกลดลง" className="h-10 w-full rounded-xl border border-border bg-transparent px-3 text-sm text-brand-navy placeholder:text-gray-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue" />
       </label>
 
       <fieldset>
@@ -88,9 +84,19 @@ export function PlanCard({ msg, model, onStart }: { msg: ReportMsg; model: Repor
         {picked.length > 1 && <p className="mt-2 text-xs text-gray-500">เบราว์เซอร์อาจถามครั้งแรกว่าให้ดาวน์โหลดหลายไฟล์หรือไม่ ให้กดอนุญาต</p>}
       </fieldset>
 
+      <div className="space-y-2">
+        <p className="text-sm font-medium text-brand-navy">ภาษาของรายงาน</p>
+        <LanguageChoice value={msg.language ?? DEFAULT_LANGUAGE} onChange={(language) => onDraft(msg.id, { language })} />
+      </div>
+
+      <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+        <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-brand-blue" checked={web} onChange={() => onDraft(msg.id, { web: !web })} />
+        <span><span className="font-medium text-brand-navy">ค้นข้อมูลภายนอกประกอบ</span> <span className="text-gray-600">AI ค้นเว็บหาข่าวและแนวโน้มที่เกี่ยวข้อง แยกเป็นหัวข้อของตัวเองพร้อมลิงก์ที่มา</span></span>
+      </label>
+
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-gray-600">{kept === 0 ? "เลือกหัวข้ออย่างน้อย 1 ข้อ" : cost ? `ค่า AI เขียนบทวิเคราะห์ประมาณ ${fmtThb(cost.low)} ถึง ${fmtThb(cost.high)}` : ""}</p>
-        <button type="button" className="btn-primary disabled:opacity-50" disabled={kept === 0} onClick={() => onStart(msg.id, { outputs: picked, hidden: left, focus: about.trim() })}>เริ่มทำรายงาน</button>
+        <p className="text-sm text-gray-600">{kept === 0 ? "เลือกหัวข้ออย่างน้อย 1 ข้อ" : cost ? `ค่า AI เขียนบทวิเคราะห์ประมาณ ${fmtThb(cost.low)} ถึง ${fmtThb(cost.high)}${web ? " ไม่รวมค่าค้นข้อมูลภายนอก" : ""}` : ""}</p>
+        <button type="button" className="btn-primary disabled:opacity-50" disabled={kept === 0} onClick={() => onStart(msg.id)}>เริ่มทำรายงาน</button>
       </div>
     </section>
   );

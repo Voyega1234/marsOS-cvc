@@ -52,11 +52,11 @@ const rows = (n: number | undefined) => (n ?? 0) > 0;
 
 const BRAND_RADAR: BlockDef[] = [
   def<BrandRadarData>("brand-radar", "overview", "ภาพรวม Brand Radar", "stacked", ["totals", "previousTotals", "changeInPercentagePoints", "brandRankByMentions"], () => true),
-  def<BrandRadarData>("brand-radar", "sentiment-card", "Brand Sentiment และการกล่าวถึง", "side", ["totals", "tonesOfAnswers"], () => true),
+  def<BrandRadarData>("brand-radar", "sentiment-card", "Brand Sentiment และการกล่าวถึง", "stacked", ["totals", "tonesOfAnswers"], () => true),
   def<BrandRadarData>("brand-radar", "scan-progress", "Scan Progress รอบสแกน", "stacked", ["scanProgress"], (d) => rows(d.feed.scans?.length)),
   def<BrandRadarData>("brand-radar", "answers", "คำตอบเป็นแบบไหน", "side", ["aiPlatforms", "totals"], (d) => rows(d.feed.totals.asked)),
   def<BrandRadarData>("brand-radar", "query-groups", "Search Query Groups", "side", ["aiSearchTopics"], (d) => d.feed.insight.available && rows(d.feed.insight.queryGroups.length)),
-  def<BrandRadarData>("brand-radar", "competitors", "Top Competitors", "side", ["competitors", "brandRankByMentions"], (d) => d.feed.entities.length > 1),
+  def<BrandRadarData>("brand-radar", "competitors", "Top Competitors", "stacked", ["competitors", "brandRankByMentions"], (d) => d.feed.entities.length > 1),
   def<BrandRadarData>("brand-radar", "sources", "เว็บที่ AI อ้างอิง", "side", ["topCitedSites"], (d) => rows(d.feed.sources.length)),
   def<BrandRadarData>("brand-radar", "sentiment", "Brand Sentiment: AI มองแบรนด์ยังไง", "stacked", ["tonesOfAnswers", "reasonsAiGives"], (d) => d.feed.insight.available && rows(d.feed.insight.analyzed)),
   def<BrandRadarData>("brand-radar", "latest", "คำตอบล่าสุดของ AI", "stacked", [], (d) => rows(d.feed.items.length), false),

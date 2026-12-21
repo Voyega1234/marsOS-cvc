@@ -2,7 +2,7 @@
 import type { Workbook, Worksheet } from "exceljs";
 import { SOURCES } from "../sources";
 import { buildSlides } from "../slides";
-import { PRIORITY_LABEL, createdLabel, originLine, reportTitle, sourceLabel, unverifiedLine } from "../text";
+import { OUTSIDE_NOTICE, compareLabel, createdLabel, labels, originLine, periodLabel, priorityLabel, reportTitle, sentence, sourceLabel, tableIn, unverifiedLine } from "../text";
 import type { MarsReport } from "../types";
 import type { Shots } from "./snapshot";
 
@@ -56,22 +56,23 @@ function reportTab(wb: Workbook, ws: Worksheet, r: MarsReport, shots: Shots) {
   };
   const gap = () => { y++; };
   const title = (t: string) => { gap(); put(t, { size: 15, bold: true, color: NAVY }); };
+  const tr = labels(r);
   const a = r.analysis;
 
   put(r.subject, { bold: true, color: "FF2563EB" });
   put(reportTitle(r), { size: 20, bold: true, color: NAVY });
-  put(`ช่วงเวลา: ${r.period.label}   เทียบกับ: ${r.period.compareLabel}   สร้างเมื่อ: ${createdLabel(r)}`, { color: GREY });
+  put(`${tr("ช่วงเวลา")}: ${periodLabel(r)}   ${tr("เทียบกับ")}: ${compareLabel(r)}   ${tr("สร้างเมื่อ")}: ${createdLabel(r)}`, { color: GREY });
   for (const slide of buildSlides(r).slice(1)) {
-    if (slide.kind === "summary") { title("บทสรุปผู้บริหาร"); slide.paragraphs.forEach((p) => put(p)); }
+    if (slide.kind === "summary") { title(tr("บทสรุปผู้บริหาร")); slide.paragraphs.forEach((p) => put(p)); }
     else if (slide.kind === "highlights") {
-      title("ประเด็นสำคัญ");
+      title(tr("ประเด็นสำคัญ"));
       slide.items.forEach((h) => {
         put(`${h.tone === "good" ? "▲ " : h.tone === "bad" ? "▼ " : ""}${h.title}`, { bold: true, color: h.tone === "good" ? "FF047857" : h.tone === "bad" ? "FFB91C1C" : NAVY });
         put(h.detail);
       });
     } else if (slide.kind === "block") {
       // One card = one block of the tab: its title, its own write-up, then the picture
-      title(`${SOURCES[slide.source].label}: ${slide.block.title}  (${slide.result.target.name})`);
+      title(`${SOURCES[slide.source].label}: ${tr(slide.block.title)}  (${slide.result.target.name})`);
       const t = slide.text;
       if (t?.headline) put(t.headline, { bold: true, color: NAVY });
       t?.lines.forEach((p) => put(t.lines.length > 1 ? `• ${p}` : p));
@@ -82,12 +83,21 @@ function reportTab(wb: Workbook, ws: Worksheet, r: MarsReport, shots: Shots) {
         for (let i = 0; i < rows; i++) ws.getRow(y + i).height = ROW * 0.75;
         y += rows;
       }
-      if (t?.watch.length) { put("สิ่งที่ต้องติดตาม", { bold: true, color: NAVY }); t.watch.forEach((w) => put(`• ${w}`)); }
-      slide.notes.forEach((n) => put(`หมายเหตุ: ${n}`, { size: 9, color: GREY }));
+      if (t?.watch.length) { put(tr("สิ่งที่ต้องติดตาม"), { bold: true, color: NAVY }); t.watch.forEach((w) => put(`• ${w}`)); }
+      slide.notes.forEach((n) => put(`${tr("หมายเหตุ")}: ${sentence(r, n)}`, { size: 9, color: GREY }));
+    } else if (slide.kind === "outside") {
+      title(tr("ข้อมูลภายนอกที่เกี่ยวข้อง"));
+      put(tr(OUTSIDE_NOTICE), { size: 9, color: GREY });
+      slide.items.forEach((o) => {
+        put(o.title, { bold: true, color: NAVY });
+        put(o.detail);
+        put(o.url, { size: 9, color: "FF2563EB" });
+        ws.getCell(y - 1, 1).value = { text: o.url, hyperlink: o.url };
+      });
     }
   }
   if (a?.actions.length) {
-    title("สิ่งที่ควรทำต่อ");
+    title(tr("สิ่งที่ควรทำต่อ"));
     const row = (v: string[], head: boolean) => {
       v.forEach((t, i) => {
         const c = ws.getCell(y, i + 1);
@@ -100,8 +110,8 @@ function reportTab(wb: Workbook, ws: Worksheet, r: MarsReport, shots: Shots) {
       ws.getRow(y).height = Math.max(...v.map((t, i) => lines(t, WIDTHS[i] * 0.95))) * 18.7 + 3;
       y++;
     };
-    row(["ความสำคัญ", "สิ่งที่ต้องทำ", "เหตุผล", "ข้อมูลจาก"], true);
-    a.actions.forEach((x) => row([PRIORITY_LABEL[x.priority], x.title, x.reason, sourceLabel(x.source)], false));
+    row(["ความสำคัญ", "สิ่งที่ต้องทำ", "เหตุผล", "ข้อมูลจาก"].map(tr), true);
+    a.actions.forEach((x) => row([priorityLabel(r, x.priority), x.title, x.reason, sourceLabel(x.source)], false));
   }
   gap();
   if (unverifiedLine(r)) put(unverifiedLine(r), { color: "FFB45309" });
@@ -114,10 +124,11 @@ export async function buildReportXlsx(r: MarsReport, shots: Shots): Promise<Blob
   const wb = new ExcelJS.Workbook();
   wb.creator = "MarsOS";
   const used = new Set<string>();
-  reportTab(wb, wb.addWorksheet(tabName("รายงาน", used), { views: [{ showGridLines: false }], pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } }), r, shots);
+  reportTab(wb, wb.addWorksheet(tabName(labels(r)("รายงาน"), used), { views: [{ showGridLines: false }], pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } }), r, shots);
   for (const x of r.results) {
-    for (const t of x.tables) {
-      if (!t.rows.length) continue;
+    for (const raw of x.tables) {
+      if (!raw.rows.length) continue;
+      const t = tableIn(r, raw);
       const ws = wb.addWorksheet(tabName(t.title, used), { views: [{ state: "frozen", ySplit: 1 }] });
       ws.columns = t.columns.map((c, i) => ({ header: c, width: Math.min(60, Math.max(10, width(c) + 3, ...t.rows.slice(0, 100).map((row) => width(String(row[i] ?? "")) + 2))) }));
       t.rows.forEach((row) => ws.addRow(t.columns.map((_, i) => row[i] ?? null)));

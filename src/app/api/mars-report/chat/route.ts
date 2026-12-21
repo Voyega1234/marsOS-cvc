@@ -4,6 +4,7 @@ import { listOrModels } from "@/lib/openrouter-models";
 import { logAIJob } from "@/lib/logAIJob";
 import { buildChatSystem, readAiInput } from "@/lib/mars-report/ai";
 import { resolveModel } from "@/lib/mars-report/models";
+import { wantsOutside } from "@/lib/mars-report/skills";
 import { reportCtx } from "@/lib/mars-report/server";
 import type { ChatTurn, ReportAnalysis } from "@/lib/mars-report/types";
 
@@ -45,6 +46,8 @@ export async function POST(req: NextRequest) {
       inputSummary: `${input.subject} · ${input.period.label}`,
     });
 
+  // The web is searched only when the question asks for something outside the report: every search costs money
+  const web = wantsOutside(turns[turns.length - 1].content);
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -62,14 +65,15 @@ export async function POST(req: NextRequest) {
           trace: "mars_report_chat",
           client: input.subject || undefined,
           model: model.id,
-          messages: [{ role: "system", content: buildChatSystem(input, analysis) }, ...turns],
+          messages: [{ role: "system", content: buildChatSystem(input, analysis, web) }, ...turns],
           maxTokens: Math.min(MAX_TOKENS, model.maxOutput ?? MAX_TOKENS),
           reasoningEffort: model.effort,
           timeoutMs: 280_000,
+          ...(web ? { webSearch: true, webSearchOptions: { maxResults: 6 } } : {}),
           onDelta: (d) => send({ d }),
         });
         await log("SUCCESS", res.usage);
-        send({ done: { model: model.id, inputTokens: res.usage.inputTokens, outputTokens: res.usage.outputTokens, costUsd: res.usage.costUsd }, cut: res.finishReason === "length" });
+        send({ done: { model: model.id, inputTokens: res.usage.inputTokens, outputTokens: res.usage.outputTokens, costUsd: res.usage.costUsd }, cut: res.finishReason === "length", citations: res.citations.slice(0, 8) });
       } catch (e) {
         const err = e as Error & { usage?: ORUsage };
         console.error("[mars-report] chat failed:", err);

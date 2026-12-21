@@ -42,7 +42,7 @@ const QUERY_COLS: GscTableColumn<GscQueryRow>[] = [
 ];
 
 const PAGE_COLS: GscTableColumn<GscPageRow>[] = [
-  { key: "page", label: "หน้าเว็บ", sortValue: (r) => r.page, render: (r) => <a href={r.page} target="_blank" rel="noreferrer" className="text-brand-blue font-mono text-[11px] hover:underline break-all">{r.page}</a> },
+  { key: "page", label: "หน้าเว็บ", sortValue: (r) => r.page, render: (r) => <a href={r.page} target="_blank" rel="noreferrer" className="text-brand-blue block min-w-[11rem] font-mono text-[11px] hover:underline break-all">{r.page}</a> },
   ...metricColumns<GscPageRow>(),
   { key: "change", label: "เปลี่ยนแปลง (คลิก)", align: "right", sortValue: (r) => r.changeClicks, render: (r) => <ChangeCell current={r.clicks} prev={r.prevClicks} isNew={r.isNew} isLost={r.isLost} /> },
 ];
@@ -51,7 +51,7 @@ const ARTICLE_COLS: GscTableColumn<UploadedArticleReportRow>[] = [
   { key: "title", label: "บทความ", sortValue: (r) => r.title, render: (r) => (
     <div>
       <p className="font-medium text-brand-navy">{r.title}</p>
-      <a href={r.url} target="_blank" rel="noreferrer" className="text-brand-blue font-mono text-[10px] hover:underline break-all">{r.url}</a>
+      <a href={r.url} target="_blank" rel="noreferrer" className="text-brand-blue block min-w-[11rem] font-mono text-[10px] hover:underline break-all">{r.url}</a>
     </div>
   ) },
   { key: "pushedAt", label: "เผยแพร่เมื่อ", sortValue: (r) => r.pushedAt ?? "", render: (r) => (r.pushedAt ? new Date(r.pushedAt).toLocaleDateString("th-TH-u-ca-gregory", { timeZone: "Asia/Bangkok" }) : "—") },

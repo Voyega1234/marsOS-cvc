@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { buildPlanMessages, estimateCost, outlineIds, outlineOf, outputsInText, parseProposal, readPlanInput, ruleProposal } from "./skills";
+import { languageInText } from "./language";
+import { buildPlanMessages, estimateCost, fileRequest, isGo, isQuestion, outlineIds, outlineOf, outputsInText, parseProposal, readPlanInput, ruleProposal, wantsOutside } from "./skills";
 import type { MarsReport, SourceResult } from "./types";
 
 // formats named in a request
@@ -8,8 +9,40 @@ assert.deepEqual(outputsInText("ทำสไลด์กับ PDF ให้ห�
 assert.deepEqual(outputsInText("ขอเป็น google doc"), ["doc"]);
 assert.deepEqual(outputsInText("สร้างโปสเตอร์สรุปผล"), ["poster"]);
 assert.deepEqual(outputsInText("ส่งเป็นรูปภาพ"), ["images"]);
-assert.deepEqual(ruleProposal("ทำรายงาน").outputs, ["slides"]);
+assert.deepEqual(ruleProposal("ทำรายงาน").outputs, ["pdf"]);
 assert.deepEqual(ruleProposal("ทำรายงานเป็น excel").outputs, ["sheet"]);
+
+// "PDF slide" is one PDF; a deck next to it only when it is named
+assert.deepEqual(outputsInText("ทำรายงานเป็น pdf slide"), ["pdf"]);
+assert.deepEqual(outputsInText("สไลด์ PDF"), ["pdf"]);
+assert.deepEqual(outputsInText("ขอสไลด์เป็น pdf"), ["pdf"]);
+assert.deepEqual(outputsInText("google slides และ pdf"), ["slides", "pdf"]);
+
+// a file asked for in the chat
+assert.deepEqual(fileRequest("ทำรายงานเป็น pdf slide"), ["pdf"]);
+assert.deepEqual(fileRequest("pdf"), ["pdf"]);
+assert.deepEqual(fileRequest("ขอไฟล์ PDF หน่อยได้ไหม"), ["pdf"]);
+assert.deepEqual(fileRequest("export excel"), ["sheet"]);
+assert.deepEqual(fileRequest("ทำไมยังไม่สร้าง pdf ให้"), ["pdf"]);
+assert.deepEqual(fileRequest("PDF ต่างจากสไลด์อย่างไร"), []);
+assert.deepEqual(fileRequest("สรุปสั้น ๆ ให้ผู้บริหารนำเสนอ"), []);
+assert.deepEqual(fileRequest("ขอเป็นภาพรวมทั้งเดือน"), []);
+assert.deepEqual(fileRequest("ทำไมคลิกลดลง"), []);
+
+assert.ok(isGo("เริ่มเลย") && isGo("โอเค") && isGo("OK") && !isGo("ทำไมคลิกลดลง") && !isGo("google ลดเพราะอะไร"));
+assert.ok(isQuestion("คลิกลดลงเพราะอะไร") && isQuestion("ดีไหม") && !isQuestion("สร้างไฟล์ให้หน่อย"));
+assert.ok(wantsOutside("เทียบกับตลาดเป็นยังไง") && wantsOutside("มีข่าว Google core update ไหม") && !wantsOutside("สรุปการตลาดเดือนนี้"));
+
+// the language asked for
+assert.equal(languageInText("ทำรายงาน GSC ภาษาอังกฤษ"), "en");
+assert.equal(languageInText("ขอเป็นอังกฤษ"), "en");
+assert.equal(languageInText("make it in English please"), "en");
+assert.equal(languageInText("แปลจากภาษาไทยเป็นภาษาอังกฤษ"), "en");
+assert.equal(languageInText("เปลี่ยนกลับเป็นภาษาไทย"), "th");
+assert.equal(languageInText("รายงานภาษาญี่ปุ่น"), "ja");
+assert.equal(languageInText("ทำไม keyword ภาษาอังกฤษ ลดลง"), null);
+assert.equal(languageInText("ตอบเป็นภาษาอังกฤษ"), null);
+assert.equal(languageInText("ทำรายงานเดือนที่แล้ว"), null);
 
 const gsc = {
   source: "gsc", target: { id: "p", name: "P" }, empty: false, data: {

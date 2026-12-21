@@ -44,7 +44,7 @@ const n2 = (x: number) => x.toFixed(2);
 /** PDF text as UTF-16, so Thai titles are kept */
 const hexText = (s: string) => `<FEFF${Array.from({ length: s.length }, (_, i) => s.charCodeAt(i).toString(16).padStart(4, "0")).join("").toUpperCase()}>`;
 
-export function buildPdf(pages: Placed[][], title: string): Uint8Array {
+export function buildPdf(pages: Placed[][], title: string, language = "th-TH"): Uint8Array {
   const enc = new TextEncoder();
   const parts: Uint8Array[] = [];
   const offsets: number[] = [];
@@ -70,7 +70,7 @@ export function buildPdf(pages: Placed[][], title: string): Uint8Array {
 
   write("%PDF-1.4\n");
   write(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a])); // marks the file as binary
-  object(1, "<< /Type /Catalog /Pages 2 0 R /Lang (th-TH) /ViewerPreferences << /DisplayDocTitle true >> >>");
+  object(1, `<< /Type /Catalog /Pages 2 0 R /Lang (${language}) /ViewerPreferences << /DisplayDocTitle true >> >>`);
   object(2, `<< /Type /Pages /Count ${plan.length} /Kids [${plan.map((p) => `${p.page} 0 R`).join(" ")}] >>`);
   object(3, `<< /Title ${hexText(title)} /Producer (MarsOS) >>`);
   for (const p of plan) {

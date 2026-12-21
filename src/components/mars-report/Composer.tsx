@@ -3,11 +3,12 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp, Square, X } from "lucide-react";
 import { SOURCES, searchSources } from "@/lib/mars-report/sources";
+import type { LanguageId } from "@/lib/mars-report/language";
 import type { OutputId } from "@/lib/mars-report/skills";
 import type { ReportProvider, SourceId, SourceTargets } from "@/lib/mars-report/types";
 import { cn } from "@/lib/utils";
 import { ModelPicker } from "./ModelPicker";
-import { SkillPicker } from "./SkillPicker";
+import { ReportPicker } from "./ReportPicker";
 import { SourceIcon } from "./SourceIcon";
 import { SourcePicker, SourceRow, sourceState } from "./SourcePicker";
 
@@ -31,6 +32,11 @@ interface Props {
   onSources: (ids: SourceId[]) => void;
   outputs: OutputId[];
   onOutputs: (ids: OutputId[]) => void;
+  language: LanguageId | null;
+  onLanguage: (id: LanguageId | null) => void;
+  /** language of the report or the plan above */
+  current?: LanguageId;
+  onMake: (() => void) | null;
   lists: SourceTargets[] | null;
   providers: ReportProvider[] | null;
   modelsLoading: boolean;
@@ -130,7 +136,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
         />
         <div className="flex items-center gap-1.5">
           <SourcePicker lists={p.lists} value={p.sources} onChange={p.onSources} />
-          <SkillPicker value={p.outputs} onChange={p.onOutputs} />
+          <ReportPicker value={p.outputs} onChange={p.onOutputs} language={p.language} onLanguage={p.onLanguage} current={p.current} onMake={p.busy ? null : p.onMake} />
           <div className="ml-auto flex min-w-0 items-center gap-1.5">
             <ModelPicker providers={p.providers} loading={p.modelsLoading} value={p.model} onChange={p.onModel} />
             {p.busy ? (

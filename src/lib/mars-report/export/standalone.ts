@@ -74,7 +74,7 @@ const EXTRA_CSS = `
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export async function buildReportHtml(article: HTMLElement, title: string): Promise<string> {
+export async function buildReportHtml(article: HTMLElement, title: string, language = "th"): Promise<string> {
   const copy = article.cloneNode(true) as HTMLElement;
   // What the user has chosen on the screen is a property, not markup: write it down in the copy
   const live = Array.from(article.querySelectorAll<HTMLSelectElement | HTMLInputElement>("select,input"));
@@ -111,7 +111,7 @@ export async function buildReportHtml(article: HTMLElement, title: string): Prom
   const html = document.documentElement;
   const rootClass = Array.from(html.classList).filter((c) => c !== "dark").join(" ");
   return `<!DOCTYPE html>
-<html lang="th" class="${escapeHtml(rootClass)}">
+<html lang="${language}" class="${escapeHtml(rootClass)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

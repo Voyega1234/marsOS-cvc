@@ -4,8 +4,9 @@
  */
 import { NEW_DOC_URL, NEW_SHEET_URL, NEW_SLIDES_URL, hasDriveToken, isDriveExportConfigured, openTab, sendFileToGoogle } from "@/lib/google-docs-export";
 import { blockById } from "../blocks";
+import { languageById } from "../language";
 import type { OutputId } from "../skills";
-import { reportTitle } from "../text";
+import { labels, reportTitle } from "../text";
 import type { MarsReport } from "../types";
 import type { PdfPicture } from "./pdf";
 import type { Shot, Shots } from "./snapshot";
@@ -24,7 +25,7 @@ async function ready(article: HTMLElement): Promise<void> {
 
 async function standalone(article: HTMLElement, r: MarsReport): Promise<string> {
   await ready(article);
-  return (await import("./standalone")).buildReportHtml(article, reportTitle(r));
+  return (await import("./standalone")).buildReportHtml(article, reportTitle(r), languageById(r.language).id);
 }
 
 async function shots(article: HTMLElement, r: MarsReport, o: { maxSlice: number; scale: number }): Promise<Shots> {
@@ -49,11 +50,16 @@ async function pptxFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
 
 const jpegOf = (s: Shot): PdfPicture => ({ jpeg: new Uint8Array(s.data), pixelWidth: s.pixelWidth!, pixelHeight: s.pixelHeight!, width: s.width, height: s.height });
 
+/** The PDF has its own pages, made for paper: nothing on the screen is photographed, only its fonts are used. */
 async function pdfFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
-  const [{ takeElements }, { PDF_SLICE, buildPdf, layoutPages }, html] = await Promise.all([import("./snapshot"), import("./pdf"), standalone(article, r)]);
-  const slides = await takeElements(html, "[data-slide]", { maxSlice: PDF_SLICE, scale: 2, jpeg: true });
-  const notes = await takeElements(html, "[data-report-note]", { maxSlice: Infinity, scale: 2, jpeg: true, pad: 4 });
-  return new Blob([buildPdf(layoutPages(slides.flat().map(jpegOf), notes.flat().map(jpegOf)), reportTitle(r)) as BlobPart], { type: "application/pdf" });
+  const [{ takeElements }, { PAGE_H, PAGE_W, buildPdf }, { pagesMarkup }, { buildReportHtml }] = await Promise.all([import("./snapshot"), import("./pdf"), import("./pages"), import("./standalone"), ready(article)]);
+  const lang = languageById(r.language).id;
+  const page = document.createElement("article");
+  page.innerHTML = pagesMarkup(r);
+  const sheets = (await takeElements(await buildReportHtml(page, reportTitle(r), lang), "[data-page]", { maxSlice: Infinity, scale: 2, jpeg: true, pad: 0 })).flat();
+  if (!sheets.length) throw new Error("สร้างไฟล์ PDF ไม่สำเร็จ ลองใหม่อีกครั้ง");
+  const pages = sheets.map((s) => [{ picture: jpegOf(s), x: 0, y: 0, w: PAGE_W, h: PAGE_H }]);
+  return new Blob([buildPdf(pages, reportTitle(r), lang) as BlobPart], { type: "application/pdf" });
 }
 
 async function imagesFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
@@ -75,10 +81,10 @@ async function imagesFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
 async function posterFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
   const [{ takeElements, takeShots }, { buildReportHtml }, { posterCharts, posterMarkup }, html] = await Promise.all([import("./snapshot"), import("./standalone"), import("./poster"), standalone(article, r)]);
   const cards = await takeShots(html, { maxSlice: Infinity, scale: 2 });
-  const charts = posterCharts(r, Object.keys(cards)).map((id) => ({ dataUrl: cards[id][0].dataUrl, title: blockById(id)!.title, text: r.analysis?.sections[blockById(id)!.source]?.blocks?.[id] }));
+  const charts = posterCharts(r, Object.keys(cards)).map((id) => ({ dataUrl: cards[id][0].dataUrl, title: labels(r)(blockById(id)!.title), text: r.analysis?.sections[blockById(id)!.source]?.blocks?.[id] }));
   const page = document.createElement("article");
   page.innerHTML = posterMarkup(r, charts);
-  const [shot] = (await takeElements(await buildReportHtml(page, reportTitle(r)), "[data-poster]", { maxSlice: Infinity, scale: 2, pad: 0 })).flat();
+  const [shot] = (await takeElements(await buildReportHtml(page, reportTitle(r), languageById(r.language).id), "[data-poster]", { maxSlice: Infinity, scale: 2, pad: 0 })).flat();
   if (!shot) throw new Error("สร้างโปสเตอร์ไม่สำเร็จ");
   return new Blob([shot.data], { type: "image/png" });
 }

@@ -108,7 +108,7 @@ export function projectOptions(lists: SourceTargets[], picked: SourceId[]): Sour
 }
 
 const REPORT_WORD = /รายงาน|รีพอร์ต|สรุปผล|สรุป|report|summary/i;
-const MAKE_REPORT = /(?:ทำ|สร้าง|จัดทำ|ออก|ขอ)\s*(?:รายงาน|รีพอร์ต)|(?:make|create|build|generate|new)\s+(?:an?\s+|the\s+)?(?:\w+\s+)?report/i;
+export const MAKE_REPORT = /(?:ทำ|สร้าง|จัดทำ|ออก|ขอ)\s*(?:รายงาน|รีพอร์ต)|(?:make|create|build|generate|new)\s+(?:an?\s+|the\s+)?(?:\w+\s+)?report/i;
 
 /**
  * In a thread that already has a report: is this message a request for another report, or a question about that one?
