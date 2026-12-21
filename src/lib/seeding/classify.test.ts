@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildHits, classifyUrl, commentHintOf } from "./classify";
+import { buildHits, classifyUrl, commentHintOf, isGoogleGoto } from "./classify";
 
 function key(u: string) {
   const c = classifyUrl(u);
@@ -211,4 +211,24 @@ test("buildHits: the comment count is read from the breadcrumb, where Google pri
   assert.equal(a.commentHint, 20);
   assert.equal(b.commentHint, 1200);
   assert.equal(c.commentHint, 15);
+});
+
+test("a Google redirect that was not resolved is never saved as a post", () => {
+  assert.equal(isGoogleGoto("https://google.com/goto?url=CAESabc"), true);
+  assert.equal(isGoogleGoto("https://www.google.co.th/goto?url=CAESabc"), true);
+  assert.equal(isGoogleGoto("https://support.google.com/goto"), false);
+  assert.equal(isGoogleGoto("https://www.google.com/maps"), false);
+  assert.equal(isGoogleGoto("nope"), false);
+  const hits = buildHits([
+    { rank_group: 1, url: "https://google.com/goto?url=CAESabc", title: "A" },
+    { rank_group: 2, url: "https://pantip.com/topic/9", title: "B" },
+  ]);
+  assert.deepEqual(hits.map((h) => h.postKey), ["pantip:9"]);
+});
+
+test("a rounded Thai comment count is read, reactions and views are not", () => {
+  const hint = (breadcrumb: string) => buildHits([{ rank_group: 1, url: "https://pantip.com/topic/9", title: "B", breadcrumb }])[0].commentHint;
+  assert.equal(hint("ความคิดเห็นกว่า 30 รายการ · 1 ปีที่แล้ว"), 30);
+  assert.equal(hint("การโต้ตอบกว่า 750 รายการ · 1 ปีที่แล้ว"), null);
+  assert.equal(hint("ยอดดูกว่า 18.3K ครั้ง · 2 ปีที่แล้ว"), null);
 });

@@ -3393,7 +3393,7 @@ model SdProject {
   /// Facts a recommended reply may use. Nothing else about the brand may be claimed.
   brandInfo      String?
   competitors    Json     @default("[]")
-  /// {rank, comments, competitor}; null = the default weights.
+  /// {rank, comments, competitor, links}; no weights = the default ones. links = [{url, label}], pages a reply may link to.
   scoreWeights   Json?
   archived       Boolean  @default(false)
   createdById    String

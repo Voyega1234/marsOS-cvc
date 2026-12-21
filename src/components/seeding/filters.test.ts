@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  boardColumns,
   filterPosts,
+  initials,
+  nextBatch,
+  reasonFor,
+  replyText,
+  stageOf,
+  verdict,
+  youtubeThumb,
   formatAliasList,
   formatCompetitorLines,
   isSafeHttpUrl,
@@ -117,4 +125,95 @@ test("pictures need a reply first", () => {
   const plan = planImage(list, false);
   assert.deepEqual([plan.ids, plan.needsReply, plan.hasResult], [["d"], 1, 1]);
   assert.deepEqual(planImage(list, true).ids, ["d", "i"]);
+});
+
+test("stageOf puts a post in its board column", () => {
+  assert.equal(stageOf(post({ id: "a", answerable: false })), null);
+  assert.equal(stageOf(post({ id: "a", workStatus: "skip" })), null);
+  assert.equal(stageOf(post({ id: "a", workStatus: "done", suggestedReply: "x" })), "done");
+  assert.equal(stageOf(post({ id: "a", suggestedReply: "x" })), "ready");
+  assert.equal(stageOf(post({ id: "a", finalReply: " y " })), "ready");
+  assert.equal(stageOf(post({ id: "a", commentReadAt: "2026-01-01" })), "reply");
+  assert.equal(stageOf(post({ id: "a", platform: "x" })), "reply");
+  assert.equal(stageOf(post({ id: "a" })), "found");
+});
+
+test("boardColumns sorts by score then rank and keeps the input", () => {
+  const input = [
+    post({ id: "a", score: 50, ranks: [{ searchId: "s", keyword: "k", rank: 5 }] }),
+    post({ id: "b", score: 50, ranks: [{ searchId: "s", keyword: "k", rank: 2 }] }),
+    post({ id: "c", score: 50, ranks: [] }),
+    post({ id: "d", score: 70, ranks: [] }),
+    post({ id: "e", workStatus: "done" }),
+  ];
+  const copy = input.map((p) => p.id);
+  const cols = boardColumns(input);
+  assert.deepEqual(cols.found.map((p) => p.id), ["d", "b", "a", "c"]);
+  assert.deepEqual(cols.done.map((p) => p.id), ["e"]);
+  assert.deepEqual(input.map((p) => p.id), copy);
+});
+
+test("nextBatch takes the ticked posts, else the first ones", () => {
+  const col = ["a", "b", "c"].map((id) => post({ id, selected: false }));
+  assert.deepEqual(nextBatch(col, 2).map((p) => p.id), ["a", "b"]);
+  col[2] = post({ id: "c", selected: true });
+  assert.deepEqual(nextBatch(col, 2).map((p) => p.id), ["c"]);
+});
+
+test("replyText prefers the final reply", () => {
+  assert.equal(replyText(post({ id: "a", finalReply: "mine", suggestedReply: "ai" })), "mine");
+  assert.equal(replyText(post({ id: "a", finalReply: "  ", suggestedReply: "ai" })), "ai");
+  assert.equal(replyText(post({ id: "a" })), "");
+});
+
+test("youtubeThumb reads the id of known youtube links only", () => {
+  const id = "dQw4w9WgXcQ";
+  const want = `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+  assert.equal(youtubeThumb(`https://www.youtube.com/watch?v=${id}`), want);
+  assert.equal(youtubeThumb(`https://m.youtube.com/watch?v=${id}&t=3`), want);
+  assert.equal(youtubeThumb(`https://youtu.be/${id}?si=x`), want);
+  assert.equal(youtubeThumb(`https://youtube.com/shorts/${id}`), want);
+  assert.equal(youtubeThumb(`https://www.youtube.com/live/${id}`), want);
+  assert.equal(youtubeThumb(`https://www.youtube.com/embed/${id}`), want);
+  assert.equal(youtubeThumb(`https://evil.com/watch?v=${id}`), null);
+  assert.equal(youtubeThumb(`https://www.youtube.com/watch?v=short`), null);
+  assert.equal(youtubeThumb("not a url"), null);
+});
+
+test("initials", () => {
+  assert.equal(initials("Somchai Jaidee"), "SJ");
+  assert.equal(initials("Mint"), "Mi");
+  assert.equal(initials("เอกชัย ใจดี"), "อจ");
+  assert.equal(initials("เอก"), "อก");
+  assert.equal(initials("  "), "");
+});
+
+test("verdict", () => {
+  assert.equal(verdict(post({ id: "a", answerable: false })).label, "ตอบไม่ได้");
+  assert.equal(verdict(post({ id: "a", workStatus: "done" })).label, "ตอบแล้ว");
+  assert.equal(verdict(post({ id: "a", workStatus: "skip" })).label, "ข้าม");
+  assert.deepEqual(verdict(post({ id: "a", scoreProvisional: true })), { label: "อ่าน comment ก่อน", tone: "warn" });
+  assert.equal(verdict(post({ id: "a", scoreProvisional: false, score: 60 })).label, "ควรไปตอบก่อน");
+  assert.equal(verdict(post({ id: "a", scoreProvisional: false, score: 40 })).label, "น่าไปตอบ");
+  assert.equal(verdict(post({ id: "a", scoreProvisional: false, score: 10 })).label, "ไว้ทีหลัง");
+  assert.equal(verdict(post({ id: "a", platform: "x", scoreProvisional: true, score: 70 })).label, "ควรไปตอบก่อน");
+});
+
+test("reasonFor", () => {
+  const comp = (name: string, count: number, signals: ("promo")[] = []) => ({ name, count, people: 1, inPost: false, signals, sample: null });
+  assert.equal(reasonFor(post({ id: "a", answerable: false })), "");
+  assert.equal(reasonFor(post({ id: "a", commentHint: 20, ranks: [{ searchId: "s", keyword: "k", rank: 2 }] })), "อันดับ Google 2 · comment ประมาณ 20");
+  const read = post({
+    id: "a",
+    ranks: [{ searchId: "s", keyword: "k", rank: 2 }],
+    commentReadAt: "2026-01-01",
+    commenters: 12,
+    mentions: { competitors: [comp("A", 1), comp("B", 5, ["promo"]), comp("C", 3)], own: null },
+  });
+  assert.equal(
+    reasonFor(read),
+    "อันดับ Google 2 · คนคุย 12 คน · พูดถึง B 5 ครั้ง · พูดถึง C 3 ครั้ง · น่าจะมีคู่แข่งมา seeding · ยังไม่มีใครพูดถึงเรา",
+  );
+  const own = post({ id: "a", ranks: [{ searchId: "s", keyword: "k", rank: 2 }], commentReadAt: "2026-01-01", commenters: null, mentions: { competitors: [], own: comp("Me", 2) } });
+  assert.equal(reasonFor(own), "อันดับ Google 2 · คนคุย 0 คน · มีคนพูดถึงเราแล้ว");
 });

@@ -27,7 +27,8 @@ import {
   type PostDTO,
   type ReplyAdvice,
 } from "@/lib/seeding/types";
-import { bestRank, isSafeHttpUrl } from "./filters";
+import { copyReplyAndOpen } from "./copyReply";
+import { bestRank, isSafeHttpUrl, replyText } from "./filters";
 import { ConfirmDialog, Field, LoadError, LoadingBlock, SD_API, api, errMsg, fmtDateTime, thb, useApiData } from "./shared";
 import type { PaidJobs } from "./usePaidJobs";
 
@@ -156,13 +157,15 @@ function ReplyAdviceView({ reply, onUse, busy }: { reply: ReplyAdvice; onUse: (t
  * The detail of one post: its comments, who is named, the recommended reply, the text to post and the picture.
  * Mount it with key={postId}. It only loads data when opened; paid work starts only from the buttons inside.
  */
-export default function PostDetailDialog({ projectId, postId, post, aiReady, apifyReady, jobs, onClose, onChanged }: {
+export default function PostDetailDialog({ projectId, postId, post, aiReady, apifyReady, hasLinks, jobs, onClose, onChanged }: {
   projectId: string;
   postId: string;
   /** The row from the list (kept fresh by polling). */
   post: PostDTO | undefined;
   aiReady: boolean;
   apifyReady: boolean;
+  /** True when the project has pages of our website a reply may link to. */
+  hasLinks: boolean;
   jobs: PaidJobs;
   onClose: () => void;
   onChanged: () => void;
@@ -341,7 +344,21 @@ export default function PostDetailDialog({ projectId, postId, post, aiReady, api
                     <Button type="button" size="sm" variant="outline" disabled={!finalText.trim()} onClick={() => void copyText(finalText)}>
                       <Copy className="mr-1.5 h-3.5 w-3.5" />คัดลอก
                     </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={!(finalText.trim() || replyText(p).trim())}
+                      onClick={() => void copyReplyAndOpen(finalText.trim() ? finalText : replyText(p), p.url)}
+                    >
+                      <ExternalLink className="mr-1.5 h-3.5 w-3.5" />คัดลอก + เปิดโพสต์
+                    </Button>
                   </div>
+                  {p.replyLink ? (
+                    <p className="truncate text-xs text-gray-600" title={p.replyLink}>ลิงก์ในคำตอบ: {p.replyLink.replace(/^https?:\/\//i, "")}</p>
+                  ) : hasLinks && (finalText.trim() || replyText(p).trim()) ? (
+                    <p className="text-xs text-amber-700">คำตอบนี้ยังไม่มีลิงก์เว็บเรา</p>
+                  ) : null}
                 </section>
 
                 <section className="grid gap-2">

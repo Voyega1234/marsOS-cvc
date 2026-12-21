@@ -68,7 +68,7 @@ const input = (over: Partial<PromptInput> = {}): PromptInput => ({
   brandName: "Mine",
   brandInfo: "SPF50",
   competitors: ["Biore"],
-  ...over,
+  links: [], ...over,
 });
 
 test("a comment cannot close the comments block", () => {
@@ -149,4 +149,37 @@ test("parseAdvice accepts a stored advice and rejects junk", () => {
   assert.ok(parseAdvice(advice()));
   for (const v of [null, undefined, 5, "x", [], {}, { variants: [], recommended: 0 }, { variants: [{}], recommended: "0" }, { variants: "no", recommended: 0 }])
     assert.equal(parseAdvice(v), null, JSON.stringify(v));
+});
+
+const LINKS = [
+  { url: "https://example.com", label: "หน้าแรก" },
+  { url: "https://example.com/guide", label: "คู่มือเลือกซื้อ" },
+];
+
+test("the prompt lists our pages and asks for a mark, never for an address", () => {
+  const p = buildReplyPrompt(input({ links: LINKS }));
+  assert.match(p.user, /<our_links>\n1\. https:\/\/example\.com: หน้าแรก\n2\. https:\/\/example\.com\/guide: คู่มือเลือกซื้อ\n<\/our_links>/);
+  assert.match(p.system, /\[LINK\]/);
+  assert.match(p.system, /"link": number/);
+  const none = buildReplyPrompt(input());
+  assert.doesNotMatch(none.user, /our_links/);
+  assert.doesNotMatch(none.system, /\[LINK\]|"link": number/);
+});
+
+test("readAdvice puts the picked page into the replies and never recommends one without it", () => {
+  const raw = { ...good, link: 2, recommended: "helpful", variants: [good.variants[0], { tone: "option", text: "ลองดู [LINK] ก่อน" }, good.variants[2]] };
+  const a = readAdvice(JSON.stringify(raw), true, NOW, LINKS);
+  assert.equal(a.link, "https://example.com/guide");
+  assert.equal(a.variants[0].text, "ข้อมูลล้วน");
+  assert.equal(a.variants[1].text, "ลองดู https://example.com/guide ก่อน");
+  assert.equal(a.variants[2].text, "ในนามแบรนด์\nhttps://example.com/guide");
+  assert.equal(a.recommended, 1);
+  assert.equal(readAdvice(JSON.stringify({ ...raw, link: 9 }), true, NOW, LINKS).link, "https://example.com");
+  assert.equal(readAdvice(JSON.stringify(raw), true, NOW).recommended, 0);
+});
+
+test("replyChecks accepts a project link and warns about any other", () => {
+  const v = (text: string) => [{ tone: "brand" as const, text }];
+  assert.deepEqual(replyChecks(v("ดู https://example.com/guide ครับ"), [], null, LINKS), []);
+  assert.equal(replyChecks(v("ดู https://other.example/x ครับ"), [], null, LINKS).length, 1);
 });

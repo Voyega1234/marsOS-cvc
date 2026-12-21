@@ -14,7 +14,7 @@ import {
   type PostDTO,
   type WorkStatus,
 } from "@/lib/seeding/types";
-import { bestRank, hasReply, isSafeHttpUrl } from "./filters";
+import { bestRank, hasReply, isSafeHttpUrl, reasonFor, verdict } from "./filters";
 import { SD_API } from "./shared";
 
 export type PostPatch = { selected?: boolean; workStatus?: WorkStatus; assignee?: string; note?: string };
@@ -85,6 +85,17 @@ function CommentCell({ p, busy }: { p: PostDTO; busy: boolean }) {
   return p.commentHint == null ? <span className="text-gray-400">–</span> : <span title="ตัวเลขนี้อ่านจากข้อความที่ Google แสดงในผลการค้นหา อาจไม่ตรงกับจำนวนจริง" className="cursor-help text-xs tabular-nums text-gray-600">~{p.commentHint}</span>;
 }
 
+function Recommendation({ p }: { p: PostDTO }) {
+  const v = verdict(p);
+  const reason = reasonFor(p);
+  return (
+    <div className="grid justify-items-start gap-1">
+      <Chip tone={v.tone}>{v.label}</Chip>
+      {reason ? <span className="text-[11px] leading-snug text-gray-500">{reason}</span> : null}
+    </div>
+  );
+}
+
 function competitorTitle(m: MentionEntry): string {
   return m.signals.length > 0 ? `น่าจะ seeding: ${m.signals.map((x) => SEEDING_SIGNAL_LABEL[x]).join(", ")}` : `${m.count} comment จาก ${m.people} คน`;
 }
@@ -116,6 +127,7 @@ function ReplyCell({ p, busyR, busyI, onOpen }: { p: PostDTO; busyR: boolean; bu
       {replyRunning ? <Spinner>กำลังเขียนคำตอบ</Spinner> : p.replyStatus === "failed" ? (
         <span title={p.replyError ?? undefined} className="cursor-help text-xs text-red-600">ล้มเหลว</span>
       ) : hasReply(p) || p.finalReply ? <span className="text-xs text-gray-700">มีคำตอบ</span> : null}
+      {p.replyLink ? <span title={p.replyLink} className="cursor-help text-[11px] text-gray-500">มีลิงก์เว็บเรา</span> : null}
       {imageRunning ? <Spinner>กำลังสร้างรูป</Spinner> : p.imageStatus === "failed" ? (
         <span title={p.imageError ?? undefined} className="cursor-help text-xs text-red-600">สร้างรูปไม่สำเร็จ</span>
       ) : null}
@@ -155,6 +167,9 @@ function PostRowImpl({ post: p, onPatch, onOpen, busyC, busyR, busyI }: {
         {p.answerable ? (
           p.scoreProvisional ? <span title="คะแนนเบื้องต้น ยังไม่ได้อ่าน comment">~{p.score}</span> : p.score
         ) : <span className="text-gray-400">–</span>}
+      </td>
+      <td className="min-w-[13rem] px-2 py-2.5">
+        <Recommendation p={p} />
       </td>
       <td className="w-14 px-2 py-2.5 text-center text-sm font-semibold tabular-nums text-brand-navy">{best ?? "–"}</td>
       <td className="px-2 py-2.5">

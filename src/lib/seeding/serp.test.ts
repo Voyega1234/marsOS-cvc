@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readSerpResponse } from "./serp";
+import { readSerpResponse, serpTask } from "./serp";
 import { SEARCH_MAX_USD } from "./types";
 
 const org = { type: "organic", rank_group: 1, url: "https://pantip.com/topic/1" };
@@ -44,4 +44,14 @@ test("empty or missing tasks fail without throwing", () => {
     assert.equal(r.ok, false);
     assert.equal(r.costUsd, 0);
   }
+});
+
+test("the paid call asks for real addresses, not google.com/goto links", () => {
+  assert.deepEqual(serpTask({ keyword: "k", language: "th", depth: 50 }), {
+    keyword: "k",
+    location_code: 2764,
+    language_code: "th",
+    depth: 50,
+    resolve_goto_urls: true,
+  });
 });

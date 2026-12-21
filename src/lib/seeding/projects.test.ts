@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanCompetitors, cleanKeywords, newestDoneSearchIds, sortPosts } from "./projects";
+import { cleanCompetitors, cleanKeywords, mergeSettings, newestDoneSearchIds, sortPosts } from "./projects";
 import { MAX_COMPETITORS, type PostDTO } from "./types";
 import { makePost } from "./test-post";
 
@@ -74,4 +74,12 @@ test("sorting is stable for equal keys and does not change the input", () => {
   const copy = input.slice();
   assert.deepEqual(sortPosts(input).map((x) => x.id), ["a", "b", "c"]);
   assert.deepEqual(input, copy);
+});
+
+test("saving the weights keeps the links and saving the links keeps the weights", () => {
+  const links = [{ url: "https://example.com/a", label: "A" }];
+  const weights = { rank: 10, comments: 20, competitor: 30 };
+  assert.deepEqual(mergeSettings({ ...weights, links }, { weights: { rank: 1, comments: 1, competitor: 1 } }), { rank: 1, comments: 1, competitor: 1, links });
+  assert.deepEqual(mergeSettings(weights, { links }), { ...weights, links });
+  assert.deepEqual(mergeSettings(null, { links }), { links });
 });

@@ -7,6 +7,7 @@ import { hasDfsCreds } from "@/lib/dfsClient";
 import { hasApify } from "./apify";
 import { cleanAliases, cleanCompetitors } from "./clean";
 import { failStalePostJobs, recomputeMentions } from "./comments";
+import { cleanLinks, linkInText, linksOf, linkUrl, MAX_LINKS } from "./links";
 import { analyseMentions, buildTargets, hasPromo, namesIn, parseMentions, type MentionTarget } from "./mentions";
 import { parseAdvice, suggestedOf } from "./reply";
 import { failStaleSearches } from "./runner";
@@ -26,6 +27,7 @@ import {
   type PostRank,
   type ProjectDetail,
   type ProjectDTO,
+  type ProjectLink,
   type ProjectListItem,
   type SearchDTO,
   type SearchLanguage,
@@ -134,6 +136,7 @@ export function toProjectDTO(r: ProjectRow): ProjectDTO {
     brandInfo: r.brandInfo,
     competitors: cleanCompetitors(r.competitors),
     weights: weightsOf(r.scoreWeights),
+    links: linksOf(r.scoreWeights),
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -153,7 +156,7 @@ interface SearchRow {
   finishedAt: Date | null;
 }
 
-export function toSearchDTO(r: SearchRow): SearchDTO {
+export function toSearchDTO(r: SearchRow, needsRepull = false): SearchDTO {
   return {
     id: r.id,
     keyword: r.keyword,
@@ -166,6 +169,7 @@ export function toSearchDTO(r: SearchRow): SearchDTO {
     costUsd: r.costUsd,
     createdAt: r.createdAt.toISOString(),
     finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
+    needsRepull,
   };
 }
 
@@ -211,11 +215,26 @@ function weightsField(v: unknown): ScoreWeights {
   return w;
 }
 
+function linksField(v: unknown): ProjectLink[] {
+  if (!Array.isArray(v)) throw new SdError("ลิงก์เว็บของเราไม่ถูกต้อง", 400);
+  if (v.length > MAX_LINKS) throw new SdError(`ใส่ลิงก์เว็บของเราได้ไม่เกิน ${MAX_LINKS} ลิงก์`, 400);
+  if (v.some((l) => !linkUrl((l as { url?: unknown } | null)?.url))) throw new SdError("ลิงก์เว็บของเราต้องเริ่มด้วย https:// หรือ http://", 400);
+  return cleanLinks(v);
+}
+
+/** Weights and links share one JSON column; changing one keeps the other. Weights never set stay unset. */
+export function mergeSettings(stored: unknown, change: { weights?: ScoreWeights; links?: ProjectLink[] }): object {
+  return { ...(change.weights ?? parseWeights(stored) ?? {}), links: change.links ?? linksOf(stored) };
+}
+
 export async function createProject(ctx: SdCtx, body: Record<string, unknown>): Promise<ProjectDTO> {
   const name = textField(body.name, "ชื่อโปรเจกต์", MAX_NAME, true) as string;
   const brandName = textField(body.brandName, "ชื่อแบรนด์", MAX_NAME, false);
   const brandInfo = textField(body.brandInfo, "ข้อมูลแบรนด์", MAX_BRAND_INFO, false);
-  const weights = body.weights === undefined ? null : weightsField(body.weights);
+  const settings = {
+    ...(body.weights === undefined ? {} : { weights: weightsField(body.weights) }),
+    ...(body.links === undefined ? {} : { links: linksField(body.links) }),
+  };
   const row = await prisma.sdProject.create({
     data: {
       organizationId: ctx.orgId,
@@ -224,7 +243,7 @@ export async function createProject(ctx: SdCtx, body: Record<string, unknown>): 
       brandAliases: cleanAliases(body.brandAliases),
       brandInfo,
       competitors: cleanCompetitors(body.competitors) as unknown as object,
-      ...(weights ? { scoreWeights: weights as unknown as object } : {}),
+      ...(Object.keys(settings).length ? { scoreWeights: mergeSettings(null, settings) } : {}),
       createdById: ctx.userId,
     },
   });
@@ -232,14 +251,19 @@ export async function createProject(ctx: SdCtx, body: Record<string, unknown>): 
 }
 
 export async function updateProject(ctx: SdCtx, id: string, body: Record<string, unknown>): Promise<ProjectDTO> {
-  await requireProject(ctx.orgId, id);
+  const current = await requireProject(ctx.orgId, id);
   const data: { name?: string; brandName?: string | null; brandAliases?: string[]; brandInfo?: string | null; competitors?: object; scoreWeights?: object } = {};
   if ("name" in body) data.name = textField(body.name, "ชื่อโปรเจกต์", MAX_NAME, true) as string;
   if ("brandName" in body) data.brandName = textField(body.brandName, "ชื่อแบรนด์", MAX_NAME, false);
   if ("brandAliases" in body) data.brandAliases = cleanAliases(body.brandAliases);
   if ("brandInfo" in body) data.brandInfo = textField(body.brandInfo, "ข้อมูลแบรนด์", MAX_BRAND_INFO, false);
   if ("competitors" in body) data.competitors = cleanCompetitors(body.competitors) as unknown as object;
-  if ("weights" in body) data.scoreWeights = weightsField(body.weights) as unknown as object;
+  if ("weights" in body || "links" in body) {
+    data.scoreWeights = mergeSettings(current.scoreWeights, {
+      ...("weights" in body ? { weights: weightsField(body.weights) } : {}),
+      ...("links" in body ? { links: linksField(body.links) } : {}),
+    });
+  }
   if (!Object.keys(data).length) throw new SdError("ไม่มีข้อมูลที่จะแก้ไข", 400);
   const res = await prisma.sdProject.updateMany({ where: { id, organizationId: ctx.orgId, archived: false }, data });
   if (res.count === 0) throw new SdError("ไม่พบโปรเจกต์นี้", 404);
@@ -289,12 +313,16 @@ const POST_SELECT = {
 interface ProjectRules {
   targets: MentionTarget[];
   weights: ScoreWeights;
+  links: ProjectLink[];
 }
 
 function rulesOf(p: ProjectRow): ProjectRules {
   const d = toProjectDTO(p);
-  return { targets: buildTargets(d), weights: d.weights };
+  return { targets: buildTargets(d), weights: d.weights, links: d.links };
 }
+
+/** Rows saved before the links were resolved: every one points at google.com/goto and names no real page. */
+const GOTO_ROWS = { domain: "google.com", url: { contains: "google.com/goto?" } };
 
 async function loadPosts(
   orgId: string,
@@ -312,7 +340,7 @@ async function loadPosts(
   const keep = newestDoneSearchIds(list);
   const keywordOf = new Map(list.map((s) => [s.id, s.keyword]));
   const [posts, ranks] = await Promise.all([
-    prisma.sdPost.findMany({ where: { organizationId: orgId, projectId, ...(only ?? {}) }, select: POST_SELECT }),
+    prisma.sdPost.findMany({ where: { organizationId: orgId, projectId, NOT: GOTO_ROWS, ...(only ?? {}) }, select: POST_SELECT }),
     keep.size
       ? prisma.sdRank.findMany({
           where: { projectId, searchId: { in: Array.from(keep) }, ...(only?.id ? { postId: only.id } : {}) },
@@ -332,6 +360,7 @@ async function loadPosts(
     const mentions =
       (read ? parseMentions(p.mentions) : null) ??
       analyseMentions({ postText: [p.title, p.description].filter(Boolean).join("\n"), comments: [], targets: rules.targets });
+    const suggestedReply = suggestedOf(parseAdvice(p.reply));
     return {
       id: p.id,
       url: p.url,
@@ -360,8 +389,9 @@ async function loadPosts(
       scoreProvisional: !read,
       replyStatus: p.replyStatus as JobStatus,
       replyError: p.replyError,
-      suggestedReply: suggestedOf(parseAdvice(p.reply)),
+      suggestedReply,
       finalReply: p.finalReply,
+      replyLink: linkInText(p.finalReply?.trim() ? p.finalReply : suggestedReply, rules.links),
       imageStatus: p.imageStatus as JobStatus,
       imageError: p.imageError,
       imageId: p.imageId,
@@ -370,14 +400,35 @@ async function loadPosts(
   return sortPosts(dtos);
 }
 
+/** Finished pulls, newest of their keyword, that kept nothing but hidden Google links. */
+async function searchesToRepull(orgId: string, projectId: string, rows: SearchLite[]): Promise<Set<string>> {
+  // A newer pull of the same keyword that waits, runs or failed already has its own button.
+  const latest = new Map<string, SearchLite>();
+  for (const r of rows) {
+    const k = `${r.language}\u0000${r.keyword.toLowerCase()}`;
+    const cur = latest.get(k);
+    if (!cur || r.createdAt > cur.createdAt) latest.set(k, r);
+  }
+  const ids = Array.from(latest.values()).filter((r) => r.status === "done").map((r) => r.id);
+  if (!ids.length) return new Set();
+  const junk = await prisma.sdPost.findMany({ where: { organizationId: orgId, projectId, ...GOTO_ROWS }, select: { id: true } });
+  if (!junk.length) return new Set();
+  const hit = await prisma.sdRank.findMany({
+    where: { projectId, searchId: { in: ids }, postId: { in: junk.map((j) => j.id) } },
+    distinct: ["searchId"],
+    select: { searchId: true },
+  });
+  return new Set(hit.map((h) => h.searchId));
+}
+
 export async function loadProjectDetail(orgId: string, id: string): Promise<ProjectDetail> {
   const project = await requireProject(orgId, id);
   await Promise.all([failStaleSearches(orgId, id), failStalePostJobs(orgId, id)]);
   const rows = await prisma.sdSearch.findMany({ where: { organizationId: orgId, projectId: id }, orderBy: { createdAt: "desc" } });
-  const posts = await loadPosts(orgId, id, rulesOf(project), undefined, rows);
+  const [posts, repull] = await Promise.all([loadPosts(orgId, id, rulesOf(project), undefined, rows), searchesToRepull(orgId, id, rows)]);
   return {
     project: toProjectDTO(project),
-    searches: rows.map(toSearchDTO),
+    searches: rows.map((r) => toSearchDTO(r, repull.has(r.id))),
     posts,
     providerReady: hasDfsCreds(),
     apifyReady: hasApify(),
@@ -487,7 +538,7 @@ export async function createSearches(ctx: SdCtx, projectId: string, body: Record
         ),
       )
     : [];
-  return { searches: rows.map(toSearchDTO), skipped };
+  return { searches: rows.map((r) => toSearchDTO(r)), skipped };
 }
 
 /** Only a queued or failed search can be removed; its ranks go with it. Posts stay. */

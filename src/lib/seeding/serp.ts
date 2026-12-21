@@ -27,8 +27,16 @@ export interface SerpQuery {
 }
 
 const THAILAND = 2764;
-/** A depth-100 call took 79 s when measured; the route that runs it allows 300 s. */
-const TIMEOUT_MS = 200_000;
+/** Resolving the links adds up to 40 s and DataForSEO allows itself 260 s; the route that runs it allows 300 s. */
+const TIMEOUT_MS = 270_000;
+
+/**
+ * The body of the paid call. Google hands out its results as google.com/goto links; without resolve_goto_urls
+ * DataForSEO returns those as they are and no result can be recognised as a Facebook, Pantip or other post.
+ */
+export function serpTask(q: SerpQuery): Record<string, unknown> {
+  return { keyword: q.keyword, location_code: THAILAND, language_code: q.language, depth: q.depth, resolve_goto_urls: true };
+}
 
 interface SerpResponse {
   cost?: number;
@@ -53,11 +61,7 @@ export function readSerpResponse(resp: SerpResponse): SerpResult {
 
 export async function fetchSerp(q: SerpQuery): Promise<SerpResult> {
   try {
-    const resp = await dfsPost<SerpResponse>(
-      "/serp/google/organic/live/regular",
-      [{ keyword: q.keyword, location_code: THAILAND, language_code: q.language, depth: q.depth }],
-      TIMEOUT_MS,
-    );
+    const resp = await dfsPost<SerpResponse>("/serp/google/organic/live/regular", [serpTask(q)], TIMEOUT_MS);
     return readSerpResponse(resp);
   } catch (e) {
     const timedOut = (e as { name?: string } | null)?.name === "TimeoutError";

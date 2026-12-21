@@ -10,7 +10,9 @@ import { rowsToHtmlTable, rowsToTsv } from "@/lib/seeding/sheet";
 import { PLATFORMS, PLATFORM_LABEL, type Platform, type PostDTO, type ProjectDTO, type SearchDTO, type WorkStatus } from "@/lib/seeding/types";
 import BulkBar from "./BulkBar";
 import { filterPosts, platformCounts, viewCounts, type PostView } from "./filters";
+import PostBoard from "./PostBoard";
 import PostDetailDialog from "./PostDetailDialog";
+import ProjectDialog from "./ProjectDialog";
 import PostRow, { type PostPatch } from "./PostRow";
 import { SD_API, api, errMsg, selectCls } from "./shared";
 import type { PaidJobs } from "./usePaidJobs";
@@ -42,6 +44,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
   const [limit, setLimit] = useState(PAGE);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
   const openDetail = useCallback((id: string) => setDetailId(id), []);
 
   // A keyword that was deleted must not leave the list empty with no way to see why.
@@ -53,7 +56,11 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
 
   const filter = useMemo(() => ({ view, keyword, platform, query }), [view, keyword, platform, query]);
   const filtered = useMemo(() => filterPosts(posts, filter), [posts, filter]);
-  const counts = useMemo(() => platformCounts(posts, filter), [posts, filter]);
+  // The chips sit above the board, so they count answerable posts; the "all" table view also needs the "website" ones.
+  const chipFilter = useMemo(() => ({ view: view === "all" ? ("all" as const) : ("answerable" as const), keyword, platform, query }), [view, keyword, platform, query]);
+  const counts = useMemo(() => platformCounts(posts, chipFilter), [posts, chipFilter]);
+  const boardPosts = useMemo(() => filterPosts(posts, { view: "answerable", keyword, platform, query }), [posts, keyword, platform, query]);
+  const skipped = useMemo(() => boardPosts.filter((p) => p.workStatus === "skip").length, [boardPosts]);
   const totals = useMemo(() => viewCounts(posts), [posts]);
   const shown = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
 
@@ -101,33 +108,74 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
   const activePlatforms = PLATFORMS.filter((pl) => (counts.get(pl) ?? 0) > 0 || pl === platform);
 
   return (
-    <Panel
-      title="โพสต์ที่เจอ"
-      subtitle="โพสต์ที่ตอบได้อยู่ด้านบน เรียงตามคะแนนว่าควรไปทำ seeding ก่อน"
-      actions={
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-gray-500">ส่งออก</span>
-          {EXPORTS.map((x) => (
-            <a
-              key={x.scope}
-              href={`${SD_API}/projects/${projectId}/export?scope=${x.scope}`}
-              className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1.5")}
-            >
-              <Download className="h-3.5 w-3.5" />
-              {x.label}
-            </a>
-          ))}
-          <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={copying} onClick={() => void copyForSheet()}>
-            {copying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ClipboardCopy className="h-3.5 w-3.5" />}
-            คัดลอกไปวางใน Google Sheet
-          </Button>
-        </div>
-      }
-    >
-      {posts.length === 0 ? (
-        <EmptyState className="py-8" icon={<MessagesSquare className="h-6 w-6" />} title="ยังไม่มีโพสต์" description="ดึงอันดับของ keyword ก่อน โพสต์ที่เจอจะขึ้นที่นี่" />
-      ) : (
-        <>
+    <div className="grid gap-4">
+      <Panel title="บอร์ดงาน Seeding" subtitle="ทำจากซ้ายไปขวา อ่าน comment แล้วขอคำตอบ จากนั้นคัดลอกไปวางในโพสต์">
+        {posts.length === 0 ? (
+          <EmptyState className="py-8" icon={<MessagesSquare className="h-6 w-6" />} title="ยังไม่มีโพสต์" description="ดึงอันดับของ keyword ก่อน โพสต์ที่เจอจะขึ้นที่นี่" />
+        ) : (
+          <>
+            <div className="mb-2 flex flex-wrap items-center gap-3">
+              <select aria-label="Keyword" value={keyword} onChange={(e) => setKeyword(e.target.value)} className={cn(selectCls, "w-auto min-w-[10rem] max-w-full")}>
+                <option value="">ทุก keyword</option>
+                {keywords.map((k) => <option key={k} value={k}>{k}</option>)}
+              </select>
+              <SearchPill value={query} onChange={setQuery} placeholder="ค้นหาหัวข้อ เว็บ หมายเหตุ" className="w-full sm:w-64" />
+            </div>
+            <p className="mb-2 text-xs text-gray-500">ตัวกรองด้านบนใช้กับทั้งบอร์ดและตารางสรุปด้านล่าง</p>
+
+            <div className="mb-3 flex flex-wrap gap-1.5">
+              <Chip active={platform === "all"} tone={platform === "all" ? "info" : "muted"} onClick={() => setPlatform("all")}>ทุกแพลตฟอร์ม</Chip>
+              {activePlatforms.map((pl) => (
+                <Chip key={pl} active={platform === pl} tone={platform === pl ? "info" : "muted"} onClick={() => setPlatform(platform === pl ? "all" : pl)}>
+                  {PLATFORM_LABEL[pl]} {counts.get(pl) ?? 0}
+                </Chip>
+              ))}
+            </div>
+
+            {!project.brandName && project.competitors.length === 0 ? (
+              <p className="mb-3 text-xs text-gray-500">ใส่ชื่อแบรนด์และคู่แข่งในโปรเจกต์ก่อน ระบบถึงจะบอกได้ว่าใครถูกพูดถึง</p>
+            ) : null}
+            {project.links.length === 0 ? (
+              <p className="mb-3 flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                <span>ยังไม่ได้ใส่ลิงก์เว็บเรา คำตอบที่แนะนำจะไม่มีลิงก์กลับมาที่เว็บ</span>
+                <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setLinksOpen(true)}>ใส่ลิงก์</Button>
+              </p>
+            ) : null}
+
+            {totals.answerable === 0 ? (
+              <p className="py-8 text-center text-sm text-gray-500">keyword นี้ไม่เจอโพสต์ที่ตอบ comment ได้ ลองคำที่คนใช้ถามกัน เช่น เติมคำว่า รีวิว หรือ pantip</p>
+            ) : (
+              <PostBoard posts={boardPosts} project={project} apifyReady={apifyReady} aiReady={aiReady} jobs={jobs} onPatch={onPatch} onOpen={openDetail} />
+            )}
+            {skipped > 0 ? <p className="mt-2 text-xs text-gray-500">ข้ามไว้ {skipped} โพสต์ ดูได้ในตารางด้านล่าง</p> : null}
+          </>
+        )}
+      </Panel>
+
+      {posts.length > 0 ? (
+        <Panel
+          title="สรุปโพสต์ที่แนะนำให้ไปตอบ"
+          subtitle="เรียงจากควรไปก่อน พร้อมเหตุผล"
+          actions={
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-gray-500">ส่งออก</span>
+              {EXPORTS.map((x) => (
+                <a
+                  key={x.scope}
+                  href={`${SD_API}/projects/${projectId}/export?scope=${x.scope}`}
+                  className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1.5")}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {x.label}
+                </a>
+              ))}
+              <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={copying} onClick={() => void copyForSheet()}>
+                {copying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ClipboardCopy className="h-3.5 w-3.5" />}
+                คัดลอกไปวางใน Google Sheet
+              </Button>
+            </div>
+          }
+        >
           <div className="mb-3 flex flex-wrap items-center gap-3">
             <Segmented<PostView>
               ariaLabel="มุมมอง"
@@ -139,25 +187,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
                 { value: "all", label: "ทั้งหมด", count: totals.all },
               ]}
             />
-            <select aria-label="Keyword" value={keyword} onChange={(e) => setKeyword(e.target.value)} className={cn(selectCls, "w-auto min-w-[10rem] max-w-full")}>
-              <option value="">ทุก keyword</option>
-              {keywords.map((k) => <option key={k} value={k}>{k}</option>)}
-            </select>
-            <SearchPill value={query} onChange={setQuery} placeholder="ค้นหาหัวข้อ เว็บ หมายเหตุ" className="w-full sm:w-64" />
           </div>
-
-          <div className="mb-3 flex flex-wrap gap-1.5">
-            <Chip active={platform === "all"} tone={platform === "all" ? "info" : "muted"} onClick={() => setPlatform("all")}>ทุกแพลตฟอร์ม</Chip>
-            {activePlatforms.map((pl) => (
-              <Chip key={pl} active={platform === pl} tone={platform === pl ? "info" : "muted"} onClick={() => setPlatform(platform === pl ? "all" : pl)}>
-                {PLATFORM_LABEL[pl]} {counts.get(pl) ?? 0}
-              </Chip>
-            ))}
-          </div>
-
-          {!project.brandName && project.competitors.length === 0 ? (
-            <p className="mb-3 text-xs text-gray-500">ใส่ชื่อแบรนด์และคู่แข่งในโปรเจกต์ก่อน ระบบถึงจะบอกได้ว่าใครถูกพูดถึง</p>
-          ) : null}
 
           <BulkBar
             posts={selectedPosts}
@@ -178,7 +208,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
           ) : (
             <>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[84rem] text-left">
+                <table className="w-full min-w-[96rem] text-left">
                   <thead>
                     <tr className="text-xs text-gray-500">
                       <th className="w-10 px-2 py-2">
@@ -192,6 +222,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
                         />
                       </th>
                       <th className="px-2 py-2 text-right font-medium">คะแนน</th>
+                      <th className="px-2 py-2 font-medium">แนะนำ</th>
                       <th className="px-2 py-2 text-center font-medium">อันดับ</th>
                       <th className="px-2 py-2 font-medium">ประเภท</th>
                       <th className="px-2 py-2 font-medium">หัวข้อ</th>
@@ -227,8 +258,8 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
               </div>
             </>
           )}
-        </>
-      )}
+        </Panel>
+      ) : null}
       {detailId ? (
         <PostDetailDialog
           key={detailId}
@@ -237,11 +268,13 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
           post={posts.find((p) => p.id === detailId)}
           aiReady={aiReady}
           apifyReady={apifyReady}
+          hasLinks={project.links.length > 0}
           jobs={jobs}
           onClose={() => setDetailId(null)}
           onChanged={onChanged}
         />
       ) : null}
-    </Panel>
+      {linksOpen ? <ProjectDialog open onOpenChange={setLinksOpen} project={project} onSaved={() => onChanged()} /> : null}
+    </div>
   );
 }

@@ -4,7 +4,7 @@ import { exportRows as exportRowsOf, guardCell, postsToCsv, rowsToCsv } from "./
 import { makePost as post } from "./test-post";
 import type { MentionEntry } from "./types";
 
-const COLS = 14;
+const COLS = 15;
 const exportRows = (posts: Parameters<typeof exportRowsOf>[0], origin = "") => exportRowsOf(posts, origin);
 const entry = (over: Partial<MentionEntry> & { name: string }): MentionEntry => ({ count: 0, people: 0, inPost: false, signals: [], sample: null, ...over });
 
@@ -16,11 +16,11 @@ test("starts with a BOM and uses CRLF", () => {
   assert.equal(lines[2], "");
 });
 
-test("header has the 14 agreed columns in order", () => {
+test("header has the 15 agreed columns in order", () => {
   const head = exportRows([])[0];
   assert.deepEqual(head, [
     "คะแนน", "อันดับดีสุด", "Keyword", "Platform", "หัวข้อ", "ลิงก์", "จำนวนคน comment", "คู่แข่งที่ถูกพูดถึง",
-    "น่าจะมี seeding", "ข้อความที่จะใช้ตอบ", "ลิงก์รูป", "ผู้รับผิดชอบ", "สถานะ", "หมายเหตุ",
+    "น่าจะมี seeding", "ข้อความที่จะใช้ตอบ", "ลิงก์รูป", "ผู้รับผิดชอบ", "สถานะ", "หมายเหตุ", "ลิงก์เว็บเราในคำตอบ",
   ]);
   assert.equal(exportRows([post()])[1].length, COLS);
 });
@@ -28,7 +28,7 @@ test("header has the 14 agreed columns in order", () => {
 test("a plain post fills the columns", () => {
   const row = exportRows([post()], "https://app.test")[1];
   assert.deepEqual(row, [
-    "55 (เบื้องต้น)", "2", "ครีมกันแดด (#4) | sunscreen (#2)", "Pantip", "หัวข้อ", "https://pantip.com/topic/1", "~20", "", "", "", "", "", "ยังไม่ทำ", "",
+    "55 (เบื้องต้น)", "2", "ครีมกันแดด (#4) | sunscreen (#2)", "Pantip", "หัวข้อ", "https://pantip.com/topic/1", "~20", "", "", "", "", "", "ยังไม่ทำ", "", "",
   ]);
 });
 
@@ -67,6 +67,11 @@ test("the reply is the final text when set, else the suggestion", () => {
   assert.equal(exportRows([post({ finalReply: "   ", suggestedReply: "sug" })])[1][9], "sug");
   assert.equal(exportRows([post({ finalReply: null, suggestedReply: "sug" })])[1][9], "sug");
   assert.equal(exportRows([post({ finalReply: null, suggestedReply: null })])[1][9], "");
+});
+
+test("the page of our website that stands in the reply is the last column", () => {
+  assert.equal(exportRows([post({ replyLink: "https://example.com/a" })])[1][14], "https://example.com/a");
+  assert.equal(exportRows([post()])[1][14], "");
 });
 
 test("image link uses the origin; empty without an image", () => {

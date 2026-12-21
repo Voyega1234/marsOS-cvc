@@ -33,6 +33,7 @@ export function makePost(over: Partial<PostDTO> = {}): PostDTO {
     replyError: null,
     suggestedReply: null,
     finalReply: null,
+    replyLink: null,
     imageStatus: "none",
     imageError: null,
     imageId: null,

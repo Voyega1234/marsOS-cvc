@@ -250,3 +250,118 @@ export function planImage(posts: PostDTO[], overwrite: boolean): AiPlan {
   }
   return plan;
 }
+
+export type Stage = "found" | "reply" | "ready" | "done";
+
+/** The board column a post belongs to. Null = not on the board (cannot be answered, or skipped). */
+export function stageOf(p: PostDTO): Stage | null {
+  if (!p.answerable || p.workStatus === "skip") return null;
+  if (p.workStatus === "done") return "done";
+  if (hasReply(p) || p.finalReply?.trim()) return "ready";
+  if (p.commentReadAt || !canReadComments(p.platform)) return "reply";
+  return "found";
+}
+
+/** Posts per board column, best score first, then best Google rank. The input is not changed. */
+export function boardColumns(posts: PostDTO[]): Record<Stage, PostDTO[]> {
+  const out: Record<Stage, PostDTO[]> = { found: [], reply: [], ready: [], done: [] };
+  for (const p of posts) {
+    const s = stageOf(p);
+    if (s) out[s].push(p);
+  }
+  for (const list of Object.values(out)) {
+    list.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const ra = bestRank(a);
+      const rb = bestRank(b);
+      if (ra === rb) return 0;
+      if (ra == null) return 1;
+      if (rb == null) return -1;
+      return ra - rb;
+    });
+  }
+  return out;
+}
+
+/** The ticked posts of a column if any, else its first `size` posts. */
+export function nextBatch(column: PostDTO[], size = 10): PostDTO[] {
+  const ticked = column.filter((p) => p.selected);
+  return ticked.length > 0 ? ticked : column.slice(0, size);
+}
+
+/** The text to post: the team's own version when there is one, else the recommended one. */
+export function replyText(p: PostDTO): string {
+  return p.finalReply?.trim() ? p.finalReply : p.suggestedReply ?? "";
+}
+
+/** The picture of a YouTube link, or null for any other address. */
+export function youtubeThumb(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  const host = u.hostname.toLowerCase();
+  let id: string | null = null;
+  if (host === "youtu.be") {
+    id = u.pathname.split("/")[1] ?? null;
+  } else if (host === "youtube.com" || host === "www.youtube.com" || host === "m.youtube.com") {
+    const parts = u.pathname.split("/");
+    if (u.pathname === "/watch") id = u.searchParams.get("v");
+    else if (["shorts", "live", "embed"].includes(parts[1] ?? "")) id = parts[2] ?? null;
+  }
+  if (!id || !/^[\w-]{11}$/.test(id)) return null;
+  return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+}
+
+const THAI_LEADING_VOWELS = "เแโใไ";
+
+/** Up to two characters for an avatar. Thai leading vowels are skipped so the letter shown is a consonant. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean).map((w) => {
+    const chars = Array.from(w);
+    let i = 0;
+    while (i < chars.length - 1 && THAI_LEADING_VOWELS.includes(chars[i])) i++;
+    return chars.slice(i);
+  });
+  if (words.length === 0) return "";
+  if (words.length === 1) return words[0].slice(0, 2).join("");
+  return words[0][0] + words[1][0];
+}
+
+export type VerdictTone = "ok" | "info" | "warn" | "muted";
+
+/** Whether a post is worth answering now, in words for the summary table. */
+export function verdict(p: PostDTO): { label: string; tone: VerdictTone } {
+  if (!p.answerable) return { label: "ตอบไม่ได้", tone: "muted" };
+  if (p.workStatus === "done") return { label: "ตอบแล้ว", tone: "muted" };
+  if (p.workStatus === "skip") return { label: "ข้าม", tone: "muted" };
+  if (p.scoreProvisional && canReadComments(p.platform)) return { label: "อ่าน comment ก่อน", tone: "warn" };
+  if (p.score >= 60) return { label: "ควรไปตอบก่อน", tone: "ok" };
+  if (p.score >= 40) return { label: "น่าไปตอบ", tone: "info" };
+  return { label: "ไว้ทีหลัง", tone: "muted" };
+}
+
+/** Short reasons behind the score, joined for one line of the table. */
+export function reasonFor(p: PostDTO): string {
+  if (!p.answerable) return "";
+  const parts: string[] = [];
+  const best = bestRank(p);
+  if (best != null) parts.push(`อันดับ Google ${best}`);
+  if (p.commentReadAt) parts.push(`คนคุย ${p.commenters ?? 0} คน`);
+  else if (p.commentHint != null) parts.push(`comment ประมาณ ${p.commentHint}`);
+  const { competitors, own } = p.mentions;
+  [...competitors]
+    .filter((c) => c.count > 0)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 2)
+    .forEach((c) => parts.push(`พูดถึง ${c.name} ${c.count} ครั้ง`));
+  if (competitors.some((c) => c.signals.length > 0)) parts.push("น่าจะมีคู่แข่งมา seeding");
+  if (p.commentReadAt) {
+    if (own) parts.push("มีคนพูดถึงเราแล้ว");
+    else if (competitors.length > 0) parts.push("ยังไม่มีใครพูดถึงเรา");
+  }
+  return parts.join(" · ");
+}

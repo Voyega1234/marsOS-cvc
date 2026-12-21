@@ -58,7 +58,11 @@ export async function runSearch(
   if (res.ok) {
     try {
       hits = buildHits(res.items);
-      await saveHits({ orgId: who.orgId, projectId: search.projectId, searchId: search.id }, hits);
+      if (res.items.length > 0 && hits.length === 0) {
+        error = "Google ส่งลิงก์แบบซ่อนปลายทางมาทั้งหมด จึงไม่รู้ว่าเป็นโพสต์ไหน (รอบนี้ถูกคิดเงินแล้ว) กดลองใหม่ได้";
+      } else {
+        await saveHits({ orgId: who.orgId, projectId: search.projectId, searchId: search.id }, hits);
+      }
     } catch (e) {
       console.error("[seeding] could not save a search:", e instanceof Error ? e.message : e);
       error = "ดึงอันดับสำเร็จแต่บันทึกไม่สำเร็จ (รอบนี้ถูกคิดเงินแล้ว) กดลองใหม่ได้";

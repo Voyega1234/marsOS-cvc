@@ -137,6 +137,16 @@ export const REPLY_TONE_LABEL: Record<ReplyTone, string> = {
   brand: "ตอบในนามแบรนด์",
 };
 
+/** What the team has to know before posting a link on a platform. */
+export const LINK_NOTE: Partial<Record<Platform, string>> = {
+  pantip: "Pantip ลบโพสต์ที่เป็นโฆษณาหรือแปะลิงก์ขายได้ อ่านกติกาห้องก่อน และตอบคำถามให้ครบก่อนแนบลิงก์",
+  facebook: "ถ้าเป็นกลุ่ม แอดมินอาจต้องอนุมัติหรือห้ามแปะลิงก์ อ่านกฎกลุ่มก่อน",
+  reddit: "หลาย subreddit ลบลิงก์โปรโมต อ่านกฎก่อนโพสต์",
+  instagram: "ลิงก์ใน comment ของ Instagram กดไม่ได้ คนอ่านต้องพิมพ์เอง",
+  tiktok: "ลิงก์ใน comment ของ TikTok กดไม่ได้ คนอ่านต้องพิมพ์เอง",
+  youtube: "YouTube อาจกัก comment ที่มีลิงก์ไว้ตรวจ และลิงก์ใน comment ของ Shorts กดไม่ได้",
+};
+
 export interface ReplyVariant {
   tone: ReplyTone;
   text: string;
@@ -153,6 +163,8 @@ export interface ReplyAdvice {
   recommended: number;
   imageIdea: string;
   cautions: string[];
+  /** The page of our website put into the replies that name the brand. Missing in advice written without links. */
+  link?: string | null;
   /** False when the reply was written without the comments. */
   usedComments: boolean;
   createdAt: string;
@@ -175,6 +187,13 @@ export interface Competitor {
   aliases: string[];
 }
 
+/** A page of our own website that a reply may send readers to. */
+export interface ProjectLink {
+  url: string;
+  /** What the page is about, so the best one can be picked for each post. */
+  label: string;
+}
+
 export interface ProjectDTO {
   id: string;
   name: string;
@@ -183,6 +202,7 @@ export interface ProjectDTO {
   brandInfo: string | null;
   competitors: Competitor[];
   weights: ScoreWeights;
+  links: ProjectLink[];
   createdAt: string;
   updatedAt: string;
 }
@@ -207,6 +227,8 @@ export interface SearchDTO {
   costUsd: number;
   createdAt: string;
   finishedAt: string | null;
+  /** True when this pull kept only hidden Google links, so the keyword has to be pulled again. */
+  needsRepull: boolean;
 }
 
 export interface PostRank {
@@ -254,6 +276,8 @@ export interface PostDTO {
   /** The recommended text of the last reply run, used when finalReply is empty. */
   suggestedReply: string | null;
   finalReply: string | null;
+  /** The page of our website that stands in the reply to use (finalReply, else suggestedReply). */
+  replyLink: string | null;
 
   imageStatus: JobStatus;
   imageError: string | null;

@@ -19,6 +19,7 @@ const HEADER = [
   "ผู้รับผิดชอบ",
   "สถานะ",
   "หมายเหตุ",
+  "ลิงก์เว็บเราในคำตอบ",
 ];
 
 /** Titles and notes come from strangers: a cell that a spreadsheet could read as a formula gets a leading apostrophe. */
@@ -65,6 +66,7 @@ export function exportRows(posts: PostDTO[], origin: string): string[][] {
       guardCell(p.assignee ?? ""),
       WORK_STATUS_LABEL[p.workStatus] ?? p.workStatus,
       guardCell(p.note ?? ""),
+      guardCell(p.replyLink ?? ""),
     ]);
   }
   return rows;

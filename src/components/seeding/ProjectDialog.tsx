@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { DEFAULT_WEIGHTS, MAX_BRAND_INFO, MAX_COMPETITORS, type ProjectDTO, type ScoreWeights } from "@/lib/seeding/types";
+import { MAX_LINKS, formatLinkLines, parseLinkLines } from "@/lib/seeding/links";
 import { formatAliasList, formatCompetitorLines, parseAliasList, parseCompetitorLines, parseWeight } from "./filters";
 import { SD_API, Field, api, errMsg } from "./shared";
 
@@ -25,6 +26,7 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
   const [competitors, setCompetitors] = useState("");
   const [aliases, setAliases] = useState("");
   const [brandInfo, setBrandInfo] = useState("");
+  const [linkText, setLinkText] = useState("");
   const [weights, setWeights] = useState<Record<keyof ScoreWeights, string>>({ rank: "", comments: "", competitor: "" });
   const [saving, setSaving] = useState(false);
 
@@ -33,6 +35,14 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
     comments: parseWeight(weights.comments) ?? 0,
     competitor: parseWeight(weights.competitor) ?? 0,
   };
+  const linkParse = parseLinkLines(linkText);
+  const linkLineCount = linkText.split(/\r?\n/).filter((l) => l.trim()).length;
+  const linksError =
+    linkParse.bad.length > 0
+      ? `บรรทัดนี้ใช้ไม่ได้: ${linkParse.bad[0]} (ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://)`
+      : linkLineCount > MAX_LINKS
+        ? `ใส่ได้ไม่เกิน ${MAX_LINKS} ลิงก์ (ตอนนี้ ${linkLineCount} บรรทัด)`
+        : null;
   const weightsOk = parsed.rank + parsed.comments + parsed.competitor > 0;
 
   // Filled once per opening. The page reloads the project every few seconds while a job runs, and that must not
@@ -47,12 +57,13 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
     setCompetitors(project ? formatCompetitorLines(project.competitors) : "");
     setAliases(project ? formatAliasList(project.brandAliases) : "");
     setBrandInfo(project?.brandInfo ?? "");
+    setLinkText(project ? formatLinkLines(project.links) : "");
     const w = project?.weights ?? DEFAULT_WEIGHTS;
     setWeights({ rank: String(w.rank), comments: String(w.comments), competitor: String(w.competitor) });
   }, [open]);
 
   async function save() {
-    if (!name.trim() || saving) return;
+    if (!name.trim() || saving || linksError) return;
     if (!weightsOk) {
       toast.error("น้ำหนักคะแนนต้องมีอย่างน้อยหนึ่งช่องที่มากกว่า 0");
       return;
@@ -65,6 +76,7 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
       brandInfo: brandInfo.trim() || null,
       competitors: parseCompetitorLines(competitors),
       weights: parsed,
+      links: linkParse.links,
     };
     try {
       if (project) {
@@ -110,6 +122,14 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
             <Textarea id="sd-brand-info" rows={5} value={brandInfo} maxLength={MAX_BRAND_INFO} onChange={(e) => setBrandInfo(e.target.value)} />
           </Field>
           <Field
+            label="ลิงก์เว็บเราที่อยากให้คนกดเข้ามา (ไม่บังคับ)"
+            htmlFor="sd-links"
+            hint={`หนึ่งบรรทัดต่อหนึ่งลิงก์ เขียนว่า https://example.com/page | หน้านี้เรื่องอะไร (ไม่เกิน ${MAX_LINKS} ลิงก์) AI เลือกหน้าที่ตรงกับโพสต์`}
+          >
+            <Textarea id="sd-links" rows={3} value={linkText} onChange={(e) => setLinkText(e.target.value)} />
+            {linksError ? <p className="mt-1 text-xs text-red-600">{linksError}</p> : null}
+          </Field>
+          <Field
             label="คู่แข่ง (ไม่บังคับ)"
             htmlFor="sd-competitors"
             hint={`หนึ่งบรรทัดต่อหนึ่งราย เขียนว่า ชื่อ, ชื่อเรียกอื่น, ชื่อเรียกอื่น (ไม่เกิน ${MAX_COMPETITORS} ราย)`}
@@ -145,7 +165,7 @@ export default function ProjectDialog({ open, onOpenChange, project, onSaved }: 
         </div>
         <DialogFooter className="gap-2 sm:gap-2">
           <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>ยกเลิก</Button>
-          <Button type="button" disabled={saving || !name.trim() || !weightsOk} onClick={() => void save()}>
+          <Button type="button" disabled={saving || !name.trim() || !weightsOk || linksError !== null} onClick={() => void save()}>
             {saving ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
             {project ? "บันทึก" : "สร้างโปรเจกต์"}
           </Button>

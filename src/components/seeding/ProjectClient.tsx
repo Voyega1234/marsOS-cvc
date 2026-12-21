@@ -155,7 +155,7 @@ export default function ProjectClient({ id }: { id: string }) {
         <div className="grid gap-4">
           <ProjectHeader project={data.project} onSaved={() => void reload()} />
           <KeywordForm projectId={id} providerReady={data.providerReady} onCreated={onCreated} />
-          <KeywordList searches={searches} busyIds={busyIds} providerReady={data.providerReady} onRun={onRun} onChanged={() => void reload()} />
+          <KeywordList projectId={id} searches={searches} busyIds={busyIds} providerReady={data.providerReady} onRun={onRun} onCreated={onCreated} onChanged={() => void reload()} />
           <PostsPanel
             projectId={id}
             project={data.project}

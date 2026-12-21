@@ -9,6 +9,9 @@ import { planCommentRead } from "./filters";
 import { thb } from "./shared";
 import type { CommentRequest } from "./usePaidJobs";
 
+/** Comments read per post unless the user picks another number. The board quotes with the same number. */
+export const DEFAULT_READ_PER_POST = DEFAULT_COMMENTS_PER_POST;
+
 function price(usd: number): string {
   return usd <= 0 ? "ฟรี" : `ไม่เกิน ${thb(usd)}`;
 }
@@ -20,7 +23,7 @@ export default function ReadCommentsDialog({ onClose, posts, apifyReady, onConfi
   apifyReady: boolean;
   onConfirm: (groups: CommentRequest[], perPost: number, reread: boolean) => void;
 }) {
-  const [perPost, setPerPost] = useState<number>(DEFAULT_COMMENTS_PER_POST);
+  const [perPost, setPerPost] = useState<number>(DEFAULT_READ_PER_POST);
   const [reread, setReread] = useState(false);
   const plan = useMemo(() => planCommentRead(posts, { perPost, reread, apifyReady }), [posts, perPost, reread, apifyReady]);
 

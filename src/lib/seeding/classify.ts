@@ -156,6 +156,16 @@ function postIdOf(site: Site, host: string, s: string[], q: URLSearchParams): st
   }
 }
 
+/** A Google redirect whose real address was not resolved. It says nothing about the page behind it. */
+export function isGoogleGoto(raw: string): boolean {
+  try {
+    const u = new URL(String(raw ?? "").trim());
+    return /^(www\.)?google\.[a-z.]+$/.test(u.hostname.toLowerCase()) && u.pathname === "/goto";
+  } catch {
+    return false;
+  }
+}
+
 /** Null when the text is not an http(s) URL. */
 export function classifyUrl(raw: string): Classified | null {
   let u: URL;
@@ -192,7 +202,7 @@ export function classifyUrl(raw: string): Classified | null {
 const NUM = String.raw`(\d[\d,]*(?:\.\d+)?)\s*([kKmM])?\s*\+?`;
 const COMMENT_PATTERNS: RegExp[] = [
   new RegExp(String.raw`(?<![\w.,])${NUM}\s*(?:comments?|answers?|ความคิดเห็น|คำตอบ)`, "i"),
-  new RegExp(String.raw`ความคิดเห็น\s*${NUM}\s*รายการ`, "i"),
+  new RegExp(String.raw`ความคิดเห็น(?:กว่า)?\s*${NUM}\s*รายการ`, "i"),
 ];
 
 function toCount(num: string, unit: string | undefined): number | null {
@@ -225,13 +235,13 @@ function rankOf(item: RawOrganic, index: number): number {
   return index + 1;
 }
 
-/** One hit per post (the best rank wins), in input order. Rows without a valid URL are skipped. */
+/** One hit per post (the best rank wins), in input order. Rows without a valid URL and unresolved Google redirects are skipped. */
 export function buildHits(items: RawOrganic[]): SerpHit[] {
   const out: SerpHit[] = [];
   const byKey = new Map<string, SerpHit>();
   (items ?? []).forEach((item, index) => {
     const url = typeof item?.url === "string" ? item.url.trim() : "";
-    if (!url) return;
+    if (!url || isGoogleGoto(url)) return;
     const c = classifyUrl(url);
     if (!c) return;
     const title = (item.title ?? "").trim() || url;
