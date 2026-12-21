@@ -22,6 +22,7 @@ export const AI_COST_MODULES: readonly AiCostModule[] = [
   { key: "report", label: "Report / SEO Lab" },
   { key: "local_seo", label: "Local SEO" },
   { key: "website_monitor", label: "Website Monitor" },
+  { key: "mars_report", label: "Mars Report" },
   { key: "other", label: "อื่นๆ" },
 ] as const;
 
@@ -40,6 +41,7 @@ const RULES: ReadonlyArray<{ test: (t: string) => boolean; key: string }> = [
   { test: (t) => t.startsWith("WEBSITE_BUILDER_") || t.startsWith("WEBSITE_BUILDER."), key: "website_builder" },
   { test: (t) => t.startsWith("LOCAL_SEO_"), key: "local_seo" },
   { test: (t) => t.startsWith("WEBSITE_MONITOR_"), key: "website_monitor" },
+  { test: (t) => t.startsWith("MARS_REPORT_"), key: "mars_report" },
   { test: (t) => t.startsWith("UPLOAD_"), key: "upload_article" },
   { test: (t) => t.startsWith("SME_"), key: "sme" },
   { test: (t) => t.startsWith("LAB_"), key: "article_lab" },

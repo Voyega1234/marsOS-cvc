@@ -19,6 +19,14 @@ const GIS_SRC = 'https://accounts.google.com/gsi/client'
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id'
 export const NEW_DOC_URL = 'https://docs.new'
+export const NEW_SHEET_URL = 'https://sheets.new'
+
+/** ไฟล์ที่ให้ Drive แปลงเป็นเอกสารของ Google */
+export type GoogleFileKind = 'doc' | 'sheet'
+const GOOGLE_FILE: Record<GoogleFileKind, { mime: string; google: string; path: string }> = {
+  doc: { mime: DOCX_MIME, google: 'application/vnd.google-apps.document', path: 'document' },
+  sheet: { mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', google: 'application/vnd.google-apps.spreadsheet', path: 'spreadsheets' },
+}
 
 export interface GoogleDocsSource {
   html: string
@@ -195,13 +203,14 @@ export function driveErrorMessage(status: number, body: unknown): string {
   return `Google Drive ตอบกลับ ${status}` + (err?.message ? `: ${err.message}` : '')
 }
 
-async function uploadDocxAsGoogleDoc(docx: Blob, title: string, token: string): Promise<string> {
+async function uploadAsGoogleFile(kind: GoogleFileKind, file: Blob, title: string, token: string): Promise<string> {
+  const type = GOOGLE_FILE[kind]
   const form = new FormData()
   form.append('metadata', new Blob(
-    [JSON.stringify({ name: title.trim() || 'บทความ', mimeType: 'application/vnd.google-apps.document' })],
+    [JSON.stringify({ name: title.trim() || 'บทความ', mimeType: type.google })],
     { type: 'application/json' },
   ))
-  form.append('file', new Blob([docx], { type: DOCX_MIME }))
+  form.append('file', new Blob([file], { type: type.mime }))
   const res = await fetch(UPLOAD_URL, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form })
   const data = await res.json().catch(() => null) as { id?: string } | null
   if (!res.ok || !data?.id) {
@@ -212,7 +221,7 @@ async function uploadDocxAsGoogleDoc(docx: Blob, title: string, token: string): 
     }
     throw new Error(driveErrorMessage(res.status, data))
   }
-  return `https://docs.google.com/document/d/${encodeURIComponent(data.id)}/edit`
+  return `https://docs.google.com/${type.path}/d/${encodeURIComponent(data.id)}/edit`
 }
 
 // ───────────────────────── Clipboard ─────────────────────────
@@ -390,20 +399,20 @@ async function copyForGoogleDocs(o: GoogleDocsSource): Promise<void> {
 // ───────────────────────── ปุ่ม Google Docs ─────────────────────────
 
 /** เปิดแท็บ — คืน false เมื่อโดนบล็อก popup (ให้ UI แสดงปุ่มเปิดเองแทน) */
-function openTab(url: string): boolean {
+export function openTab(url: string): boolean {
   const w = window.open(url, '_blank')
   if (!w) return false
   w.opener = null
   return true
 }
 
-function openPendingTab(): Window | null {
+function openPendingTab(name = 'Google Doc'): Window | null {
   const tab = window.open('', '_blank')
   if (tab) {
     try {
-      tab.document.title = 'Google Docs'
+      tab.document.title = `${name}s`
       tab.document.body.style.cssText = 'font-family:system-ui,sans-serif;color:#475569;padding:48px;text-align:center'
-      tab.document.body.textContent = 'กำลังสร้าง Google Doc…'
+      tab.document.body.textContent = `กำลังสร้าง ${name}…`
     } catch { /* แท็บว่างของบางเบราว์เซอร์เขียนไม่ได้ — ไม่เป็นไร */ }
   }
   return tab
@@ -418,17 +427,22 @@ export async function sendToGoogleDocs(o: GoogleDocsSource, buildDocx: () => Pro
     await copyForGoogleDocs(o)
     return { mode: 'clipboard', url: NEW_DOC_URL, opened: openTab(NEW_DOC_URL) }
   }
+  return { mode: 'drive', ...await sendFileToGoogle('doc', o.title, buildDocx) }
+}
+
+/** สร้างไฟล์แล้วให้ Drive แปลงเป็น Google Doc / Google Sheet ใน Drive ของคนกด — เรียกตรงจาก onClick เหมือนด้านบน */
+export async function sendFileToGoogle(kind: GoogleFileKind, title: string, build: () => Promise<Blob>): Promise<{ url: string; opened: boolean }> {
   // มี token แล้ว = ไม่มี popup ขอสิทธิ์ — เปิดแท็บรอไว้ตอนคลิกเลย
-  const tab = hasDriveToken() ? openPendingTab() : null
+  const tab = hasDriveToken() ? openPendingTab(kind === 'doc' ? 'Google Doc' : 'Google Sheet') : null
   try {
-    const [token, docx] = await Promise.all([getDriveToken(), buildDocx()])
-    const url = await uploadDocxAsGoogleDoc(docx, o.title, token)
+    const [token, file] = await Promise.all([getDriveToken(), build()])
+    const url = await uploadAsGoogleFile(kind, file, title, token)
     if (tab && !tab.closed) {
       tab.opener = null
       tab.location.href = url
-      return { mode: 'drive', url, opened: true }
+      return { url, opened: true }
     }
-    return { mode: 'drive', url, opened: openTab(url) }
+    return { url, opened: openTab(url) }
   } catch (e) {
     tab?.close()
     throw e

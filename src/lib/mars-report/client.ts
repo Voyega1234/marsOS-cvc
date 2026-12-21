@@ -1,0 +1,69 @@
+/** Mars Report: calls to the module's own API, for the browser. Every failure is an Error with a Thai message. */
+import type { ReportTask } from "./plan";
+import type { ChatTurn, MarsReport, ReportAnalysis, ReportModelsResponse, ReportPeriod, SourceResult, SourceTargets, UsageInfo } from "./types";
+
+async function failure(res: Response): Promise<Error> {
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  if (typeof body?.error === "string") return new Error(body.error);
+  return new Error(res.status === 413 ? "ข้อมูลมากเกินไป ลองเลือกแหล่งข้อมูลให้น้อยลง" : `ระบบตอบกลับผิดพลาด (${res.status})`);
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api/mars-report/${path}`, init).catch((e: Error) => {
+    if (e.name === "AbortError") throw e;
+    throw new Error("เชื่อมต่อระบบไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่");
+  });
+  if (!res.ok) throw await failure(res);
+  return (await res.json()) as T;
+}
+
+const post = (body: unknown, signal?: AbortSignal): RequestInit => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+
+export const fetchTargets = () => call<{ sources: SourceTargets[] }>("targets", { cache: "no-store" }).then((r) => r.sources);
+export const fetchModels = () => call<ReportModelsResponse>("models");
+export const fetchSource = (t: ReportTask, period: ReportPeriod, signal: AbortSignal) =>
+  call<SourceResult>("source", post({ source: t.source, targetId: t.target.id, period }, signal));
+
+/** What the AI is given: the digest of each source, never the full tables */
+function aiInput(r: Pick<MarsReport, "request" | "subject" | "period" | "results">) {
+  return {
+    request: r.request,
+    subject: r.subject,
+    period: r.period,
+    sources: r.results.map((x) => ({ source: x.source, target: x.target.name, empty: x.empty, emptyReason: x.emptyReason, facts: x.facts, notes: x.notes })),
+  };
+}
+
+export const fetchAnalysis = (r: MarsReport, model: string, signal: AbortSignal) =>
+  call<{ analysis: ReportAnalysis; usage: UsageInfo }>("analyze", post({ ...aiInput(r), model }, signal));
+
+/** A question about a finished report; `onText` receives the answer so far. */
+export async function askAboutReport(
+  o: { report: MarsReport; messages: ChatTurn[]; model: string; signal: AbortSignal; onText: (text: string) => void },
+): Promise<{ text: string; usage?: UsageInfo; cut: boolean }> {
+  const res = await fetch("/api/mars-report/chat", post({ report: aiInput(o.report), analysis: o.report.analysis, messages: o.messages, model: o.model }, o.signal));
+  if (!res.ok || !res.body) throw await failure(res);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+  let end: { usage?: UsageInfo; cut: boolean } | null = null;
+  const line = (raw: string) => {
+    if (!raw.trim()) return;
+    const m = JSON.parse(raw) as { d?: string; done?: UsageInfo; cut?: boolean; error?: string };
+    if (m.error) throw new Error(m.error);
+    if (m.d) o.onText((text += m.d));
+    if (m.done) end = { usage: m.done, cut: m.cut === true };
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffer += decoder.decode(value, { stream: !done });
+    const lines = buffer.split("\n");
+    buffer = done ? "" : lines.pop() ?? "";
+    lines.forEach(line);
+    if (done) break;
+  }
+  const finished = end as { usage?: UsageInfo; cut: boolean } | null;
+  if (!finished) throw new Error("การเชื่อมต่อขาดก่อนตอบจบ ลองถามใหม่");
+  return { text, ...finished };
+}

@@ -177,6 +177,8 @@ export async function orChat(params: {
   model?: string
   maxTokens?: number
   temperature?: number
+  /** ระดับการคิดของโมเดลแบบ reasoning — ส่งเฉพาะโมเดลที่รองรับ (ดู efforts ใน openrouter-models) */
+  reasoningEffort?: 'low' | 'medium' | 'high'
   /** เปิด web search plugin (แทน Google Search grounding ของ Gemini เดิม) */
   webSearch?: boolean
   /** ใช้คู่กับ webSearch: จำกัดโดเมน/จำนวนผล ไม่ส่ง = ค่าเดิม */
@@ -199,6 +201,7 @@ export async function orChat(params: {
   }
   if (params.maxTokens) body.max_tokens = params.maxTokens
   if (typeof params.temperature === 'number') body.temperature = params.temperature
+  if (params.reasoningEffort) body.reasoning = { effort: params.reasoningEffort }
   if (params.webSearch) {
     const o = params.webSearchOptions
     body.plugins = [{
@@ -383,6 +386,8 @@ export async function orChatStream(params: {
   model?: string
   maxTokens?: number
   temperature?: number
+  /** ระดับการคิดของโมเดลแบบ reasoning — ส่งเฉพาะโมเดลที่รองรับ (ดู efforts ใน openrouter-models) */
+  reasoningEffort?: 'low' | 'medium' | 'high'
   timeoutMs?: number
   onDelta: (text: string) => void
 }): Promise<{ text: string; usage: ORUsage; finishReason: string }> {
@@ -395,6 +400,7 @@ export async function orChatStream(params: {
   }
   if (params.maxTokens) body.max_tokens = params.maxTokens
   if (typeof params.temperature === 'number') body.temperature = params.temperature
+  if (params.reasoningEffort) body.reasoning = { effort: params.reasoningEffort }
 
   await acquireSlot()
   let res: Response

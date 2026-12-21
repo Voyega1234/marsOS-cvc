@@ -23,6 +23,10 @@ export interface OrModelOption {
   /** text models: US dollars per 1 million tokens */
   promptPerM?: number
   completionPerM?: number
+  /** text models: set only when the model accepts response_format (JSON answers) */
+  jsonMode?: true
+  /** text models: reasoning effort levels the model accepts; absent = it takes none */
+  efforts?: string[]
   /** image models: accepts reference images (needed for covers drawn from a reference) */
   imageInput?: boolean
 }
@@ -65,6 +69,7 @@ export function toTextModelOptions(json: unknown): OrModelOption[] {
     if (outputs.length !== 1 || outputs[0] !== 'text') continue
     const pricing = isObj(m.pricing) ? m.pricing : {}
     const top = isObj(m.top_provider) ? m.top_provider : {}
+    const efforts = strList(isObj(m.reasoning) ? m.reasoning.supported_efforts : null)
     out.push({
       id: m.id,
       name: typeof m.name === 'string' && m.name ? m.name : m.id,
@@ -72,6 +77,8 @@ export function toTextModelOptions(json: unknown): OrModelOption[] {
       maxOutput: posInt(top.max_completion_tokens),
       promptPerM: perMillion(pricing.prompt),
       completionPerM: perMillion(pricing.completion),
+      ...(strList(m.supported_parameters).includes('response_format') ? { jsonMode: true as const } : {}),
+      ...(efforts.length > 0 ? { efforts } : {}),
     })
   }
   return out.sort(byName)

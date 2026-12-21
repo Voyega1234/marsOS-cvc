@@ -15,6 +15,7 @@ import { fetchProjectsList } from "@/lib/client/projects-list";
 const PAGE_LABELS: Record<string, string> = {
   "/dashboard":            "หน้าหลัก",
   "/morning-brief":        "News & Update",
+  "/mars-report":          "Mars Report",
   "/upload-article":       "Upload Article",
   "/pbn-backlinks":        "PBN Backlinks",
   "/keyword-research":     "Keyword Research",

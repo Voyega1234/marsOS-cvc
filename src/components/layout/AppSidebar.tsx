@@ -46,6 +46,7 @@ import {
   ScanSearch,
   MapPin,
   LayoutDashboard,
+  FileChartColumn,
 } from "lucide-react";
 import { canUseLineTracking } from "@/lib/line-tracking/access";
 import { canUseLocalSeo } from "@/lib/local-seo/access";
@@ -76,7 +77,7 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
     ];
   }
 
-  // เมนูหลัก: News & Update / SEO SME / Upload Article / PBN Backlinks / Keyword Research / Website Builder / Studio / Setting
+  // เมนูหลัก: News & Update / Mars Report / SEO SME / Upload Article / PBN Backlinks / Keyword Research / Website Builder / Studio / Setting
   const base: Route[] = [
     {
       id: "morning-brief",
@@ -85,6 +86,12 @@ function buildRoutes(briefBadge: number, role: UserRole): Route[] {
       link: "/morning-brief",
       badge: briefBadge,
       badgeVariant: "red" as const,
+    },
+    {
+      id: "mars-report",
+      title: "Mars Report",
+      icon: <FileChartColumn className="size-4" />,
+      link: "/mars-report",
     },
     {
       id: "projects",
