@@ -100,12 +100,26 @@ export default function KeywordList({ projectId, searches, busyIds, providerRead
           {searches.map((s) => {
             const st = STATUS[s.status];
             const busy = busyIds.has(s.id);
+            const pulling = s.status === "running" || (busy && s.status !== "done");
             return (
-              <li key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-input bg-white/80 p-3 dark:bg-white/5">
+              <li
+                key={s.id}
+                aria-busy={pulling}
+                className={`relative flex flex-wrap items-center gap-x-4 gap-y-2 overflow-hidden rounded-2xl border p-3 transition-colors ${
+                  pulling ? "border-blue-300 bg-blue-50/70 dark:border-blue-400/40 dark:bg-blue-500/10" : "border-input bg-white/80 dark:bg-white/5"
+                }`}
+              >
                 <div className="min-w-0 flex-1 basis-56">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="break-words text-sm font-semibold text-brand-navy">{s.keyword}</span>
-                    <Chip tone={st.tone} dot>{busy && s.status === "queued" ? "กำลังส่งคำสั่ง" : st.label}</Chip>
+                    {pulling ? (
+                      <Chip tone="info">
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                        {s.status === "running" ? st.label : "กำลังส่งคำสั่ง"}
+                      </Chip>
+                    ) : (
+                      <Chip tone={st.tone} dot>{st.label}</Chip>
+                    )}
                     <Chip tone="muted">{s.language === "th" ? "ไทย" : "English"} Top {s.depth}</Chip>
                   </div>
                   <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-gray-500">
@@ -116,7 +130,7 @@ export default function KeywordList({ projectId, searches, busyIds, providerRead
                   {s.status === "done" && s.needsRepull ? (
                     <p className="mt-1 text-xs text-amber-700">รอบก่อน Google ส่งลิงก์แบบซ่อนปลายทางมา จึงไม่รู้ว่าเป็นโพสต์ไหน ต้องดึงใหม่</p>
                   ) : null}
-                  {s.status === "failed" && s.error ? <p className="mt-1 break-words text-xs text-red-600 dark:text-red-300">{s.error}</p> : null}
+                  {s.status === "failed" && s.error && !pulling ? <p className="mt-1 break-words text-xs text-red-600 dark:text-red-300">{s.error}</p> : null}
                 </div>
                 <div className="flex items-center gap-2">
                   {s.status === "queued" ? (
@@ -147,6 +161,11 @@ export default function KeywordList({ projectId, searches, busyIds, providerRead
                     </Button>
                   ) : null}
                 </div>
+                {pulling ? (
+                  <span className="absolute inset-x-0 bottom-0 h-1 overflow-hidden bg-blue-100 dark:bg-blue-500/20" aria-hidden>
+                    <span className="block h-full w-1/3 animate-sweep-bar rounded-full bg-blue-500" />
+                  </span>
+                ) : null}
               </li>
             );
           })}
