@@ -117,6 +117,9 @@ export async function collectGsc(ctx: CollectCtx, targetId: string, period: Repo
     queriesNearPageOne: data.strikingDistance.slice(0, 8).map((q) => ({ query: q.query, position: pos(q), impressions: q.impressions, clicks: q.clicks })),
     queriesWithLowCtr: data.lowCtr.slice(0, 6).map((q) => ({ query: q.query, impressions: q.impressions, ctrPct: ctr(q), position: pos(q) })),
     queriesWithCompetingPages: data.cannibalization.slice(0, 5).map((c) => ({ query: c.query, pages: c.pages.length, impressions: c.totalImpressions })),
+    positionBuckets: data.positionBuckets.current.map((b, i) => ({
+      bucket: b.bucket, queries: b.count, clicks: b.clicks, previousQueries: data.positionBuckets.previous[i]?.count ?? null,
+    })),
     devices: data.devices.map((d) => ({ device: d.label, clicks: d.clicks, impressions: d.impressions })),
     topCountries: data.countries.slice(0, 5).map((c) => ({ country: c.name, clicks: c.clicks })),
     uploadedArticles: {

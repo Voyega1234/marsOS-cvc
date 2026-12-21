@@ -114,6 +114,27 @@ export async function collectBrandRadar(
     aiSearchTopics: feed.insight.queryGroups.slice(0, 8).map((q) => ({ topic: q.group, searches: q.searches, answers: q.answers })),
   };
   if (brandRow) (facts.totals as Record<string, unknown>).timesNamedInText = brandRow.occurrences;
+  // Scan Progress and Scorecard are slides of their own, so the AI needs their numbers too
+  if (feed.scans?.length) {
+    facts.scanProgress = feed.scans.slice(-8).map((s) => ({
+      round: s.label, answers: s.asked, namingBrand: s.mentioned, mentionRatePct: pct(s.mentionRate), citationRatePct: pct(s.citationRate), visibilityPct: pct(s.appearRate),
+    }));
+  }
+  const sc = feed.scorecard;
+  if (sc) {
+    const month = (m: NonNullable<typeof sc.months.current>) => ({ month: m.month, answers: m.asked, mentionRatePct: pct(m.mentionRate), citationRatePct: pct(m.citationRate), visibilityPct: pct(m.appearRate), avgPositionLowerIsBetter: round1(m.avgPosition) });
+    facts.scorecard = {
+      grades: sc.grades.map((g) => ({
+        metric: g.metric === "mention" ? "การกล่าวถึง" : g.metric === "citation" ? "การอ้างอิงเว็บเรา" : "ลำดับในคำตอบ",
+        ours: g.metric === "position" ? round1(g.value) : pct(g.value),
+        bestCompetitor: g.bestCompetitor ? { name: g.bestCompetitor.name, value: g.metric === "position" ? round1(g.bestCompetitor.value) : pct(g.bestCompetitor.value) } : null,
+        grade: g.grade === "good" ? "ดี" : g.grade === "fair" ? "พอใช้" : g.grade === "poor" ? "ต้องปรับปรุง" : "ยังตัดเกรดไม่ได้",
+        rank: g.rank, outOf: g.outOf,
+      })),
+      thisMonth: sc.months.current ? month(sc.months.current) : null,
+      lastMonth: sc.months.previous ? month(sc.months.previous) : null,
+    };
+  }
 
   const tables: DataTable[] = [
     {

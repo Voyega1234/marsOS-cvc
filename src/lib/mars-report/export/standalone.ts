@@ -69,7 +69,8 @@ const EXTRA_CSS = `
 .report-file{max-width:72rem;margin:0 auto;padding:2rem 1.5rem}
 .report-file button,.report-file select,.report-file input{pointer-events:none}
 @media (max-width:640px){.report-file{padding:1rem .75rem}}
-@media print{.report-file{max-width:none;padding:0}.report-file section>*,.report-file tr{break-inside:avoid}body::before{print-color-adjust:exact;-webkit-print-color-adjust:exact}}`;
+@page{size:A4 landscape;margin:10mm}
+@media print{.report-file{max-width:none;padding:0}.report-slide{break-after:page;break-inside:auto;box-shadow:none}.report-file section>*,.report-file tr{break-inside:avoid}body::before{print-color-adjust:exact;-webkit-print-color-adjust:exact}}`;
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 

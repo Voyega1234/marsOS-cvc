@@ -4,6 +4,7 @@ import {
   Paragraph, ShadingType, Table, TableCell, TableRow, TextRun, VerticalAlign, WidthType,
 } from "docx";
 import { SOURCES } from "../sources";
+import { buildSlides } from "../slides";
 import { PRIORITY_LABEL, createdLabel, originLine, reportTitle, sourceLabel, unverifiedLine } from "../text";
 import type { DataTable, MarsReport } from "../types";
 import type { Shot, Shots } from "./snapshot";
@@ -15,6 +16,7 @@ const LINE = "CBD5E1";
 const PAGE_WIDTH = 16838 - 2 * 720; // twips inside the margins, A4 landscape
 const IMAGE_WIDTH = Math.floor(PAGE_WIDTH / 15); // px at 96 dpi
 const IMAGE_HEIGHT = 660;
+const IMAGE_HEIGHT_WITH_TEXT = 440; // the write-up takes the top of the page
 const TABLE_ROWS = 50;
 const TONE = { good: "▲ ", bad: "▼ ", neutral: "" } as const;
 
@@ -32,8 +34,8 @@ const heading = (t: string, level: 1 | 2 | 3, pageBreakBefore = false) =>
   new Paragraph({ heading: [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3][level - 1], pageBreakBefore, children: [new TextRun({ text: t })] });
 const bullet = (t: string) => new Paragraph({ numbering: { reference: "dot", level: 0 }, spacing: { after: 60, line: 312 }, children: [text(t)] });
 
-function picture(s: Shot, name: string): Paragraph {
-  const k = Math.min(IMAGE_WIDTH / s.width, IMAGE_HEIGHT / s.height);
+function picture(s: Shot, name: string, maxHeight: number): Paragraph {
+  const k = Math.min(IMAGE_WIDTH / s.width, maxHeight / s.height);
   return new Paragraph({
     alignment: AlignmentType.CENTER,
     spacing: { after: 80 },
@@ -81,23 +83,26 @@ export async function buildReportDocx(r: MarsReport, shots: Shots): Promise<Blob
     table(["ช่วงเวลา", "เทียบกับ", "สร้างเมื่อ"], [[r.period.label, r.period.compareLabel, createdLabel(r)]], [1, 1, 1]),
     para("", { after: 60 }),
   ];
-  if (a?.summary.length) out.push(heading("บทสรุปผู้บริหาร", 2), ...a.summary.map((p) => para(p)));
-  if (a?.highlights.length) {
-    out.push(heading("ประเด็นสำคัญ", 2));
-    for (const h of a.highlights) out.push(para(`${TONE[h.tone]}${h.title}`, { bold: true, color: h.tone === "good" ? "047857" : h.tone === "bad" ? "B91C1C" : NAVY, after: 20 }), para(h.detail));
-  }
-  for (const x of r.results) {
-    const label = SOURCES[x.source].label;
-    const ai = a?.sections[x.source];
-    out.push(heading(`${label}: ${x.target.name}`, 2, true));
-    if (ai?.headline) out.push(para(ai.headline, { bold: true, color: NAVY }));
-    ai?.paragraphs.forEach((p) => out.push(para(p)));
-    (shots[x.source] ?? []).forEach((s) => out.push(picture(s, `${label} ${x.target.name}`)));
-    if (ai?.watch.length) out.push(para("สิ่งที่ต้องติดตาม", { bold: true, color: NAVY, after: 60 }), ...ai.watch.map(bullet));
-    x.notes.forEach((n) => out.push(para(`หมายเหตุ: ${n}`, { color: GREY, size: 18, after: 40 })));
-  }
-  if (a?.actions.length) {
-    out.push(heading("สิ่งที่ควรทำต่อ", 2, true), table(["ความสำคัญ", "สิ่งที่ต้องทำ", "เหตุผล", "ข้อมูลจาก"], a.actions.map((x) => [PRIORITY_LABEL[x.priority], x.title, x.reason, sourceLabel(x.source)]), [10, 34, 60, 16]), para(""));
+  // One slide of the screen = one page: its own write-up, then the module's card as a picture
+  for (const slide of buildSlides(r).slice(1)) {
+    if (slide.kind === "summary") out.push(heading("บทสรุปผู้บริหาร", 2, true), ...slide.paragraphs.map((p) => para(p)));
+    else if (slide.kind === "highlights") {
+      out.push(heading("ประเด็นสำคัญ", 2, true));
+      for (const h of slide.items) out.push(para(`${TONE[h.tone]}${h.title}`, { bold: true, color: h.tone === "good" ? "047857" : h.tone === "bad" ? "B91C1C" : NAVY, after: 20 }), para(h.detail));
+    } else if (slide.kind === "block") {
+      const label = SOURCES[slide.source].label;
+      const t = slide.text;
+      const written = !!t && (t.headline !== "" || t.lines.length > 0 || t.watch.length > 0);
+      out.push(heading(`${label}: ${slide.block.title}`, 2, true));
+      out.push(para(`${slide.result.target.name}  ·  ${slide.n}`, { color: GREY, size: 18, after: 80 }));
+      if (t?.headline) out.push(para(t.headline, { bold: true, color: NAVY }));
+      if (t) t.lines.length === 1 ? out.push(para(t.lines[0])) : t.lines.forEach((l) => out.push(bullet(l)));
+      if (t?.watch.length) out.push(para("สิ่งที่ต้องติดตาม", { bold: true, color: NAVY, after: 60 }), ...t.watch.map(bullet));
+      (shots[slide.block.id] ?? []).forEach((s) => out.push(picture(s, `${label} ${slide.block.title}`, written ? IMAGE_HEIGHT_WITH_TEXT : IMAGE_HEIGHT)));
+      slide.notes.forEach((n) => out.push(para(`หมายเหตุ: ${n}`, { color: GREY, size: 18, after: 40 })));
+    } else if (slide.kind === "actions") {
+      out.push(heading("สิ่งที่ควรทำต่อ", 2, true), table(["ความสำคัญ", "สิ่งที่ต้องทำ", "เหตุผล", "ข้อมูลจาก"], slide.items.map((x) => [PRIORITY_LABEL[x.priority], x.title, x.reason, sourceLabel(x.source)]), [10, 34, 60, 16]), para(""));
+    }
   }
   if (unverifiedLine(r)) out.push(para(unverifiedLine(r), { color: "B45309" }));
   const tables = r.results.flatMap((x) => x.tables.filter((t) => t.rows.length > 0));

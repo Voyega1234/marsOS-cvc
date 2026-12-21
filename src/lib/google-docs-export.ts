@@ -20,12 +20,14 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 const UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id'
 export const NEW_DOC_URL = 'https://docs.new'
 export const NEW_SHEET_URL = 'https://sheets.new'
+export const NEW_SLIDES_URL = 'https://slides.new'
 
 /** ไฟล์ที่ให้ Drive แปลงเป็นเอกสารของ Google */
-export type GoogleFileKind = 'doc' | 'sheet'
+export type GoogleFileKind = 'doc' | 'sheet' | 'slides'
 const GOOGLE_FILE: Record<GoogleFileKind, { mime: string; google: string; path: string }> = {
   doc: { mime: DOCX_MIME, google: 'application/vnd.google-apps.document', path: 'document' },
   sheet: { mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', google: 'application/vnd.google-apps.spreadsheet', path: 'spreadsheets' },
+  slides: { mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', google: 'application/vnd.google-apps.presentation', path: 'presentation' },
 }
 
 export interface GoogleDocsSource {
@@ -433,7 +435,7 @@ export async function sendToGoogleDocs(o: GoogleDocsSource, buildDocx: () => Pro
 /** สร้างไฟล์แล้วให้ Drive แปลงเป็น Google Doc / Google Sheet ใน Drive ของคนกด — เรียกตรงจาก onClick เหมือนด้านบน */
 export async function sendFileToGoogle(kind: GoogleFileKind, title: string, build: () => Promise<Blob>): Promise<{ url: string; opened: boolean }> {
   // มี token แล้ว = ไม่มี popup ขอสิทธิ์ — เปิดแท็บรอไว้ตอนคลิกเลย
-  const tab = hasDriveToken() ? openPendingTab(kind === 'doc' ? 'Google Doc' : 'Google Sheet') : null
+  const tab = hasDriveToken() ? openPendingTab(kind === 'doc' ? 'Google Doc' : kind === 'sheet' ? 'Google Sheet' : 'Google Slides') : null
   try {
     const [token, file] = await Promise.all([getDriveToken(), build()])
     const url = await uploadAsGoogleFile(kind, file, title, token)

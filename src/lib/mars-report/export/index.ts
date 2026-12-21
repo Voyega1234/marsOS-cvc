@@ -1,13 +1,16 @@
 /**
- * Mars Report: the three downloads. Called straight from a click, with no `await` before it: the browser only allows
+ * Mars Report: the downloads. Called straight from a click, with no `await` before it: the browser only allows
  * the Google permission window and the new tab during a click. The heavy builders load on demand.
  */
-import { NEW_DOC_URL, NEW_SHEET_URL, isDriveExportConfigured, openTab, sendFileToGoogle } from "@/lib/google-docs-export";
+import { NEW_DOC_URL, NEW_SHEET_URL, NEW_SLIDES_URL, hasDriveToken, isDriveExportConfigured, openTab, sendFileToGoogle } from "@/lib/google-docs-export";
+import { blockById } from "../blocks";
+import type { OutputId } from "../skills";
 import { reportTitle } from "../text";
 import type { MarsReport } from "../types";
-import type { Shots } from "./snapshot";
+import type { PdfPicture } from "./pdf";
+import type { Shot, Shots } from "./snapshot";
 
-export type ExportKind = "html" | "doc" | "sheet";
+export type ExportKind = OutputId;
 export interface ExportNotice { message: string; detail?: string; action?: { label: string; url: string } }
 
 /** The charts load on demand: wait until every section is on the page */
@@ -39,27 +42,86 @@ async function xlsxFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
   return buildReportXlsx(r, await shots(article, r, { maxSlice: SHEET_SLICE, scale: 1.5 }));
 }
 
+async function pptxFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
+  const { SLIDE_SHOT, buildReportPptx } = await import("./pptx");
+  return buildReportPptx(r, await shots(article, r, { maxSlice: SLIDE_SHOT, scale: 2 }));
+}
+
+const jpegOf = (s: Shot): PdfPicture => ({ jpeg: new Uint8Array(s.data), pixelWidth: s.pixelWidth!, pixelHeight: s.pixelHeight!, width: s.width, height: s.height });
+
+async function pdfFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
+  const [{ takeElements }, { PDF_SLICE, buildPdf, layoutPages }, html] = await Promise.all([import("./snapshot"), import("./pdf"), standalone(article, r)]);
+  const slides = await takeElements(html, "[data-slide]", { maxSlice: PDF_SLICE, scale: 2, jpeg: true });
+  const notes = await takeElements(html, "[data-report-note]", { maxSlice: Infinity, scale: 2, jpeg: true, pad: 4 });
+  return new Blob([buildPdf(layoutPages(slides.flat().map(jpegOf), notes.flat().map(jpegOf)), reportTitle(r)) as BlobPart], { type: "application/pdf" });
+}
+
+async function imagesFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
+  const [{ takeElements }, { writeZip }, { buildSlides }, html] = await Promise.all([import("./snapshot"), import("@/lib/website-builder/zip-write"), import("../slides"), standalone(article, r)]);
+  const slides = (await takeElements(html, "[data-slide]", { maxSlice: Infinity, scale: 2 })).flat();
+  const deck = buildSlides(r);
+  const files = slides.map((s, i) => {
+    const d = deck[i];
+    return { path: `${String(i + 1).padStart(2, "0")}-${d?.kind === "block" ? d.block.id.replace(".", "-") : d?.kind ?? "slide"}.png`, bytes: new Uint8Array(s.data) };
+  });
+  // The warning about unverified numbers must travel with the pictures
+  if (r.analysis?.unverified.length) {
+    const notes = (await takeElements(html, "[data-report-note]", { maxSlice: Infinity, scale: 2 })).flat();
+    notes.forEach((s, i) => files.push({ path: `${String(slides.length + i + 1).padStart(2, "0")}-note.png`, bytes: new Uint8Array(s.data) }));
+  }
+  return new Blob([writeZip(files) as BlobPart], { type: "application/zip" });
+}
+
+async function posterFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
+  const [{ takeElements, takeShots }, { buildReportHtml }, { posterCharts, posterMarkup }, html] = await Promise.all([import("./snapshot"), import("./standalone"), import("./poster"), standalone(article, r)]);
+  const cards = await takeShots(html, { maxSlice: Infinity, scale: 2 });
+  const charts = posterCharts(r, Object.keys(cards)).map((id) => ({ dataUrl: cards[id][0].dataUrl, title: blockById(id)!.title, text: r.analysis?.sections[blockById(id)!.source]?.blocks?.[id] }));
+  const page = document.createElement("article");
+  page.innerHTML = posterMarkup(r, charts);
+  const [shot] = (await takeElements(await buildReportHtml(page, reportTitle(r)), "[data-poster]", { maxSlice: Infinity, scale: 2, pad: 0 })).flat();
+  if (!shot) throw new Error("สร้างโปสเตอร์ไม่สำเร็จ");
+  return new Blob([shot.data], { type: "image/png" });
+}
+
 async function save(blob: Blob, r: MarsReport, extension: string): Promise<void> {
   const { articleFileName, downloadBlob } = await import("@/lib/article-export");
   downloadBlob(blob, `${articleFileName(reportTitle(r))}.${extension}`);
 }
 
-export async function exportReport(kind: ExportKind, article: HTMLElement, r: MarsReport): Promise<ExportNotice> {
+/** `auto` = not called from a click: the browser would block a window, so the file is saved and the tab is left to a button. */
+export async function exportReport(kind: ExportKind, article: HTMLElement, r: MarsReport, o: { auto?: boolean } = {}): Promise<ExportNotice> {
   if (kind === "html") {
     await save(new Blob([await standalone(article, r)], { type: "text/html;charset=utf-8" }), r, "html");
     return { message: "ดาวน์โหลดไฟล์ HTML แล้ว" };
   }
-  if (isDriveExportConfigured()) {
-    const { url, opened } = await sendFileToGoogle(kind, reportTitle(r), () => (kind === "doc" ? docxFile(article, r) : xlsxFile(article, r)));
-    const name = kind === "doc" ? "Google Doc" : "Google Sheet";
+  if (kind === "pdf") {
+    await save(await pdfFile(article, r), r, "pdf");
+    return { message: "ดาวน์โหลดไฟล์ PDF แล้ว" };
+  }
+  if (kind === "images") {
+    await save(await imagesFile(article, r), r, "zip");
+    return { message: "ดาวน์โหลดไฟล์ภาพแล้ว", detail: "แตกไฟล์ .zip จะได้ PNG สไลด์ละ 1 รูป" };
+  }
+  if (kind === "poster") {
+    await save(await posterFile(article, r), r, "png");
+    return { message: "ดาวน์โหลดโปสเตอร์แล้ว" };
+  }
+  if (isDriveExportConfigured() && (!o.auto || hasDriveToken())) {
+    const { url, opened } = await sendFileToGoogle(kind, reportTitle(r), () => (kind === "doc" ? docxFile(article, r) : kind === "sheet" ? xlsxFile(article, r) : pptxFile(article, r)));
+    const name = kind === "doc" ? "Google Doc" : kind === "sheet" ? "Google Sheet" : "Google Slides";
     return { message: `สร้าง ${name} ใน Drive ของคุณแล้ว`, action: opened ? undefined : { label: `เปิด ${name}`, url } };
   }
   if (kind === "sheet") {
     await save(await xlsxFile(article, r), r, "xlsx");
-    const opened = openTab(NEW_SHEET_URL);
+    const opened = !o.auto && openTab(NEW_SHEET_URL);
     return { message: "ดาวน์โหลดไฟล์ .xlsx แล้ว", detail: "ใน Google Sheets เลือก ไฟล์ > นำเข้า > อัปโหลด แล้วเลือกไฟล์นี้", action: opened ? undefined : { label: "เปิด Google Sheets", url: NEW_SHEET_URL } };
   }
+  if (kind === "slides") {
+    await save(await pptxFile(article, r), r, "pptx");
+    const opened = !o.auto && openTab(NEW_SLIDES_URL);
+    return { message: "ดาวน์โหลดไฟล์ .pptx แล้ว", detail: "ใน Google Slides เลือก ไฟล์ > นำเข้าสไลด์ > อัปโหลด แล้วเลือกไฟล์นี้", action: opened ? undefined : { label: "เปิด Google Slides", url: NEW_SLIDES_URL } };
+  }
   await save(await docxFile(article, r), r, "docx");
-  const opened = openTab(NEW_DOC_URL);
+  const opened = !o.auto && openTab(NEW_DOC_URL);
   return { message: "ดาวน์โหลดไฟล์ .docx แล้ว", detail: "ใน Google Docs เลือก ไฟล์ > เปิด > อัปโหลด แล้วเลือกไฟล์นี้", action: opened ? undefined : { label: "เปิด Google Docs", url: NEW_DOC_URL } };
 }

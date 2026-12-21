@@ -1,6 +1,7 @@
 /** Mars Report as a spreadsheet: first tab = the report with the app's own screens, then one tab per table with every row. */
 import type { Workbook, Worksheet } from "exceljs";
 import { SOURCES } from "../sources";
+import { buildSlides } from "../slides";
 import { PRIORITY_LABEL, createdLabel, originLine, reportTitle, sourceLabel, unverifiedLine } from "../text";
 import type { MarsReport } from "../types";
 import type { Shots } from "./snapshot";
@@ -60,28 +61,30 @@ function reportTab(wb: Workbook, ws: Worksheet, r: MarsReport, shots: Shots) {
   put(r.subject, { bold: true, color: "FF2563EB" });
   put(reportTitle(r), { size: 20, bold: true, color: NAVY });
   put(`ช่วงเวลา: ${r.period.label}   เทียบกับ: ${r.period.compareLabel}   สร้างเมื่อ: ${createdLabel(r)}`, { color: GREY });
-  if (a?.summary.length) { title("บทสรุปผู้บริหาร"); a.summary.forEach((p) => put(p)); }
-  if (a?.highlights.length) {
-    title("ประเด็นสำคัญ");
-    a.highlights.forEach((h) => {
-      put(`${h.tone === "good" ? "▲ " : h.tone === "bad" ? "▼ " : ""}${h.title}`, { bold: true, color: h.tone === "good" ? "FF047857" : h.tone === "bad" ? "FFB91C1C" : NAVY });
-      put(h.detail);
-    });
-  }
-  for (const x of r.results) {
-    const ai = a?.sections[x.source];
-    title(`${SOURCES[x.source].label}: ${x.target.name}`);
-    if (ai?.headline) put(ai.headline, { bold: true, color: NAVY });
-    ai?.paragraphs.forEach((p) => put(p));
-    for (const s of shots[x.source] ?? []) {
-      const h = Math.round((s.height * IMAGE_WIDTH) / s.width);
-      ws.addImage(wb.addImage({ base64: s.dataUrl, extension: "png" }), { tl: { col: 0, row: y - 1 }, ext: { width: IMAGE_WIDTH, height: h }, editAs: "oneCell" });
-      const rows = Math.ceil(h / ROW) + 1;
-      for (let i = 0; i < rows; i++) ws.getRow(y + i).height = ROW * 0.75;
-      y += rows;
+  for (const slide of buildSlides(r).slice(1)) {
+    if (slide.kind === "summary") { title("บทสรุปผู้บริหาร"); slide.paragraphs.forEach((p) => put(p)); }
+    else if (slide.kind === "highlights") {
+      title("ประเด็นสำคัญ");
+      slide.items.forEach((h) => {
+        put(`${h.tone === "good" ? "▲ " : h.tone === "bad" ? "▼ " : ""}${h.title}`, { bold: true, color: h.tone === "good" ? "FF047857" : h.tone === "bad" ? "FFB91C1C" : NAVY });
+        put(h.detail);
+      });
+    } else if (slide.kind === "block") {
+      // One card = one block of the tab: its title, its own write-up, then the picture
+      title(`${SOURCES[slide.source].label}: ${slide.block.title}  (${slide.result.target.name})`);
+      const t = slide.text;
+      if (t?.headline) put(t.headline, { bold: true, color: NAVY });
+      t?.lines.forEach((p) => put(t.lines.length > 1 ? `• ${p}` : p));
+      for (const s of shots[slide.block.id] ?? []) {
+        const h = Math.round((s.height * IMAGE_WIDTH) / s.width);
+        ws.addImage(wb.addImage({ base64: s.dataUrl, extension: "png" }), { tl: { col: 0, row: y - 1 }, ext: { width: IMAGE_WIDTH, height: h }, editAs: "oneCell" });
+        const rows = Math.ceil(h / ROW) + 1;
+        for (let i = 0; i < rows; i++) ws.getRow(y + i).height = ROW * 0.75;
+        y += rows;
+      }
+      if (t?.watch.length) { put("สิ่งที่ต้องติดตาม", { bold: true, color: NAVY }); t.watch.forEach((w) => put(`• ${w}`)); }
+      slide.notes.forEach((n) => put(`หมายเหตุ: ${n}`, { size: 9, color: GREY }));
     }
-    if (ai?.watch.length) { put("สิ่งที่ต้องติดตาม", { bold: true, color: NAVY }); ai.watch.forEach((w) => put(`• ${w}`)); }
-    x.notes.forEach((n) => put(`หมายเหตุ: ${n}`, { size: 9, color: GREY }));
   }
   if (a?.actions.length) {
     title("สิ่งที่ควรทำต่อ");

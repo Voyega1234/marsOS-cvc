@@ -1,5 +1,7 @@
 /** Mars Report: calls to the module's own API, for the browser. Every failure is an Error with a Thai message. */
+import { writtenBlocksOf } from "./blocks";
 import type { ReportTask } from "./plan";
+import { outlineIds, outlineOf, parseProposal, type Proposal } from "./skills";
 import type { ChatTurn, MarsReport, ReportAnalysis, ReportModelsResponse, ReportPeriod, SourceResult, SourceTargets, UsageInfo } from "./types";
 
 async function failure(res: Response): Promise<Error> {
@@ -25,17 +27,25 @@ export const fetchSource = (t: ReportTask, period: ReportPeriod, signal: AbortSi
   call<SourceResult>("source", post({ source: t.source, targetId: t.target.id, period }, signal));
 
 /** What the AI is given: the digest of each source, never the full tables */
-function aiInput(r: Pick<MarsReport, "request" | "subject" | "period" | "results">) {
+function aiInput(r: Pick<MarsReport, "request" | "subject" | "period" | "results" | "hidden" | "focus">) {
   return {
     request: r.request,
+    focus: r.focus || undefined,
     subject: r.subject,
     period: r.period,
-    sources: r.results.map((x) => ({ source: x.source, target: x.target.name, empty: x.empty, emptyReason: x.emptyReason, facts: x.facts, notes: x.notes })),
+    sources: r.results.map((x) => ({ source: x.source, target: x.target.name, empty: x.empty, emptyReason: x.emptyReason, facts: x.facts, notes: x.notes, blocks: writtenBlocksOf(x).map((b) => b.id).filter((id) => !r.hidden?.includes(id)) })),
   };
 }
 
 export const fetchAnalysis = (r: MarsReport, model: string, signal: AbortSignal) =>
   call<{ analysis: ReportAnalysis; usage: UsageInfo }>("analyze", post({ ...aiInput(r), model }, signal));
+
+/** The AI's plan for a report whose data is ready. Only the request and the slide names are sent. null = keep the rule plan. */
+export async function fetchPlan(r: MarsReport, model: string, signal: AbortSignal): Promise<Proposal | null> {
+  const outline = outlineOf(r).map((g) => ({ source: g.source, items: g.items }));
+  const { text } = await call<{ text: string }>("plan", post({ request: r.request, subject: r.subject, period: r.period.label, outline, model }, signal));
+  return parseProposal(text, r.request, outlineIds(r));
+}
 
 /** A question about a finished report; `onText` receives the answer so far. */
 export async function askAboutReport(

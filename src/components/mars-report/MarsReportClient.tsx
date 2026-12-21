@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { History, SquarePen } from "lucide-react";
 import { toast } from "sonner";
 import { fmtThb } from "@/lib/ai-cost-format";
-import { askAboutReport, fetchAnalysis, fetchModels, fetchSource, fetchTargets } from "@/lib/mars-report/client";
+import { askAboutReport, fetchAnalysis, fetchModels, fetchPlan, fetchSource, fetchTargets } from "@/lib/mars-report/client";
 import { deleteThread, listThreads, loadThread, saveThread } from "@/lib/mars-report/history";
 import { subjectOf } from "@/lib/mars-report/match";
 import { buildPlan, projectOptions, wantsReport, withProject, type ReportPlan, type ReportTask } from "@/lib/mars-report/plan";
+import { outlineOf, ruleProposal, type OutputId } from "@/lib/mars-report/skills";
 import { SOURCES } from "@/lib/mars-report/sources";
 import { lastReport, newId, previousOf, settle, turnsSince, type ChooseMsg, type Msg, type ReportMsg, type TextMsg, type Thread, type ThreadMeta } from "@/lib/mars-report/thread";
 import { DEFAULT_REPORT_MODEL, SOURCE_IDS, type MarsReport, type ReportModelsResponse, type SourceId, type SourceResult, type SourceTarget, type SourceTargets } from "@/lib/mars-report/types";
@@ -15,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { ProjectChooser, SourceChooser } from "./ChooseCard";
 import { Composer, type ComposerHandle } from "./Composer";
 import { HistoryPanel } from "./HistoryPanel";
+import type { PlanChoice } from "./PlanCard";
 import { ReportCard } from "./ReportCard";
 import { SourceIcon } from "./SourceIcon";
 
@@ -60,6 +62,7 @@ export function MarsReportClient({ userId }: { userId: string }) {
   const [thread, setThread] = useState<Thread>(emptyThread);
   const [text, setText] = useState("");
   const [sources, setSources] = useState<SourceId[]>([]);
+  const [outputs, setOutputs] = useState<OutputId[]>([]);
   const [busy, setBusy] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [threads, setThreads] = useState<ThreadMeta[]>([]);
@@ -164,17 +167,25 @@ export function MarsReportClient({ userId }: { userId: string }) {
       patch("report", msg.id, (m) => ({ ...m, phase: "failed" }));
       return;
     }
-    await analyze(msg.id, { id: newId(), createdAt: new Date().toISOString(), request: msg.request, period: msg.period, subject: subjectOf(msg.tasks.map((t) => t.target)), results: ordered, analysis: null }, signal);
-  }), [analyze, patch, run]);
+    const report: MarsReport = { id: newId(), createdAt: new Date().toISOString(), request: msg.request, period: msg.period, subject: subjectOf(msg.tasks.map((t) => t.target)), results: ordered, analysis: null };
+    if (ordered.every((r) => r.empty)) {
+      await analyze(msg.id, report, signal);
+      return;
+    }
+    // The plan can be used at once; the AI's own proposal replaces it when it arrives
+    patch("report", msg.id, (m) => ({ ...m, phase: "plan", report, proposal: { ...ruleProposal(msg.request), loading: true } }));
+    const better = await fetchPlan(report, model, signal).catch(() => null);
+    patch("report", msg.id, (m) => (m.phase === "plan" && m.proposal ? { ...m, proposal: { ...(better ?? m.proposal), loading: false } } : m));
+  }), [analyze, model, patch, run]);
 
-  function start(plan: ReportPlan, request: string, tasks: ReportTask[], before: Msg[] = []) {
+  function start(plan: ReportPlan, request: string, tasks: ReportTask[], before: Msg[] = [], wanted: OutputId[] = []) {
     if (!tasks.length) {
       const why = plan.skipped.map((s) => `${SOURCES[s.source].label}: ${s.reason}`).join("\n");
       add(...before, { kind: "text", id: newId(), state: "error", text: why || "ไม่มีข้อมูลที่ตรงกับคำสั่งนี้ ลองระบุชื่อโปรเจกต์ หรือเลือกแหล่งข้อมูลด้วย @" });
       return;
     }
     const msg: ReportMsg = {
-      kind: "report", id: newId(), request, period: plan.period, tasks, states: {}, phase: "collect", report: null,
+      kind: "report", id: newId(), request, period: plan.period, tasks, states: {}, phase: "collect", report: null, outputs: wanted,
       notes: [
         ...(plan.explicitPeriod ? [] : [`ไม่ได้ระบุช่วงเวลา จึงใช้ ${plan.period.label}`]),
         ...plan.skipped.map((s) => `ไม่รวม ${SOURCES[s.source].label}: ${s.reason}`),
@@ -185,9 +196,9 @@ export function MarsReportClient({ userId }: { userId: string }) {
   }
 
   /** Ask for what is missing, otherwise make the report */
-  function proceed(plan: ReportPlan, request: string, before: Msg[] = []) {
-    if (plan.needProject || plan.open.length) add(...before, { kind: "choose", id: newId(), request, plan, choice: {}, done: false });
-    else start(plan, request, plan.tasks, before);
+  function proceed(plan: ReportPlan, request: string, before: Msg[] = [], wanted: OutputId[] = []) {
+    if (plan.needProject || plan.open.length) add(...before, { kind: "choose", id: newId(), request, plan, choice: {}, done: false, outputs: wanted });
+    else start(plan, request, plan.tasks, before, wanted);
   }
 
   async function answer(question: Msg, before: Msg[]) {
@@ -213,9 +224,10 @@ export function MarsReportClient({ userId }: { userId: string }) {
     const question: Msg = { kind: "user", id: newId(), text: request, sources };
     setText("");
     setSources([]);
+    setOutputs([]);
     // A chip is a source chosen on purpose, the same as "@" in the text
     const spoken = [...sources.map((s) => `@${SOURCES[s].label}`), request].join(" ");
-    if (wantsReport(spoken, plan, previous)) proceed(plan, request, [question]);
+    if (wantsReport(spoken, plan, previous)) proceed(plan, request, [question], outputs);
     else void answer(question, messages);
   }
 
@@ -223,24 +235,34 @@ export function MarsReportClient({ userId }: { userId: string }) {
     if (busy || !lists) return;
     const plan = withProject(m.plan, project, lists);
     patch("choose", m.id, (x) => ({ ...x, done: true }));
-    proceed(plan, m.request, [{ kind: "user", id: newId(), text: project.name, sources: [] }]);
+    proceed(plan, m.request, [{ kind: "user", id: newId(), text: project.name, sources: [] }], m.outputs);
   }
   function pickSources(m: ChooseMsg, choice: ChooseMsg["choice"]) {
     if (busy) return;
     const chosen = m.plan.open.flatMap((o) => { const target = choice[o.source]; return target ? [{ source: o.source, target }] : []; });
     patch("choose", m.id, (x) => ({ ...x, choice, done: true }));
     const tasks = [...m.plan.tasks, ...chosen].sort((a, b) => SOURCE_IDS.indexOf(a.source) - SOURCE_IDS.indexOf(b.source));
-    start(m.plan, m.request, tasks);
+    start(m.plan, m.request, tasks, [], m.outputs);
   }
 
   const onAnalyze = useCallback((id: string) => {
     const m = latest.current.messages.find((x) => x.id === id);
     if (m?.kind === "report" && m.report) void run((signal) => analyze(id, m.report!, signal));
   }, [analyze, run]);
+  const onStart = useCallback((id: string, choice: PlanChoice) => {
+    const m = latest.current.messages.find((x) => x.id === id);
+    if (m?.kind !== "report" || !m.report || m.phase !== "plan") return;
+    // A source with every slide unticked is not part of the report, so the AI does not read it either
+    const groups = outlineOf(m.report);
+    const results = m.report.results.filter((r, i) => r.empty || groups[i].items.some((x) => !choice.hidden.includes(x.id)));
+    const report: MarsReport = { ...m.report, results, hidden: choice.hidden, focus: choice.focus || undefined };
+    patch("report", id, (x) => ({ ...x, outputs: choice.outputs, make: { id: newId(), outputs: choice.outputs } }));
+    void run((signal) => analyze(id, report, signal));
+  }, [analyze, patch, run]);
   const onRerun = useCallback((id: string) => {
     const m = latest.current.messages.find((x) => x.id === id);
     if (m?.kind !== "report") return;
-    const again: ReportMsg = { ...m, states: {}, phase: "collect", report: null };
+    const again: ReportMsg = { ...m, states: {}, phase: "collect", report: null, proposal: undefined, make: undefined };
     patch("report", id, () => again);
     void collect(again);
   }, [collect, patch]);
@@ -253,6 +275,7 @@ export function MarsReportClient({ userId }: { userId: string }) {
     setThread(t);
     setText("");
     setSources([]);
+    setOutputs([]);
     setHistoryOpen(false);
     requestAnimationFrame(() => composer.current?.focus());
   }
@@ -275,15 +298,17 @@ export function MarsReportClient({ userId }: { userId: string }) {
     return known;
   }
 
+  const price = useMemo(() => models?.providers?.flatMap((p) => p.models).find((x) => x.id === model) ?? null, [models, model]);
+
   const box = (menuBelow: boolean) => (
     <>
       {listError && <p role="alert" className="mb-2 px-3 text-sm text-red-700">{listError} <button type="button" className="font-medium underline" onClick={loadLists}>ลองใหม่</button></p>}
       <Composer
-        ref={composer} text={text} onText={setText} sources={sources} onSources={setSources} lists={lists}
+        ref={composer} text={text} onText={setText} sources={sources} onSources={setSources} outputs={outputs} onOutputs={setOutputs} lists={lists}
         providers={models?.providers ?? null} modelsLoading={modelsLoading} model={model}
         onModel={(id) => { setModel(id); localStorage.setItem(MODEL_KEY, id); }}
         busy={busy} onSend={send} onStop={() => job.current?.abort()} menuBelow={menuBelow}
-        placeholder={lastReport(messages) ? "ถามต่อจากรายงานนี้ หรือสั่งรายงานใหม่" : "พิมพ์ @ เพื่อเลือกข้อมูล แล้วบอกว่าจะทำรายงานอะไร"}
+        placeholder={lastReport(messages) ? "ถามต่อจากรายงานนี้ หรือสั่งรายงานใหม่" : "พิมพ์ @ แล้วบอกรายงานที่ต้องการ"}
       />
     </>
   );
@@ -336,7 +361,7 @@ export function MarsReportClient({ userId }: { userId: string }) {
                         : <fieldset disabled={busy} className={cn(busy && "opacity-60")}>{m.plan.needProject ? <ProjectChooser options={optionsFor(m.plan.picked)} onPick={(t) => pickProject(m, t)} /> : <SourceChooser open={m.plan.open} onDone={(c) => pickSources(m, c)} />}</fieldset>}
                     </div>
                   )}
-                  {m.kind === "report" && <div className={cn(!m.report && "mx-auto max-w-3xl")}><ReportCard msg={m} busy={busy} onAnalyze={onAnalyze} onRerun={onRerun} /></div>}
+                  {m.kind === "report" && <div className={cn((!m.report || m.phase === "plan") && "mx-auto max-w-3xl")}><ReportCard msg={m} busy={busy} model={price} onStart={onStart} onAnalyze={onAnalyze} onRerun={onRerun} /></div>}
                 </div>
               ))}
             </div>

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cleanText, findJson, parseAnalysis, readAiInput, type AiInput } from "./ai";
+import { buildAnalysisMessages, cleanText, findJson, parseAnalysis, readAiInput, type AiInput } from "./ai";
 import { unverifiedNumbers } from "./numbers";
 import { groupByProvider, resolveModel } from "./models";
 import { DEFAULT_REPORT_MODEL } from "./types";
@@ -26,17 +26,27 @@ assert.equal(cleanText("ช่วง 10–20", 100), "ช่วง 10–20");
 const input: AiInput = {
   request: "ทำรายงาน", subject: "Example",
   period: { from: "2026-11-01", to: "2026-11-30", label: "พฤศจิกายน 2026", compareFrom: "2026-10-01", compareTo: "2026-10-31", compareLabel: "ตุลาคม 2026" },
-  sources: [{ source: "gsc", target: "example.com", empty: false, facts: { clicks: 1200 }, notes: [] }],
+  sources: [{ source: "gsc", target: "example.com", empty: false, facts: { clicks: 1200 }, notes: [], blocks: ["gsc.kpi-trend", "gsc.queries"] }],
 };
 const a = parseAnalysis(JSON.stringify({
   title: "รายงาน", summary: ["คลิก 1,200 จาก 999"], highlights: [{ tone: "x", title: "คลิก", detail: "" }, { title: "" }],
-  sections: { gsc: { headline: "ดี", paragraphs: "ย่อหน้าเดียว", watch: null }, articles: { headline: "ไม่ได้ขอ" }, nope: {} },
+  slides: {
+    "gsc.kpi-trend": { headline: "คลิก **1,200** ดี", points: "ประเด็นเดียว" },
+    "gsc.queries": { headline: "", points: ["คำค้นหลักโต", "", "ทำ 3 ข้อ"] },
+    "gsc.pages": { headline: "ไม่ได้ขอสไลด์นี้" },
+    "articles.kpi": { headline: "ไม่ใช่แหล่งนี้" },
+    nope: { headline: "x" },
+  },
   actions: [{ priority: "urgent", title: "แก้", reason: "", source: "articles" }],
 }), input);
 assert.ok(a);
 assert.deepEqual(a.unverified, ["999"]);
 assert.deepEqual(Object.keys(a.sections), ["gsc"]);
-assert.deepEqual(a.sections.gsc, { headline: "ดี", paragraphs: ["ย่อหน้าเดียว"], watch: [] });
+assert.deepEqual(a.sections.gsc?.blocks, {
+  "gsc.kpi-trend": { headline: "คลิก 1,200 ดี", points: ["ประเด็นเดียว"] },
+  "gsc.queries": { headline: "", points: ["คำค้นหลักโต", "ทำ 3 ข้อ"] },
+});
+assert.equal(a.sections.gsc?.paragraphs.length, 0);
 assert.equal(a.highlights.length, 1);
 assert.equal(a.highlights[0].tone, "neutral");
 assert.deepEqual(a.actions[0], { priority: "medium", title: "แก้", reason: "", source: "" });
@@ -49,6 +59,11 @@ assert.equal(typeof readAiInput({ ...input, sources: [] }), "string");
 assert.equal(typeof readAiInput({ ...input, sources: [{ source: "hack" }] }), "string");
 assert.equal(typeof readAiInput({ ...input, sources: [{ source: "gsc", facts: { x: "a".repeat(70_000) } }] }), "string");
 assert.equal(typeof readAiInput(input), "object");
+// unknown or foreign slide ids never reach the prompt
+const read = readAiInput({ ...input, sources: [{ source: "gsc", facts: {}, blocks: ["gsc.queries", "articles.kpi", "gsc.nope", 5] }] });
+assert.ok(typeof read === "object" && read.sources[0].blocks.join() === "gsc.queries");
+// the prompt lists the slides the AI has to write
+assert.ok(buildAnalysisMessages(input)[1].content.includes('"id":"gsc.kpi-trend"'));
 
 // ── models ──
 const list = [

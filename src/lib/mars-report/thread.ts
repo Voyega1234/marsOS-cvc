@@ -1,4 +1,5 @@
 /** Mars Report: one conversation, as it is shown and as it is kept in the browser. */
+import type { OutputId, Proposal } from "./skills";
 import type { ReportPlan, ReportTask, PreviousReport } from "./plan";
 import type { ChatTurn, MarsReport, ReportPeriod, SourceId, SourceTarget, UsageInfo } from "./types";
 
@@ -12,6 +13,7 @@ export interface ChooseMsg {
   /** null = the user left this source out */
   choice: Partial<Record<SourceId, SourceTarget | null>>;
   done: boolean;
+  outputs?: OutputId[];
 }
 export type TaskState = { state: "loading" | "done" } | { state: "error"; error: string };
 export interface ReportMsg {
@@ -21,10 +23,16 @@ export interface ReportMsg {
   period: ReportPeriod;
   tasks: ReportTask[];
   states: Partial<Record<SourceId, TaskState>>;
-  phase: "collect" | "analyze" | "done" | "stopped" | "failed";
+  phase: "collect" | "plan" | "analyze" | "done" | "stopped" | "failed";
   report: MarsReport | null;
   /** things decided for the user: default period, sources left out */
   notes: string[];
+  /** formats the user picked: before the plan in the chat bar, then on the plan card */
+  outputs?: OutputId[];
+  /** the plan shown before the analysis is written */
+  proposal?: Proposal & { loading?: boolean };
+  /** files to create now. A new id = create once; never kept after the page is closed */
+  make?: { id: string; outputs: OutputId[] };
 }
 export type Msg = UserMsg | TextMsg | ChooseMsg | ReportMsg;
 
@@ -39,7 +47,7 @@ export function newId(): string {
 export function lastReport(messages: Msg[]): { index: number; msg: ReportMsg; report: MarsReport } | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m.kind === "report" && m.report) return { index: i, msg: m, report: m.report };
+    if (m.kind === "report" && m.report && m.phase !== "plan") return { index: i, msg: m, report: m.report };
   }
   return null;
 }
@@ -73,7 +81,10 @@ export function settle(t: Thread): Thread {
     ...t,
     messages: t.messages.map((m) => {
       if (m.kind === "text" && m.state === "streaming") return { ...m, state: "stopped" as const };
-      if (m.kind === "report" && (m.phase === "collect" || m.phase === "analyze")) return { ...m, phase: "stopped" as const };
+      if (m.kind === "report") {
+        const phase = m.phase === "collect" || m.phase === "analyze" ? ("stopped" as const) : m.phase;
+        return { ...m, phase, make: undefined, proposal: m.proposal && { ...m.proposal, loading: false } };
+      }
       return m;
     }),
   };

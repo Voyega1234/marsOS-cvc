@@ -6,7 +6,7 @@ import { CompetitorGapPanel } from "@/components/local-seo/CompetitorGapPanel";
 import ScanSummaryCard from "@/components/local-seo/ScanSummaryCard";
 import { RankDot, RankLegend } from "@/components/local-seo/shared";
 import type { LocalSeoData, LocalSeoKeywordData } from "@/lib/mars-report/collect/local-seo";
-import type { SourceResult } from "@/lib/mars-report/types";
+import type { SectionProps } from "./types";
 
 const MAX_GRIDS = 6;
 
@@ -37,40 +37,37 @@ function RankGrid({ kw }: { kw: LocalSeoKeywordData }) {
   );
 }
 
-export default function LocalSeoSection({ result }: { result: SourceResult<LocalSeoData> }) {
-  const data = result.data;
-  const [activeId, setActiveId] = useState<string | null>(data?.keywords[0]?.keywordId ?? null);
-
-  if (result.empty || !data) {
-    return (
-      <Panel title="Local SEO" subtitle={result.target.name}>
-        <p className="text-sm text-gray-600">{result.emptyReason ?? "ไม่มีข้อมูลในช่วงนี้"}</p>
-      </Panel>
-    );
-  }
-
+/** The summary card has its own keyword picker: the chosen keyword is state of this block only */
+function Summary({ data }: { data: LocalSeoData }) {
+  const [activeId, setActiveId] = useState<string | null>(data.keywords[0]?.keywordId ?? null);
   const active = data.keywords.find((k) => k.keywordId === activeId) ?? data.keywords[0] ?? null;
-  const shown = data.keywords.slice(0, MAX_GRIDS);
-
   return (
-    <div className="grid gap-4">
-      {/* The card's Export menu points at the live API, which makes no sense inside a report: hide it. */}
-      <ScanSummaryCard
-        className="[&_button[aria-haspopup]]:hidden"
-        name={data.location.name}
-        rating={data.location.rating}
-        votesCount={data.location.votesCount}
-        keywords={data.keywords.map((k) => ({ id: k.keywordId, keyword: k.keyword, avgRank: k.summary.avgRank }))}
-        activeKeywordId={active?.keywordId ?? null}
-        onKeyword={setActiveId}
-        scans={[]}
-        activeScanId={data.scan.id}
-        onScan={() => undefined}
-        summary={active?.summary ?? data.overall}
-        prevAvgRank={active ? active.prevAvgRank : data.prevOverallAvgRank}
-        exportScanId={data.scan.id}
-      />
+    // The card's Export menu points at the live API, which makes no sense inside a report: hide it.
+    <ScanSummaryCard
+      className="[&_button[aria-haspopup]]:hidden"
+      name={data.location.name}
+      rating={data.location.rating}
+      votesCount={data.location.votesCount}
+      keywords={data.keywords.map((k) => ({ id: k.keywordId, keyword: k.keyword, avgRank: k.summary.avgRank }))}
+      activeKeywordId={active?.keywordId ?? null}
+      onKeyword={setActiveId}
+      scans={[]}
+      activeScanId={data.scan.id}
+      onScan={() => undefined}
+      summary={active?.summary ?? data.overall}
+      prevAvgRank={active ? active.prevAvgRank : data.prevOverallAvgRank}
+      exportScanId={data.scan.id}
+    />
+  );
+}
 
+export default function LocalSeoSection({ result, block }: SectionProps<LocalSeoData>) {
+  const data = result.data;
+  if (!data) return null;
+  if (block === "summary") return <Summary data={data} />;
+  if (block === "grids") {
+    const shown = data.keywords.slice(0, MAX_GRIDS);
+    return (
       <Panel
         title="ตารางอันดับบน Google Maps"
         subtitle={`สแกน ${data.scan.gridSize}×${data.scan.gridSize} จุด รัศมี ${data.scan.radiusKm} กม. · เลขน้อยดีกว่า`}
@@ -85,8 +82,8 @@ export default function LocalSeoSection({ result }: { result: SourceResult<Local
         ) : null}
         <RankLegend className="mt-4" />
       </Panel>
-
-      {data.competitors.length ? <CompetitorGapPanel competitors={data.competitors} /> : null}
-    </div>
-  );
+    );
+  }
+  if (block === "gap") return <CompetitorGapPanel competitors={data.competitors} />;
+  return null;
 }

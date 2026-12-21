@@ -1,14 +1,17 @@
 /**
- * Mars Report: pictures of the report's sections for Google Docs and Google Sheets, which cannot show the app's own
+ * Mars Report: pictures of the report's cards for Google Docs, Sheets and Slides, which cannot show the app's own
  * layout. They are taken from the HTML file laid out 1280px wide, so they look the same whatever the user's screen is.
  */
-import { isSourceId, type SourceId } from "../types";
+import { blockById } from "../blocks";
 
-export interface Shot { data: ArrayBuffer; dataUrl: string; width: number; height: number }
-export type Shots = Partial<Record<SourceId, Shot[]>>;
+export interface Shot { data: ArrayBuffer; dataUrl: string; width: number; height: number; pixelWidth?: number; pixelHeight?: number }
+/** Pictures of one slide's card, keyed by block id ("gsc.queries"). A card taller than `maxSlice` comes as several pictures. */
+export type Shots = Record<string, Shot[]>;
 
 const VIEW_WIDTH = 1280;
-const PAD = 12; // room for shadows
+const DEFAULT_PAD = 12; // room for shadows
+const MAX_PIXELS = 16_000_000; // Safari refuses a larger canvas
+const MAX_SIDE = 16_000;
 
 /** Places where a section can be cut without going through a line of text, a picture or a table row. */
 export function sliceAt(height: number, maxSlice: number, solid: { top: number; bottom: number }[], preferred: number[]): number[] {
@@ -51,8 +54,10 @@ async function loadImage(src: string): Promise<HTMLImageElement> {
 
 const isSafari = () => /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
 
-/** `maxSlice` = height in CSS px of one piece. `scale` = picture pixels per CSS px. */
-export async function takeShots(html: string, o: { maxSlice: number; scale: number }): Promise<Shots> {
+interface ShotOptions { maxSlice: number; scale: number; /** default PNG */ jpeg?: boolean; /** room around the picture, default 12px */ pad?: number }
+
+/** Opens the HTML file out of sight, waits for its fonts and pictures, and closes it again after `work`. */
+async function withPage<T>(html: string, work: (doc: Document, css: string) => Promise<T>): Promise<T> {
   const frame = await frameFor(html);
   try {
     const doc = frame.contentDocument;
@@ -60,34 +65,63 @@ export async function takeShots(html: string, o: { maxSlice: number; scale: numb
     await doc.fonts.ready;
     await Promise.all(Array.from(doc.images).map((i) => i.decode().catch(() => undefined)));
     const css = Array.from(doc.querySelectorAll("style")).map((s) => s.textContent || "").join("\n");
-    const out: Shots = {};
-    for (const el of Array.from(doc.querySelectorAll<HTMLElement>("[data-snapshot]"))) {
-      const source = el.dataset.snapshot;
-      if (!isSourceId(source)) continue;
-      // Pictures of other sites that could not be put in the file would stay blank: keep the space only
-      el.querySelectorAll("img").forEach((i) => { if (!(i.getAttribute("src") || "").startsWith("data:")) i.style.visibility = "hidden"; });
-      // A list that scrolls on the screen is shown in full
-      el.querySelectorAll<HTMLElement>("*").forEach((x) => {
-        const s = doc.defaultView!.getComputedStyle(x);
-        if ((s.overflowY === "auto" || s.overflowY === "scroll") && x.scrollHeight > x.clientHeight + 1 && x.scrollHeight < 4000) { x.style.maxHeight = "none"; x.style.height = "auto"; }
-      });
-      // A table wider than its card is made smaller until every column is in the picture
-      el.querySelectorAll<HTMLElement>("*").forEach((x) => {
-        const inner = x.firstElementChild;
-        if (!(inner instanceof doc.defaultView!.HTMLElement) || !/auto|scroll/.test(doc.defaultView!.getComputedStyle(x).overflowX)) return;
-        for (let zoom = 0.98; x.scrollWidth > x.clientWidth && zoom >= 0.5; zoom -= 0.02) inner.style.setProperty("zoom", zoom.toFixed(2));
-      });
-      const box = el.getBoundingClientRect();
-      if (box.width < 1 || box.height < 1) continue;
-      out[source] = await shoot(doc, el, box, css, o);
-    }
-    return out;
+    return await work(doc, css);
   } finally {
     frame.remove();
   }
 }
 
-async function shoot(doc: Document, el: HTMLElement, box: DOMRect, css: string, o: { maxSlice: number; scale: number }): Promise<Shot[]> {
+/** What scrolls or is hidden on the screen is made visible for the picture. */
+function prepare(doc: Document, el: HTMLElement): void {
+  // Pictures of other sites that could not be put in the file would stay blank: keep the space only
+  el.querySelectorAll("img").forEach((i) => { if (!(i.getAttribute("src") || "").startsWith("data:")) i.style.visibility = "hidden"; });
+  // A list that scrolls on the screen is shown in full
+  el.querySelectorAll<HTMLElement>("*").forEach((x) => {
+    const s = doc.defaultView!.getComputedStyle(x);
+    if ((s.overflowY === "auto" || s.overflowY === "scroll") && x.scrollHeight > x.clientHeight + 1 && x.scrollHeight < 4000) { x.style.maxHeight = "none"; x.style.height = "auto"; }
+  });
+  // A table wider than its card is made smaller until every column is in the picture
+  el.querySelectorAll<HTMLElement>("*").forEach((x) => {
+    const inner = x.firstElementChild;
+    if (!(inner instanceof doc.defaultView!.HTMLElement) || !/auto|scroll/.test(doc.defaultView!.getComputedStyle(x).overflowX)) return;
+    for (let zoom = 0.98; x.scrollWidth > x.clientWidth && zoom >= 0.5; zoom -= 0.02) inner.style.setProperty("zoom", zoom.toFixed(2));
+  });
+}
+
+/** `maxSlice` = height in CSS px of one piece. `scale` = picture pixels per CSS px. */
+export function takeShots(html: string, o: ShotOptions): Promise<Shots> {
+  return withPage(html, async (doc, css) => {
+    const out: Shots = {};
+    for (const el of Array.from(doc.querySelectorAll<HTMLElement>("[data-snapshot]"))) {
+      const id = el.dataset.snapshot;
+      if (!id || !blockById(id)) continue;
+      const shots = await picture(doc, el, css, o);
+      if (shots) out[id] = shots;
+    }
+    return out;
+  });
+}
+
+/** Every element that matches, in page order. An element taller than `maxSlice` comes as several pictures. */
+export function takeElements(html: string, selector: string, o: ShotOptions): Promise<Shot[][]> {
+  return withPage(html, async (doc, css) => {
+    const out: Shot[][] = [];
+    for (const el of Array.from(doc.querySelectorAll<HTMLElement>(selector))) {
+      const shots = await picture(doc, el, css, o);
+      if (shots) out.push(shots);
+    }
+    return out;
+  });
+}
+
+async function picture(doc: Document, el: HTMLElement, css: string, o: ShotOptions): Promise<Shot[] | null> {
+  prepare(doc, el);
+  const box = el.getBoundingClientRect();
+  return box.width < 1 || box.height < 1 ? null : shoot(doc, el, box, css, o);
+}
+
+async function shoot(doc: Document, el: HTMLElement, box: DOMRect, css: string, o: ShotOptions): Promise<Shot[]> {
+  const PAD = o.pad ?? DEFAULT_PAD;
   const width = Math.ceil(box.width) + PAD * 2;
   const height = Math.ceil(box.height);
   const solid = Array.from(el.querySelectorAll("svg,img,tr,p,h2,h3,h4,h5,button,select,li,dt,dd,span"))
@@ -106,7 +140,8 @@ async function shoot(doc: Document, el: HTMLElement, box: DOMRect, css: string, 
   const html = page.documentElement;
   html.setAttribute("class", doc.documentElement.className);
   const style = page.createElementNS(xhtml, "style");
-  style.textContent = `${css}\nbody::before{display:none!important}*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important}`;
+  // Glass blur is drawn as a plain rectangle over the text in an SVG picture
+  style.textContent = `${css}\nbody::before{display:none!important}*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important}*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}`;
   const body = page.createElementNS(xhtml, "body");
   body.setAttribute("class", doc.body.className);
   body.setAttribute("style", `${doc.body.getAttribute("style") || ""};margin:0;min-height:0;width:${width}px;height:${height + PAD * 2}px;background:${background || "transparent"}`);
@@ -129,10 +164,11 @@ async function shoot(doc: Document, el: HTMLElement, box: DOMRect, css: string, 
     const top = i === 0 ? 0 : cuts[i] + PAD;
     const bottom = i === cuts.length - 2 ? height + PAD * 2 : cuts[i + 1] + PAD;
     const h = Math.ceil(bottom - top);
-    const canvas = drawPart(img, width, top, h, o.scale);
-    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
+    const canvas = drawPart(img, width, top, h, Math.min(o.scale, Math.sqrt(MAX_PIXELS / (width * h)), MAX_SIDE / h));
+    const type = o.jpeg ? "image/jpeg" : "image/png";
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, type, 0.92));
     if (!blob) throw new Error("สร้างภาพรายงานไม่สำเร็จ");
-    shots.push({ data: await blob.arrayBuffer(), dataUrl: canvas.toDataURL("image/png"), width, height: h });
+    shots.push({ data: await blob.arrayBuffer(), dataUrl: canvas.toDataURL(type, 0.92), width, height: h, pixelWidth: canvas.width, pixelHeight: canvas.height });
   }
   return shots;
 }

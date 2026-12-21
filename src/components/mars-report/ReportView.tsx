@@ -6,12 +6,15 @@ import { AlertTriangle, ArrowDownRight, ArrowUpRight, Eye, Minus } from "lucide-
 import { Chip, type ChipTone } from "@/components/ds";
 import { SOURCES } from "@/lib/mars-report/sources";
 import { PRIORITY_LABEL, createdLabel, originLine, reportTitle, sourceLabel, unverifiedLine } from "@/lib/mars-report/text";
-import type { AnalysisAction, DataTable, MarsReport, SourceId, SourceResult, Tone } from "@/lib/mars-report/types";
+import { localId } from "@/lib/mars-report/blocks";
+import { buildSlides, type Slide } from "@/lib/mars-report/slides";
+import type { AnalysisAction, DataTable, MarsReport, SourceId, Tone } from "@/lib/mars-report/types";
 import { cn } from "@/lib/utils";
 import { SourceIcon } from "./SourceIcon";
+import type { SectionProps } from "./sections/types";
 
 // The existing screens of each module, fed with the data of the report. The type of `data` belongs to its own source.
-type SectionComponent = ComponentType<{ result: SourceResult<never> }>;
+type SectionComponent = ComponentType<SectionProps<never>>;
 const Loading = () => <div data-loading className="h-40 animate-pulse rounded-3xl bg-gray-100" />;
 const SECTIONS: Record<SourceId, SectionComponent> = {
   "brand-radar": dynamic(() => import("./sections/BrandRadarSection"), { loading: Loading }) as SectionComponent,
@@ -56,43 +59,65 @@ function AppendixTable({ table }: { table: DataTable }) {
   );
 }
 
-function SourceSection({ result, report }: { result: SourceResult; report: MarsReport }) {
+/** One slide: a thin header, the title, then the write-up and the module's own card side by side (or stacked for wide cards). */
+function SlideFrame({ report, total, n, label, title, source, anchor, children }: { report: MarsReport; total: number; n: number; label: string; title: string; source?: SourceId; anchor?: string; children: ReactNode }) {
+  return (
+    <section id={anchor} data-slide className="report-slide scroll-mt-24 space-y-4 rounded-3xl border border-white/80 bg-white/60 p-5 shadow-sm md:p-8">
+      <div className="flex items-center gap-2 border-b border-border pb-3 text-xs text-gray-500">
+        {source && <SourceIcon source={source} className="size-4 text-brand-blue" />}
+        <span className="font-medium text-gray-600">{label}</span>
+        <span>· {report.subject}</span>
+        <span className="ml-auto tabular-nums">{n} / {total}</span>
+      </div>
+      <h2 className="text-lg font-semibold text-brand-navy md:text-xl">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function BlockSlide({ slide, report, total, first }: { slide: Extract<Slide, { kind: "block" }>; report: MarsReport; total: number; first: boolean }) {
+  const { result, block, text, notes } = slide;
   const meta = SOURCES[result.source];
   const Section = SECTIONS[result.source];
-  const ai = report.analysis?.sections[result.source];
-  return (
-    <section id={`${report.id}-${result.source}`} className="scroll-mt-24 space-y-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-6">
-        <SourceIcon source={result.source} className="size-5 text-brand-blue" />
-        <Heading>{meta.label}</Heading>
-        <span className="text-sm text-gray-500">{result.target.name}</span>
-        <a href={meta.href} target="_blank" rel="noreferrer" data-export-hide className="ml-auto text-xs text-brand-blue hover:underline">เปิดหน้า {meta.label}</a>
-      </div>
-      {ai && (
-        <div className="max-w-3xl space-y-2">
-          {ai.headline && <p className="text-base font-semibold leading-relaxed text-brand-navy">{ai.headline}</p>}
-          {ai.paragraphs.map((p, i) => <p key={i} className="text-sm leading-7 text-gray-700">{p}</p>)}
-        </div>
-      )}
-      <div data-snapshot={result.source}><Section result={result as SourceResult<never>} /></div>
-      {ai && ai.watch.length > 0 && (
-        <div className="max-w-3xl">
+  const written = text !== null && (text.headline !== "" || text.lines.length > 0 || text.watch.length > 0);
+  const side = written && block.layout === "side";
+  const writeUp = written && text && (
+    <div className="space-y-3">
+      {text.headline && <p className="text-base font-semibold leading-relaxed text-brand-navy">{text.headline}</p>}
+      {text.lines.length > 0 && (text.lines.length === 1
+        ? <p className="text-sm leading-7 text-gray-700">{text.lines[0]}</p>
+        : <ul className="list-disc space-y-1.5 pl-5 text-sm leading-7 text-gray-700">{text.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>)}
+      {text.watch.length > 0 && (
+        <div>
           <p className="flex items-center gap-2 text-sm font-medium text-brand-navy"><Eye aria-hidden className="size-4 text-brand-blue" />สิ่งที่ต้องติดตาม</p>
-          <ul className="mt-1.5 list-disc space-y-1 pl-6 text-sm leading-6 text-gray-700">{ai.watch.map((w, i) => <li key={i}>{w}</li>)}</ul>
+          <ul className="mt-1.5 list-disc space-y-1 pl-6 text-sm leading-6 text-gray-700">{text.watch.map((w, i) => <li key={i}>{w}</li>)}</ul>
         </div>
       )}
-      {result.notes.length > 0 && <ul className="space-y-1 text-xs text-gray-500">{result.notes.map((n, i) => <li key={i}>หมายเหตุ: {n}</li>)}</ul>}
-    </section>
+    </div>
+  );
+  return (
+    <SlideFrame report={report} total={total} n={slide.n} label={meta.label} title={block.title} source={result.source} anchor={first ? `${report.id}-${result.source}` : undefined}>
+      <div className={cn(side ? "grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : "space-y-4")}>
+        {writeUp}
+        <div data-snapshot={block.id} className="min-w-0"><Section result={result as never} block={localId(block.id)} /></div>
+      </div>
+      {first && (
+        <a href={meta.href} target="_blank" rel="noreferrer" data-export-hide className="inline-block text-xs text-brand-blue hover:underline">เปิดหน้า {meta.label}</a>
+      )}
+      {notes.length > 0 && <ul className="space-y-1 text-xs text-gray-500">{notes.map((n, i) => <li key={i}>หมายเหตุ: {n}</li>)}</ul>}
+    </SlideFrame>
   );
 }
 
 /** The report as a document. The same markup is the screen and the HTML file. */
 export const ReportView = memo(function ReportView({ report }: { report: MarsReport }) {
   const a = report.analysis;
+  const slides = buildSlides(report);
+  const total = slides.length;
   const tables = report.results.filter((r) => r.tables.some((t) => t.rows.length > 0));
   return (
     <article className="space-y-8">
-      <header className="rounded-3xl border border-white/80 bg-white/70 p-5 shadow-sm backdrop-blur-xl md:p-8">
+      <header data-slide className="report-slide rounded-3xl border border-white/80 bg-white/70 p-5 shadow-sm backdrop-blur-xl md:p-8">
         <p className="text-sm font-medium text-brand-blue">{report.subject}</p>
         <h1 className="mt-1 max-w-3xl text-2xl font-semibold leading-snug text-brand-navy md:text-3xl">{reportTitle(report)}</h1>
         <dl className="mt-5 grid gap-x-8 gap-y-3 text-sm sm:grid-cols-3">
@@ -101,60 +126,66 @@ export const ReportView = memo(function ReportView({ report }: { report: MarsRep
           <div><dt className="text-xs text-gray-500">สร้างเมื่อ</dt><dd className="mt-0.5 font-medium text-brand-navy">{createdLabel(report)}</dd></div>
         </dl>
         <nav aria-label="หัวข้อในรายงาน" className="mt-5 flex flex-wrap gap-1.5">
-          {report.results.map((r) => (
+          {report.results.filter((r) => !report.hidden?.length || slides.some((s) => s.kind === "block" && s.source === r.source)).map((r) => (
             <a key={r.source} href={`#${report.id}-${r.source}`} className="flex items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground"><SourceIcon source={r.source} className="size-3.5" />{SOURCES[r.source].label}</a>
           ))}
         </nav>
       </header>
 
-      {a && a.summary.length > 0 && (
-        <section className="max-w-3xl space-y-3">
-          <Heading>บทสรุปผู้บริหาร</Heading>
-          {a.summary.map((p, i) => <p key={i} className="text-[15px] leading-8 text-gray-700">{p}</p>)}
-        </section>
-      )}
-      {a && a.highlights.length > 0 && (
-        <section className="space-y-3">
-          <Heading>ประเด็นสำคัญ</Heading>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {a.highlights.map((h, i) => {
-              const t = TONE[h.tone];
-              return (
-                <div key={i} className={cn("rounded-2xl border p-4", t.box)}>
-                  <p className="flex items-start gap-2 text-sm font-semibold leading-6 text-brand-navy"><t.icon aria-hidden className={cn("mt-1 size-4 shrink-0", t.ink)} />{h.title}</p>
-                  <p className="mt-1 pl-6 text-sm leading-6 text-gray-700">{h.detail}</p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {report.results.map((r) => <SourceSection key={r.source} result={r} report={report} />)}
-
-      {a && a.actions.length > 0 && (
-        <section className="space-y-3 border-t border-border pt-6">
-          <Heading>สิ่งที่ควรทำต่อ</Heading>
-          <div className="overflow-x-auto rounded-2xl border border-white/80 bg-white/70 shadow-sm">
-            <table className="tbl w-full text-sm">
-              <thead><tr><th className="text-left">ความสำคัญ</th><th className="text-left">สิ่งที่ต้องทำ</th><th className="text-left">เหตุผล</th><th className="text-left">ข้อมูลจาก</th></tr></thead>
-              <tbody>
-                {a.actions.map((x, i) => (
-                  <tr key={i} className="align-top">
-                    <td><Chip tone={PRIORITY_TONE[x.priority]}>{PRIORITY_LABEL[x.priority]}</Chip></td>
-                    <td className="min-w-48 font-medium text-brand-navy">{x.title}</td>
-                    <td className="min-w-64 leading-6 text-gray-700">{x.reason}</td>
-                    <td className="whitespace-nowrap text-gray-600">{sourceLabel(x.source)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+      {slides.slice(1).map((slide) => {
+        if (slide.kind === "summary") {
+          return (
+            <SlideFrame key="summary" report={report} total={total} n={slide.n} label="สรุป" title="บทสรุปผู้บริหาร">
+              <div className="max-w-3xl space-y-3">{slide.paragraphs.map((p, i) => <p key={i} className="text-[15px] leading-8 text-gray-700">{p}</p>)}</div>
+            </SlideFrame>
+          );
+        }
+        if (slide.kind === "highlights") {
+          return (
+            <SlideFrame key="highlights" report={report} total={total} n={slide.n} label="สรุป" title="ประเด็นสำคัญ">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {slide.items.map((h, i) => {
+                  const t = TONE[h.tone];
+                  return (
+                    <div key={i} className={cn("rounded-2xl border p-4", t.box)}>
+                      <p className="flex items-start gap-2 text-sm font-semibold leading-6 text-brand-navy"><t.icon aria-hidden className={cn("mt-1 size-4 shrink-0", t.ink)} />{h.title}</p>
+                      <p className="mt-1 pl-6 text-sm leading-6 text-gray-700">{h.detail}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </SlideFrame>
+          );
+        }
+        if (slide.kind === "block") {
+          return <BlockSlide key={slide.block.id} slide={slide} report={report} total={total} first={slide.first} />;
+        }
+        if (slide.kind === "actions") {
+          return (
+            <SlideFrame key="actions" report={report} total={total} n={slide.n} label="สรุป" title="สิ่งที่ควรทำต่อ">
+              <div className="overflow-x-auto rounded-2xl border border-white/80 bg-white/70 shadow-sm">
+                <table className="tbl w-full text-sm">
+                  <thead><tr><th className="text-left">ความสำคัญ</th><th className="text-left">สิ่งที่ต้องทำ</th><th className="text-left">เหตุผล</th><th className="text-left">ข้อมูลจาก</th></tr></thead>
+                  <tbody>
+                    {slide.items.map((x, i) => (
+                      <tr key={i} className="align-top">
+                        <td><Chip tone={PRIORITY_TONE[x.priority]}>{PRIORITY_LABEL[x.priority]}</Chip></td>
+                        <td className="min-w-48 font-medium text-brand-navy">{x.title}</td>
+                        <td className="min-w-64 leading-6 text-gray-700">{x.reason}</td>
+                        <td className="whitespace-nowrap text-gray-600">{sourceLabel(x.source)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </SlideFrame>
+          );
+        }
+        return null;
+      })}
 
       {a && a.unverified.length > 0 && (
-        <p className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-800">
+        <p data-report-note className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-800">
           <AlertTriangle aria-hidden className="mt-1 size-4 shrink-0" />
           <span>{unverifiedLine(report)}</span>
         </p>
@@ -174,7 +205,7 @@ export const ReportView = memo(function ReportView({ report }: { report: MarsRep
         </details>
       )}
 
-      <footer className="border-t border-border pt-4 text-xs leading-6 text-gray-500">
+      <footer data-report-note className="border-t border-border pt-4 text-xs leading-6 text-gray-500">
         {originLine(report)}
       </footer>
     </article>

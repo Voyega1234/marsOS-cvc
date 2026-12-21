@@ -1,5 +1,16 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // pptxgenjs (Mars Report > Google Slides, runs in the browser) imports "node:fs" and "node:https" for
+  // its Node-only paths; webpack cannot read the node: scheme. Dropping the scheme makes the package's own
+  // "browser" field turn those imports into empty modules. Client bundles only.
+  webpack(config, { isServer, webpack }) {
+    if (!isServer) {
+      config.plugins.push(new webpack.NormalModuleReplacementPlugin(/^node:/, (resource) => {
+        resource.request = resource.request.replace(/^node:/, "");
+      }));
+    }
+    return config;
+  },
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "**" },

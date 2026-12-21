@@ -1,14 +1,14 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Chip, Panel } from "@/components/ds";
+import { Chip } from "@/components/ds";
 import GscTable, { type GscTableColumn } from "@/components/upload-article/report/GscTable";
 import { GscBucketPanel, GscKpiRow, GscTrendPanel } from "@/components/upload-article/report/GscCharts";
 import type {
   CannibalRow, GscDimensionRow, GscMetric, GscPageRow, GscQueryRow, LowCtrRow, StrikingDistanceRow, UploadedArticleReportRow,
 } from "@/lib/upload-article/gsc-report";
 import type { GscData } from "@/lib/mars-report/collect/gsc";
-import type { SourceResult } from "@/lib/mars-report/types";
+import type { SectionProps } from "./types";
 
 const TOP = 20;
 const TOP_SMALL = 10;
@@ -98,59 +98,74 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** "20 อันดับแรกจาก 134" when the list is cut, nothing when all rows are shown */
-const cut = (title: string, shown: number, all: number) => (all > shown ? `${title} (${shown} อันดับแรก)` : title);
-
-export default function GscSection({ result }: { result: SourceResult<GscData> }) {
-  const data = result.data;
+/** The four totals and the trend: the metric toggle is state of this block only */
+function KpiTrend({ data }: { data: GscData }) {
   const [metric, setMetric] = useState<"clicks" | "impressions">("clicks");
-  if (result.empty || !data) {
-    return (
-      <Panel title="Search Console" subtitle={result.target.name}>
-        <p className="text-sm text-gray-600">{result.emptyReason ?? "ไม่มีข้อมูลในช่วงนี้"}</p>
-      </Panel>
-    );
-  }
   const line = (rows: GscData["daily"]) => rows.map((d) => ({ date: d.date, value: d[metric] }));
   return (
     <div className="space-y-4">
       <GscKpiRow overview={data.overview} />
       <GscTrendPanel current={line(data.daily)} previous={line(data.dailyPrev)} metric={metric} onMetricChange={setMetric} />
-      <GscBucketPanel buckets={data.positionBuckets} />
-      <Block title={cut("คำค้นหา", TOP, data.queries.length)}>
-        <GscTable rows={data.queries.slice(0, TOP)} columns={QUERY_COLS} rowKey={(r) => r.query} />
-      </Block>
-      <Block title={cut("หน้าเว็บ", TOP, data.pages.length)}>
-        <GscTable rows={data.pages.slice(0, TOP)} columns={PAGE_COLS} rowKey={(r) => r.page} />
-      </Block>
-      {data.uploadedArticles.length > 0 && (
+    </div>
+  );
+}
+
+/** "20 อันดับแรกจาก 134" when the list is cut, nothing when all rows are shown */
+const cut = (title: string, shown: number, all: number) => (all > shown ? `${title} (${shown} อันดับแรก)` : title);
+
+export default function GscSection({ result, block }: SectionProps<GscData>) {
+  const data = result.data;
+  if (!data) return null;
+  switch (block) {
+    case "kpi-trend": return <KpiTrend data={data} />;
+    case "buckets": return <GscBucketPanel buckets={data.positionBuckets} />;
+    case "queries":
+      return (
+        <Block title={cut("คำค้นหา", TOP, data.queries.length)}>
+          <GscTable rows={data.queries.slice(0, TOP)} columns={QUERY_COLS} rowKey={(r) => r.query} />
+        </Block>
+      );
+    case "pages":
+      return (
+        <Block title={cut("หน้าเว็บ", TOP, data.pages.length)}>
+          <GscTable rows={data.pages.slice(0, TOP)} columns={PAGE_COLS} rowKey={(r) => r.page} />
+        </Block>
+      );
+    case "articles":
+      return (
         <Block title={cut("บทความที่อัปโหลด", TOP, data.uploadedArticles.length)}>
           <GscTable rows={data.uploadedArticles.slice(0, TOP)} columns={ARTICLE_COLS} rowKey={(r) => r.id} />
         </Block>
-      )}
-      {data.strikingDistance.length > 0 && (
+      );
+    case "striking":
+      return (
         <Block title="Striking Distance — อันดับ 4-20 ที่ผลักขึ้นหน้าแรกได้ (เรียงตามการแสดงผล)">
           <GscTable rows={data.strikingDistance.slice(0, TOP_SMALL)} columns={STRIKING_COLS} rowKey={(r) => r.query} />
         </Block>
-      )}
-      {data.lowCtr.length > 0 && (
+      );
+    case "low-ctr":
+      return (
         <Block title="CTR ต่ำกว่าที่ควร — การแสดงผล ≥ 100 และ CTR ต่ำกว่าครึ่งของค่าเฉลี่ยช่วงอันดับเดียวกัน">
           <GscTable rows={data.lowCtr.slice(0, TOP_SMALL)} columns={LOW_CTR_COLS} rowKey={(r) => r.query} />
         </Block>
-      )}
-      {data.cannibalization.length > 0 && (
+      );
+    case "cannibalization":
+      return (
         <Block title="Cannibalization — คำค้นหาที่มีหลายหน้าแข่งกันเอง">
           <GscTable rows={data.cannibalization.slice(0, TOP_SMALL)} columns={CANNIBAL_COLS} rowKey={(r) => r.query} />
         </Block>
-      )}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Block title="อุปกรณ์">
-          <GscTable rows={data.devices} columns={dimensionColumns("รายการ")} rowKey={(r) => r.label} />
-        </Block>
-        <Block title={cut("ประเทศ", TOP_SMALL, data.countries.length)}>
-          <GscTable rows={data.countries.slice(0, TOP_SMALL)} columns={dimensionColumns("ประเทศ")} rowKey={(r) => r.label} />
-        </Block>
-      </div>
-    </div>
-  );
+      );
+    case "devices-countries":
+      return (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Block title="อุปกรณ์">
+            <GscTable rows={data.devices} columns={dimensionColumns("รายการ")} rowKey={(r) => r.label} />
+          </Block>
+          <Block title={cut("ประเทศ", TOP_SMALL, data.countries.length)}>
+            <GscTable rows={data.countries.slice(0, TOP_SMALL)} columns={dimensionColumns("ประเทศ")} rowKey={(r) => r.label} />
+          </Block>
+        </div>
+      );
+    default: return null;
+  }
 }

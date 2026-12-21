@@ -78,7 +78,14 @@ export type Tone = "good" | "bad" | "neutral";
 
 export interface AnalysisHighlight { tone: Tone; title: string; detail: string }
 export interface AnalysisAction { priority: "high" | "medium" | "low"; title: string; reason: string; source: SourceId | "" }
-export interface AnalysisSection { headline: string; paragraphs: string[]; watch: string[] }
+/** The write-up of one slide: one sentence that says the finding, then 2-3 short points */
+export interface BlockText { headline: string; points: string[] }
+
+/**
+ * `blocks` is keyed by block id (see blocks.ts). `headline`, `paragraphs` and `watch` are the old per-source text of
+ * reports made before slides existed: they are still read, never written by new reports.
+ */
+export interface AnalysisSection { headline: string; paragraphs: string[]; watch: string[]; blocks?: Record<string, BlockText> }
 
 export interface ReportAnalysis {
   title: string;
@@ -99,6 +106,10 @@ export interface MarsReport {
   period: ReportPeriod;
   subject: string;
   results: SourceResult[];
+  /** block ids the user left out in the plan */
+  hidden?: string[];
+  /** what the analysis should concentrate on, from the plan */
+  focus?: string;
   analysis: ReportAnalysis | null;
   /** why there is no analysis (the charts and tables are still complete) */
   analysisError?: string;
