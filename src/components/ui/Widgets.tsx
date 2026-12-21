@@ -180,38 +180,6 @@ export interface StripCell {
   title?: string
 }
 
-/** Row of status cells (one per day, run or step) with a labelled legend. */
-export function StatusStrip({
-  cells,
-  legend,
-  className = '',
-}: {
-  cells: StripCell[]
-  legend?: { tone: Tone | 'empty'; label: string }[]
-  className?: string
-}) {
-  const fill = (tone: Tone | 'empty') => (tone === 'empty' ? TRACK : TONE_HEX[tone])
-  return (
-    <div className={className}>
-      <div className="flex gap-0.5">
-        {cells.map((c, i) => (
-          <div key={i} title={c.title} className="h-7 min-w-[4px] flex-1 rounded-[4px]" style={{ background: fill(c.tone) }} />
-        ))}
-      </div>
-      {legend && legend.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-          {legend.map((l, i) => (
-            <span key={i} className="inline-flex items-center gap-1.5 text-xs text-gray-500">
-              <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: fill(l.tone) }} />
-              {l.label}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 export interface ShareItem {
   label: string
   value: number
@@ -397,47 +365,6 @@ export interface MiniBar {
   title?: string
 }
 
-/**
- * Small bar chart with one emphasised bar (the peak unless `highlight` is given)
- * and the rest in a pale step of the same hue.
- */
-export function MiniBars({
-  bars,
-  highlight,
-  labelEvery = 1,
-  height = 96,
-}: {
-  bars: MiniBar[]
-  highlight?: number
-  labelEvery?: number
-  height?: number
-}) {
-  if (bars.length === 0) return null
-  const max = Math.max(...bars.map(b => b.value), 0) || 1
-  const hi = highlight ?? bars.reduce((best, b, i) => (b.value > bars[best].value ? i : best), 0)
-  return (
-    <div>
-      <div className="flex items-end gap-0.5" style={{ height }}>
-        {bars.map((b, i) => (
-          <div
-            key={i}
-            title={b.title ?? `${b.label}: ${b.value.toLocaleString()}`}
-            className="min-w-[3px] flex-1 rounded-t-[4px]"
-            style={{ height: `${Math.max((b.value / max) * 100, b.value > 0 ? 3 : 0)}%`, background: i === hi ? '#1d48f3' : '#b9c9f9' }}
-          />
-        ))}
-      </div>
-      <div className="mt-1 flex gap-0.5">
-        {bars.map((b, i) => (
-          <div key={i} className={`min-w-[3px] flex-1 truncate text-center text-xs ${i === hi ? 'font-semibold text-gray-900' : 'text-gray-500'}`}>
-            {i % labelEvery === 0 || i === hi ? b.label : ''}
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 /** Round pass / fail / not-set chip for checklist tables. */
 export function CheckChip({ state, title }: { state: 'ok' | 'bad' | 'none'; title?: string }) {
   const cls = state === 'ok' ? PASTEL.green : state === 'bad' ? PASTEL.red : PASTEL.gray
@@ -457,18 +384,6 @@ export function DotPill({ tone = 'gray', children, title }: { tone?: Tone; child
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: TONE_HEX[tone] }} />
       {children}
     </span>
-  )
-}
-
-/** "n/total" score pill: green when complete, amber from half, red below. */
-export function ScorePill({ done, total, title }: { done: number; total: number; title?: string }) {
-  const tone: Tone = total <= 0 ? 'gray' : done >= total ? 'green' : done / total >= 0.5 ? 'amber' : 'red'
-  return (
-    <DotPill tone={tone} title={title}>
-      <span className="tabular-nums">
-        {done}/{total}
-      </span>
-    </DotPill>
   )
 }
 
@@ -578,70 +493,6 @@ export function HeroProgress({
         </div>
       </div>
       {figures && figures.length > 0 && <FigureRow figures={figures} className="mt-4" />}
-    </div>
-  )
-}
-
-/**
- * Heat grid: rows by columns, one blue ramp for magnitude. Values print inside
- * the cells when `showValues` is set (keep it off for dense grids such as
- * 7 days by 24 hours and rely on the tooltip).
- */
-export function HeatGrid({
-  rows,
-  cols,
-  values,
-  format = v => v.toLocaleString(),
-  showValues = false,
-  lowLabel = 'น้อย',
-  highLabel = 'มาก',
-}: {
-  rows: string[]
-  cols: string[]
-  values: number[][]
-  format?: (v: number) => string
-  showValues?: boolean
-  lowLabel?: string
-  highLabel?: string
-}) {
-  const max = Math.max(0, ...values.flat().filter(v => Number.isFinite(v))) || 1
-  const step = (v: number) => (v > 0 ? Math.min(RAMP.length - 1, 1 + Math.floor((v / max) * (RAMP.length - 2) + 0.0001)) : 0)
-  return (
-    <div className="overflow-x-auto">
-      <div className="inline-grid min-w-full gap-0.5" style={{ gridTemplateColumns: `auto repeat(${cols.length}, minmax(${showValues ? 30 : 16}px, 1fr))` }}>
-        <div />
-        {cols.map((c, i) => (
-          <div key={i} className="pb-1 text-center text-xs text-gray-500">
-            {c}
-          </div>
-        ))}
-        {rows.map((r, ri) => (
-          <div key={ri} className="contents">
-            <div className="flex items-center whitespace-nowrap pr-2 text-xs text-gray-500">{r}</div>
-            {cols.map((c, ci) => {
-              const v = values[ri]?.[ci] ?? 0
-              const s = step(v)
-              return (
-                <div
-                  key={ci}
-                  title={`${r} · ${c}: ${format(v)}`}
-                  className={`flex h-8 items-center justify-center rounded-[5px] text-xs font-medium tabular-nums ${s >= 5 ? 'text-white' : 'text-gray-900'}`}
-                  style={{ background: RAMP[s] }}
-                >
-                  {showValues ? format(v) : ''}
-                </div>
-              )
-            })}
-          </div>
-        ))}
-      </div>
-      <div className="mt-2 flex items-center gap-1.5 text-xs text-gray-500">
-        {lowLabel}
-        {RAMP.map((c, i) => (
-          <span key={i} className="h-2.5 w-4 rounded-[3px]" style={{ background: c }} />
-        ))}
-        {highLabel}
-      </div>
     </div>
   )
 }

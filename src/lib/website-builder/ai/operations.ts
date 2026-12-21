@@ -7,7 +7,7 @@
  * (actor "ai") on a copy of the document. A rejected patch is returned as a failure and is never applied.
  */
 import type { FieldSpec } from "../tree/catalogue";
-import { CATALOGUE, fieldTable, getEntry, getField } from "../tree/catalogue";
+import { fieldTable, getEntry, getField } from "../tree/catalogue";
 import { hasOwn } from "../tree/guards";
 import { collectDocumentIds } from "../tree/ids";
 import { applyPatch } from "../tree/patch";
@@ -680,6 +680,3 @@ export async function chatEdit(input: ChatEditInput, call: AiCaller): Promise<Ai
     usage: r.usage,
   };
 }
-
-/** Node types the chat editor can insert. */
-export const INSERTABLE_TYPES: readonly string[] = Object.keys(CATALOGUE);

@@ -25,21 +25,7 @@ export function slugify(text: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-export function truncate(str: string, len: number): string {
-  if (str.length <= len) return str;
-  return str.slice(0, len) + "...";
-}
-
 export function safeJson<T>(value: string | null | undefined, fallback: T): T {
   if (!value) return fallback;
   try { return JSON.parse(value) as T; } catch { return fallback; }
-}
-
-export function estimateCost(tokens: number, provider: string): number {
-  const rates: Record<string, number> = {
-    CLAUDE: 0.000003,
-    OPENAI: 0.000002,
-    GEMINI: 0.0000015,
-  };
-  return tokens * (rates[provider] ?? 0.000003);
 }

@@ -37,13 +37,3 @@ export async function getAuthSession(): Promise<LineTrackingSession | null> {
     },
   };
 }
-
-export async function requireSession(): Promise<LineTrackingSession> {
-  const session = await getAuthSession();
-  if (!session) throw new Error("Unauthorized");
-  return session;
-}
-
-export async function getUserId(): Promise<string | null> {
-  return (await getAuthSession())?.user.id ?? null;
-}

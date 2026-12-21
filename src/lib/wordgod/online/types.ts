@@ -425,7 +425,6 @@ export const ONLINE_TARGET_MAX = 1000;
 export const ONLINE_TARGET_PRESETS = [50, 100, 200, 300, 500, 550, 750, 1000];
 /** pool ต้องใหญ่กว่า target หลายเท่า (สเปก: 8–16×) */
 export const POOL_MULTIPLIER_MIN = 8;
-export const POOL_MULTIPLIER_MAX = 16;
 
 export function clampTargetCount(n: number): number {
   if (!Number.isFinite(n)) return 300;

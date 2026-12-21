@@ -233,11 +233,6 @@ export const BUSINESS_SKILL_CARDS: CardConfig[] = [
   },
 ];
 
-export const BUSINESS_SKILL_TOTAL_FIELDS = BUSINESS_SKILL_CARDS.reduce(
-  (sum, c) => sum + (c.repeatable ? 1 : c.fields.length),
-  0
-);
-
 // ── Layer 3: Article Brief form cards (spec §H) ──────────────────────────────
 
 export const ARTICLE_BRIEF_CARDS: CardConfig[] = [
@@ -384,8 +379,6 @@ export const ARTICLE_BRIEF_CARDS: CardConfig[] = [
     ],
   },
 ];
-
-export const ARTICLE_BRIEF_TOTAL_FIELDS = ARTICLE_BRIEF_CARDS.reduce((sum, c) => sum + c.fields.length, 0);
 
 // ── Layer 4: Validator Pack defaults (spec §J/§K/§L) ─────────────────────────
 

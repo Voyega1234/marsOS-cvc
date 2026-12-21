@@ -33,12 +33,6 @@ export function fmtChange(c: number | null | undefined): string {
   return `${p > 0 ? "+" : ""}${p.toFixed(1)} จุด`;
 }
 
-export function ChangeText({ c }: { c: number | null | undefined }) {
-  const known = c !== null && c !== undefined && Number.isFinite(c);
-  const cls = !known || c === 0 ? "text-gray-500" : (c as number) > 0 ? "text-emerald-600" : "text-red-600";
-  return <span className={`tabular-nums ${cls}`}>{fmtChange(c)}</span>;
-}
-
 const KIND_HEX: Record<AnswerKind, string> = { both: "#10b981", mention_only: "#1d48f3", citation_only: "#38bdf8", none: "#d1d5db" };
 
 /** 3a: how the answers look (kinds) or per-platform mention rates */

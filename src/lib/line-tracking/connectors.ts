@@ -415,9 +415,3 @@ export function maskSecret(value?: string | null): string {
   if (value.length <= 6) return "••••";
   return `${value.slice(0, 3)}…${value.slice(-3)}`;
 }
-
-export const SECRET_FIELD_KEYS = new Set(
-  Object.values(CONNECTOR_META).flatMap((m) =>
-    m.fields.filter((f) => f.secret).map((f) => f.key)
-  )
-);

@@ -5,8 +5,6 @@ import {
   Pie,
   Cell,
   ResponsiveContainer,
-  BarChart,
-  Bar,
   CartesianGrid,
   XAxis,
   YAxis,
@@ -25,7 +23,6 @@ export interface Slice {
 }
 
 const TOOLTIP_STYLE = { borderRadius: 12, border: "1px solid rgb(0 14 63 / 0.12)", fontSize: 12 };
-const CURSOR = { fill: "rgb(0 14 63 / 0.06)" };
 
 /** Colour of slice i: the caller's own colour when given, else the palette in order. */
 const sliceColor = (i: number, colors?: string[]) => colors?.[i] ?? CHART_COLORS[Math.min(i, CHART_COLORS.length - 1)];
@@ -101,34 +98,6 @@ export function ChartLegend({ data, colors, decimals = 0 }: { data: Slice[]; col
         </li>
       ))}
     </ul>
-  );
-}
-
-/** Vertical bar chart. */
-export function BarChartCard({
-  data,
-  color = "#1d48f3",
-}: {
-  data: Slice[];
-  color?: string;
-}) {
-  if (!data.some((d) => d.value > 0)) {
-    return <div className="flex h-[240px] items-center justify-center text-sm text-gray-500">ยังไม่มีข้อมูล</div>;
-  }
-  return (
-    <ResponsiveContainer width="100%" height={240}>
-      <BarChart data={data} margin={{ top: 8, right: 8, left: -16, bottom: 8 }}>
-        <CartesianGrid strokeDasharray="3 3" vertical={false} />
-        <XAxis dataKey="name" tick={{ fontSize: 12 }} tickLine={false} axisLine={false} interval={0} angle={-15} textAnchor="end" height={50} />
-        <YAxis tick={{ fontSize: 12 }} tickLine={false} axisLine={false} allowDecimals={false} />
-        <Tooltip cursor={CURSOR} contentStyle={TOOLTIP_STYLE} />
-        <Bar dataKey="value" radius={[8, 8, 0, 0]}>
-          {data.map((_, i) => (
-            <Cell key={i} fill={CHART_COLORS[Math.min(i, CHART_COLORS.length - 1)] || color} />
-          ))}
-        </Bar>
-      </BarChart>
-    </ResponsiveContainer>
   );
 }
 

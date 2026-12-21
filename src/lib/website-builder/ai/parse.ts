@@ -280,8 +280,6 @@ export type ChatEdit =
   | { kind: "delete"; nodeId: string }
   | { kind: "insert"; parentId: string; index?: number; node: InsertSpec };
 
-export const EDIT_KINDS = ["setText", "setStyle", "setSpacing", "setVisibility", "setLink", "move", "duplicate", "delete", "insert"] as const;
-
 export interface ChatEditAnswer {
   summary: string;
   refused?: string;

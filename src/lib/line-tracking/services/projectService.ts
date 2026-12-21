@@ -152,13 +152,6 @@ export async function duplicateProject(
   return created;
 }
 
-export function getProject(projectId: string) {
-  return prisma.ltProject.findUnique({
-    where: { id: projectId },
-    include: { connections: true, trackingLinks: true },
-  });
-}
-
 export function getProjectBySlug(slug: string) {
   return prisma.ltProject.findUnique({ where: { slug } });
 }

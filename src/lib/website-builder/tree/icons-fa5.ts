@@ -23,5 +23,3 @@ export function isBundledIcon(value: string): boolean {
   const set = BY_PREFIX[value.slice(0, 3)];
   return set !== undefined && value.slice(3, 7) === " fa-" && set.has(value.slice(7));
 }
-
-export const BUNDLED_ICON_COUNTS = { solid: 1002, regular: 152, brands: 462 } as const;

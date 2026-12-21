@@ -64,8 +64,6 @@ export const CHECK_TONE: Record<CheckStatus, BlmChipTone> = {
 
 export const LINK_TYPES = ["dofollow", "nofollow", "sponsored"] as const;
 
-export const TERMINAL_STATUSES: BlmStatus[] = ["PUBLISHED", "VERIFIED", "LOST", "REJECTED", "CANCELLED"];
-
 export function statusLabel(s: string): string {
   return STATUS_LABEL[s as BlmStatus] ?? s;
 }

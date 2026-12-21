@@ -56,32 +56,6 @@ export function resolveImagePalette(
   }
 }
 
-/** แปลง elements ที่ตั้งไว้เป็นบล็อกข้อความใน prompt (คืน '' ถ้าไม่ได้ตั้งอะไรเลย) */
-export function buildElementStyleSpec(elements: ArticleElementStyles | undefined | null): string {
-  if (!elements) return '';
-  const LABEL: Record<string, string> = {
-    h1: 'H1', h2: 'H2', h3: 'H3', h4: 'H4', h5: 'H5', h6: 'H6',
-    body: 'Body text (p, li)', link: 'Links (a)', author: 'Author box', faq: 'FAQ section',
-  };
-  const lines: string[] = [];
-  const fonts = new Set<string>();
-  for (const [key, st] of Object.entries(elements)) {
-    if (!st || (!st.color && !st.background && !st.font)) continue;
-    const parts: string[] = [];
-    if (st.color) parts.push(`color: ${st.color}`);
-    if (st.background) parts.push(`background-color: ${st.background}`);
-    if (st.font) { parts.push(`font-family: '${st.font}', sans-serif`); fonts.add(st.font); }
-    lines.push(`- ${LABEL[key] ?? key}: ${parts.join(' · ')}`);
-  }
-  if (lines.length === 0) return '';
-  const importLine = fonts.size > 0
-    ? `\nFONTS: ใส่ใน <style> — @import url('https://fonts.googleapis.com/css2?${Array.from(fonts).map(f => `family=${f.replace(/ /g, '+')}:wght@400;500;700`).join('&')}&display=swap');`
-    : '';
-  return `
-ELEMENT STYLES (ผู้ใช้กำหนดเอง — บังคับใช้ใน inline CSS/style ของ element เหล่านี้ให้ตรงทุกจุด):
-${lines.join('\n')}${importLine}`;
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 //  ธีม/ฟอนต์/สี → ทิศทางการ "เขียน" (คำสั่งเจ้าของ 2026-09-11)
 //

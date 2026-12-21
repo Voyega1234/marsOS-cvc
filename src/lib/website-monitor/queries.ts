@@ -781,18 +781,6 @@ export async function saveSettings(orgId: string, userId: string, body: Record<s
   });
 }
 
-/** The decrypted webhook of the organization, or null. Server use only; never returned to a client. */
-export async function getWebhookUrl(orgId: string): Promise<string | null> {
-  const s = await prisma.wmSettings.findUnique({ where: { organizationId: orgId }, select: { slackWebhookEnc: true } });
-  if (!s?.slackWebhookEnc) return null;
-  try {
-    const url = decrypt(s.slackWebhookEnc);
-    return isSlackWebhook(url) ? url : null;
-  } catch {
-    return null;
-  }
-}
-
 export async function findMonitorBrief(orgId: string, id: string): Promise<{ name: string; url: string } | null> {
   const m = await prisma.wmMonitor.findFirst({ where: { id, organizationId: orgId }, select: { name: true, url: true } });
   return m;

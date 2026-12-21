@@ -25,23 +25,11 @@ import { brandTermsOf } from "@/lib/brand-radar/highlight";
 
 const PAGE_SIZE = 10;
 
-export const KIND_LABEL: Record<AnswerKind, string> = {
-  both: "Brand Mention + AI Citation",
-  mention_only: "Brand Mention อย่างเดียว (ชื่ออย่างเดียว ไม่แนบลิงก์)",
-  citation_only: "AI Citation อย่างเดียว (อ้างอิงเว็บ ไม่เอ่ยชื่อ)",
-  none: "ไม่พูดถึงเรา",
-};
 export const KIND_SHORT: Record<AnswerKind, string> = {
   both: "Brand Mention + AI Citation",
   mention_only: "Brand Mention อย่างเดียว",
   citation_only: "AI Citation อย่างเดียว",
   none: "ไม่พูดถึงเรา",
-};
-export const KIND_COLOR: Record<AnswerKind, string> = {
-  both: "bg-emerald-500",
-  mention_only: "bg-brand-blue",
-  citation_only: "bg-sky-400",
-  none: "bg-gray-300",
 };
 export const KIND_TONE: Record<AnswerKind, ChipTone> = { both: "ok", mention_only: "info", citation_only: "info", none: "muted" };
 

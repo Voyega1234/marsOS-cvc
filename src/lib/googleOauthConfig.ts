@@ -64,7 +64,3 @@ export async function saveGoogleOauthClient(clientId: string, clientSecret: stri
     }),
   ]);
 }
-
-export async function clearGoogleOauthClient(): Promise<void> {
-  await prisma.appSetting.deleteMany({ where: { key: { in: [KEY_ID, KEY_SECRET] } } });
-}

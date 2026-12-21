@@ -65,14 +65,6 @@ export const RANK_STROKE: Record<RankBand, string> = {
   out: "stroke-slate-400",
 };
 
-/** Soft fill for a rank cell inside a table. */
-export const RANK_SOFT: Record<RankBand, string> = {
-  top3: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200",
-  top10: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200",
-  top20: "bg-orange-100 text-orange-800 dark:bg-orange-500/20 dark:text-orange-200",
-  out: "bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-200",
-};
-
 /**
  * Finer colour steps inside the bands, so the grid reads as a heat map: green near the top, through yellow and orange, to dark red at 20.
  * A rank past 20 and "not found" share the grey of the last band.

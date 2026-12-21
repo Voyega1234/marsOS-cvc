@@ -615,9 +615,3 @@ export async function cancelScan(scanId: string, orgId: string, deps: ScanDeps =
   const out = await settle(scan, deps.now(), "CANCELLED");
   return progressOf(out.scan, out.counts);
 }
-
-/** Read-only progress, for a page that only wants to show the bar. */
-export async function scanProgress(scanId: string, orgId: string): Promise<ScanProgressDTO> {
-  const scan = await loadScan(scanId, orgId);
-  return progressOf(scan, await countPoints(scan.id));
-}

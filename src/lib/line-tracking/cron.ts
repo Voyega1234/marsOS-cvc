@@ -46,8 +46,3 @@ export function checkCronAuth(req: NextRequest): CronAuthResult {
 
   return provided && secretMatches(provided, secret) ? { ok: true } : { ok: false, reason: "bad-secret" };
 }
-
-/** Boolean form for callers that only need pass/fail. */
-export function isAuthorized(req: NextRequest): boolean {
-  return checkCronAuth(req).ok;
-}

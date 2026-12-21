@@ -74,8 +74,6 @@ NEVER generate keywords that contain or imply:
 - affiliate, commission, ลิงก์แนะนำ
 `;
 
-export const KEYWORD_RESEARCH_SKILL = KEYWORD_RESEARCH_SKILL_STANDARD;
-
 // ─── Problem-First Context Section (Gap-Fill — Area 1, 4) ─────────────────────
 // Injected into the Gemini prompt when customer problem context is available.
 // Adds problem-first framing so Gemini prioritizes problem-solving keywords

@@ -1,31 +1,5 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { TRACK } from "@/components/ui/Widgets";
-
-export function KpiCard({
-  label,
-  value,
-  hint,
-  accent = "bg-gray-100",
-  icon,
-}: {
-  label: string;
-  value: ReactNode;
-  hint?: string;
-  accent?: string;
-  icon: string;
-}) {
-  return (
-    <div className="card p-4">
-      <div className="flex items-center gap-2">
-        <span className={`flex h-9 w-9 items-center justify-center rounded-xl text-lg ${accent}`}>{icon}</span>
-        <span className="text-sm text-gray-500">{label}</span>
-      </div>
-      <div className="mt-2 text-2xl font-bold tracking-tight text-brand-navy">{value}</div>
-      {hint && <div className="text-xs text-gray-500">{hint}</div>}
-    </div>
-  );
-}
 
 export function StatCard({
   label,
@@ -134,17 +108,6 @@ export function EmptyRow({ colSpan, text }: { colSpan: number; text: string }) {
         {text}
       </td>
     </tr>
-  );
-}
-
-export function LinkButton({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <Link
-      href={href}
-      className="btn-secondary"
-    >
-      {children}
-    </Link>
   );
 }
 

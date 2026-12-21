@@ -8,11 +8,6 @@ export async function createHandoverRequest(projectId: string, input: CreateHand
   return r.handover;
 }
 
-export async function getHandoverRequest(id: string): Promise<HandoverDto> {
-  const r = await api<{ handover: HandoverDto }>(`${BASE}/handovers/${id}`);
-  return r.handover;
-}
-
 export async function advanceHandoverRequest(id: string, input: AdvanceHandoverInput): Promise<HandoverDto> {
   const r = await api<{ handover: HandoverDto }>(`${BASE}/handovers/${id}/advance`, { method: "POST", json: input });
   return r.handover;

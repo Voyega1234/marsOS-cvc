@@ -225,12 +225,3 @@ export async function generateVertexContent(prompt: string, options: VertexGener
     usage: { promptTokenCount, candidatesTokenCount, totalTokenCount },
   }
 }
-
-export function getVertexInlineImage(data: any): { mimeType: string; data: string } | null {
-  const parts: Array<{ inlineData?: { mimeType?: string; data?: string }; inline_data?: { mimeType?: string; data?: string } }> =
-    data?.candidates?.[0]?.content?.parts ?? []
-  const imagePart = parts.find(part => part.inlineData?.data || part.inline_data?.data)
-  const inlineData = imagePart?.inlineData ?? imagePart?.inline_data
-  if (!inlineData?.data) return null
-  return { mimeType: inlineData.mimeType || 'image/jpeg', data: inlineData.data }
-}

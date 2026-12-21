@@ -88,10 +88,6 @@ export function parseDriveFolderLink(input: string): DriveFolderRef {
   return resourceKey && /^[A-Za-z0-9_-]+$/.test(resourceKey) ? { id, resourceKey } : { id }
 }
 
-export function parseDriveFolderId(url: string): string {
-  return parseDriveFolderLink(url).id
-}
-
 /** ลิงก์มาตรฐานของโฟลเดอร์ (ใช้เก็บใน sourceName) */
 export function driveFolderUrl(ref: DriveFolderRef): string {
   const base = `https://drive.google.com/drive/folders/${ref.id}`

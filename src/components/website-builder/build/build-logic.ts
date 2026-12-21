@@ -3,7 +3,7 @@
  * channel form helpers. No React and no DOM here, so node:test can cover it.
  */
 import {
-  CHANNEL_LIMITS, EMPTY_CHANNELS, SCREENSHOT_LIMITS, SOURCE_FILES_PER_PROJECT, SOURCE_LIMITS,
+  CHANNEL_LIMITS, SCREENSHOT_LIMITS, SOURCE_FILES_PER_PROJECT, SOURCE_LIMITS,
   type ChannelLinks, type SourcesAnswer,
 } from "@/lib/website-builder/sources/types";
 import { sourceKindForFile } from "@/lib/website-builder/sources/upload-logic";
@@ -223,8 +223,4 @@ export function cleanChannels(c: Partial<ChannelLinks>): ChannelLinks {
 
 export function channelsEqual(a: Partial<ChannelLinks>, b: Partial<ChannelLinks>): boolean {
   return JSON.stringify(cleanChannels(a)) === JSON.stringify(cleanChannels(b));
-}
-
-export function emptyChannels(): ChannelLinks {
-  return { ...EMPTY_CHANNELS, youtube: [], phones: [], emails: [] };
 }

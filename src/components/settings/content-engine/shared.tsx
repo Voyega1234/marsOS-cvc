@@ -180,11 +180,6 @@ export function Drawer({
   );
 }
 
-export function completeness(filled: number, total: number): number {
-  if (total <= 0) return 0;
-  return Math.round((filled / total) * 100);
-}
-
 /**
  * แผง "Prompt ที่เรียบเรียงแล้ว" ของโหมดกรอกฟอร์ม
  *

@@ -92,19 +92,6 @@ export const AUDIT_RULES: AuditRuleDef[] = [
 
 export const AUDIT_RULE_BY_ID: Record<string, AuditRuleDef> = Object.fromEntries(AUDIT_RULES.map((r) => [r.id, r]));
 
-export const AUDIT_GROUP_LABEL: Record<AuditGroup, string> = {
-  pages: "หน้าเว็บ",
-  links: "ลิงก์",
-  redirects: "Redirect",
-  indexability: "Indexability",
-  content: "เนื้อหา (title / description / H1)",
-  images: "รูปภาพ",
-  resources: "ไฟล์ CSS / JavaScript",
-  sitemap: "Sitemap",
-  localization: "ภาษา (hreflang)",
-  performance: "ความเร็ว",
-};
-
 export const AUDIT_LEVEL_LABEL: Record<AuditLevel, string> = { error: "Errors", warning: "Warnings", notice: "Notices" };
 
 /** Thresholds used by the rules and the charts. */

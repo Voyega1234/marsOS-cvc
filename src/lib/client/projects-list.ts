@@ -20,8 +20,3 @@ export function fetchProjectsList(): Promise<ProjectsListItem[]> {
 
   return promise;
 }
-
-/** ล้าง cache — ใช้หลัง mutation ที่ทำให้รายการโปรเจกต์เปลี่ยน (สร้าง/ลบ/แก้ไข) เพื่อให้ครั้งถัดไปได้ข้อมูลใหม่ */
-export function invalidateProjectsList(): void {
-  cached = null;
-}

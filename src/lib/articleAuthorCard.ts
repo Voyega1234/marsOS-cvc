@@ -39,16 +39,6 @@ export function normalizeAuthorCardStyle(v: unknown): AuthorCardStyle {
   return v === 'banner' || v === 'byline' || v === 'profile' ? v : DEFAULT_AUTHOR_CARD_STYLE
 }
 
-/** อ่านสไตล์การ์ดจาก Project.themeColors (JSON) — ไม่ได้ตั้ง = ค่า default ของระบบ */
-export function readAuthorCardStyle(themeColorsJson: string | null | undefined): AuthorCardStyle {
-  try {
-    const parsed = JSON.parse(themeColorsJson || '{}') as Record<string, unknown>
-    return normalizeAuthorCardStyle(parsed.authorCard)
-  } catch {
-    return DEFAULT_AUTHOR_CARD_STYLE
-  }
-}
-
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 

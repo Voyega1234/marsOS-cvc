@@ -99,12 +99,6 @@ export const IMAGE_FLAGS_PREFIX = "img:";
 export function imageFlagsAnchor(flags: number): string {
   return `${IMAGE_FLAGS_PREFIX}${flags}`;
 }
-/** null when the value is not an image flags anchor (a reference written by an older scan has none). */
-export function parseImageFlags(anchor: string | null | undefined): number | null {
-  if (!anchor || !anchor.startsWith(IMAGE_FLAGS_PREFIX)) return null;
-  const n = Number(anchor.slice(IMAGE_FLAGS_PREFIX.length));
-  return Number.isInteger(n) && n >= 0 && n <= 7 ? n : null;
-}
 
 /** Kinds of rows of wm_crawl_items. */
 export type CrawlItemKind = "link" | "image";

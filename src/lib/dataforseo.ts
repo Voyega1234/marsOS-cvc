@@ -75,15 +75,6 @@ function normalizeCompetition(raw: unknown, index?: unknown): number {
   return 0;
 }
 
-interface RawSerpItem {
-  type: string;
-  domain: string;
-  url: string;
-  title: string;
-  description?: string;
-  rank_group: number;
-}
-
 // ค่าเริ่มต้นสำหรับตลาดไทย
 export const DFS_DEFAULT_LOCATION = "Thailand";
 export const DFS_DEFAULT_LANGUAGE = "Thai";
@@ -134,33 +125,4 @@ export async function fetchSearchVolume(params: {
     cpc: r.cpc ?? 0,
     competition: normalizeCompetition(r.competition, r.competition_index),
   }));
-}
-
-// ดึง SERP organic results สำหรับ keyword (ดูคู่แข่งหน้าแรก)
-export async function fetchSerpResults(params: {
-  keyword: string;
-  location?: string;
-  language?: string;
-  device?: string;
-}): Promise<SerpResult[]> {
-  const data = await dfsPost("/serp/google/organic/live/advanced", [
-    {
-      keyword: params.keyword,
-      location_name: params.location ?? DFS_DEFAULT_LOCATION,
-      language_name: params.language ?? DFS_DEFAULT_LANGUAGE,
-      device: params.device ?? "desktop",
-      depth: 50,
-    },
-  ]) as { tasks?: { result?: { items?: RawSerpItem[] }[] }[] };
-
-  const items = data.tasks?.[0]?.result?.[0]?.items ?? [];
-  return items
-    .filter((item) => item.type === "organic")
-    .map((item) => ({
-      domain: item.domain,
-      url: item.url,
-      title: item.title,
-      rank: item.rank_group,
-      type: "organic",
-    }));
 }

@@ -21,7 +21,7 @@ import {
   rebalanceRatio,
   totalRatio,
   buildIntentPromptSection,
-} from '@/lib/skills/intentRatioSkill'
+} from '@/lib/wordgod/skills/intentRatioSkill'
 import {
   KEYWORD_RESEARCH_PROMPT,
   detectTopicClusterRole,
@@ -30,9 +30,9 @@ import {
 import { clusterKeywords, type ClusterResult, type PipelineKeyword as ClusterPipelineKeyword } from '@/lib/skills/topicClusterSkill'
 import { enrichWithAEO } from '@/lib/skills/aeoSkill'
 import { buildSeoTitleAiPrompt, type TitleRequest, type TitleAiResult } from '@/lib/skills/seoTitleAiSkill'
-import { scoreCompetitorGap } from '@/lib/skills/competitorGapSkill'
-import { detectTrendSignal } from '@/lib/skills/trendSkill'
-import { extractCompetitorKeywords } from '@/lib/skills/competitorUrlSkill'
+import { scoreCompetitorGap } from '@/lib/wordgod/skills/competitorGapSkill'
+import { detectTrendSignal } from '@/lib/wordgod/skills/trendSkill'
+import { extractCompetitorKeywords } from '@/lib/wordgod/skills/competitorUrlSkill'
 import { generateVertexContent, isVertexOidcConfigured } from '@/lib/vertex'
 import { NO_TITLE_RESTRICTIONS, cleanGeneratedFields, keywordWarnings, tallyWarning } from '@/lib/ce-restrictions'
 import { loadTitleRestrictions } from '@/lib/ce-restrictions-server'

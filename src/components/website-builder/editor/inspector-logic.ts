@@ -250,7 +250,6 @@ export function decodeText(cls: "plain" | "inline" | "rich", stored: string): st
 // ---------- palette: new nodes ----------
 
 export type NodeType = keyof typeof CATALOGUE;
-export const WIDGET_AND_CONTAINER_TYPES: readonly string[] = Object.keys(CATALOGUE);
 
 function firstOf(ids: readonly string[], prefix: string): string | undefined {
   return ids.filter((id) => id.indexOf(prefix) === 0).sort()[0];

@@ -39,40 +39,6 @@ export async function createNotification({
   }).catch(() => {});
 }
 
-// ── Notify article creator / assignee ─────────────────────────────────────────
-
-export async function notifyArticleOwners({
-  articleId,
-  organizationId,
-  type,
-  title,
-  body,
-  excludeUserId,
-}: {
-  articleId: string;
-  organizationId: string;
-  type: string;
-  title: string;
-  body?: string;
-  excludeUserId?: string;
-}) {
-  const article = await prisma.article.findUnique({
-    where: { id: articleId },
-    select: { createdById: true, assignedToId: true, reviewerId: true },
-  });
-  if (!article) return;
-
-  const recipients = new Set([
-    article.createdById,
-    article.assignedToId,
-    article.reviewerId,
-  ].filter((id): id is string => !!id && id !== excludeUserId));
-
-  await Promise.all(Array.from(recipients).map((userId) =>
-    createNotification({ userId, organizationId, type, title, body, link: `/articles/${articleId}`, entityType: "Article", entityId: articleId })
-  ));
-}
-
 // ── AI job done notification ──────────────────────────────────────────────────
 
 const JOB_TYPE_LABEL: Record<string, string> = {

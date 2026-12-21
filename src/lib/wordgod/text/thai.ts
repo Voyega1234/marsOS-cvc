@@ -62,13 +62,6 @@ export function tokenSimilarity(a: string, b: string, locale = 'th'): number {
   return union === 0 ? 0 : intersection / union;
 }
 
-export function truncateWords(value: string, maxWords: number, locale = 'th'): string {
-  if (maxWords <= 0) return '';
-  const words = segmentWords(value, locale);
-  if (words.length <= maxWords) return value.trim();
-  return words.slice(0, maxWords).join(containsThai(value) ? '' : ' ');
-}
-
 // ─── Thai → Latin transliteration (RTGS) ──────────────────────────────────────
 // Used for URL slugs when no crawled path and no AI-supplied slug is available.
 // Approximates the Royal Thai General System: readable and stable, not reversible.
@@ -264,4 +257,3 @@ export function slugifyLatin(value: string, maxLength = 90): string {
     .slice(0, maxLength)
     .replace(/-+$/, '');
 }
-

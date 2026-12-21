@@ -231,11 +231,6 @@ export async function pullStatuses(projectId: string): Promise<SheetSyncResult> 
   }
 }
 
-export async function pushSingleLead(leadId: string): Promise<SheetSyncResult> {
-  const lead = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
-  return pushLeads(lead.projectId);
-}
-
 export function listSyncLogs(projectId: string) {
   return prisma.sheetSyncLog.findMany({
     where: { projectId },

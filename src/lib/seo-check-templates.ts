@@ -231,25 +231,3 @@ export const INDEXING_TEMPLATES: Record<string, SeoCheckTemplateTask[]> = {
     { title: "ตรวจเนื้อหาซ้ำระหว่างหน้าจริง แล้วรวมหรือเขียนใหม่ให้ต่างกัน", priority: "MEDIUM" },
   ],
 };
-
-// ─── Lookup ───────────────────────────────────────────────────────────────────
-
-const CATEGORIES_BY_AREA: Record<SeoTaskArea, SeoCheckCategory[]> = {
-  ONPAGE: ONPAGE_CATEGORIES,
-  TECHNICAL: TECHNICAL_CATEGORIES,
-  INDEXING: INDEXING_CATEGORIES,
-};
-
-const TEMPLATES_BY_AREA: Record<SeoTaskArea, Record<string, SeoCheckTemplateTask[]>> = {
-  ONPAGE: ONPAGE_TEMPLATES,
-  TECHNICAL: TECHNICAL_TEMPLATES,
-  INDEXING: INDEXING_TEMPLATES,
-};
-
-export function getCategories(area: SeoTaskArea): SeoCheckCategory[] {
-  return CATEGORIES_BY_AREA[area] ?? [];
-}
-
-export function getTemplates(area: SeoTaskArea): Record<string, SeoCheckTemplateTask[]> {
-  return TEMPLATES_BY_AREA[area] ?? {};
-}

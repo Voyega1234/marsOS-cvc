@@ -184,11 +184,6 @@ export function detectModifierGroups(keyword: string): ModifierGroup[] {
   return Array.from(groups);
 }
 
-/** modifier ที่ใช้ได้จริงกับคำบริการรูปแบบนี้ (กรองตัวที่ render แล้วเป็น null ออก) */
-export function usableModifiers(shape: ServiceShape): ModifierDefinition[] {
-  return MODIFIER_DEFINITIONS.filter(def => def.render('X', shape) !== null);
-}
-
 /** ป้ายกลุ่มภาษาไทยสำหรับ UI (§41) */
 export const MODIFIER_GROUP_LABELS: Record<ModifierGroup, string> = {
   local_exact: 'ระบุพื้นที่',

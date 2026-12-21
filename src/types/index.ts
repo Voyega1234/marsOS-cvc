@@ -75,16 +75,6 @@ export type PipelineStep = {
   icon: string;
 };
 
-export const PIPELINE_STEPS: PipelineStep[] = [
-  { key: "keywords",   label: "Keyword Research",  labelTh: "วิจัย Keyword",   status: ["KEYWORD_RESEARCHING", "KEYWORD_DONE"],                               color: "blue",   icon: "Search" },
-  { key: "contentmap", label: "Content Map",        labelTh: "Content Map",      status: ["CONTENT_MAP_DONE"],                                                   color: "purple", icon: "Map" },
-  { key: "outline",    label: "Outline",            labelTh: "โครงร่าง",         status: ["OUTLINE_GENERATING", "OUTLINE_DONE", "OUTLINE_APPROVED"],             color: "orange", icon: "FileText" },
-  { key: "article",    label: "Article HTML",       labelTh: "เขียนบทความ",      status: ["ARTICLE_GENERATING", "ARTICLE_DONE"],                                 color: "green",  icon: "PenLine" },
-  { key: "image",      label: "Image Prompt",       labelTh: "Image Prompt",     status: ["IMAGE_PROMPT_DONE"],                                                  color: "pink",   icon: "Image" },
-  { key: "review",     label: "SEO Review",         labelTh: "ตรวจ SEO",         status: ["SEO_REVIEW", "REVISION_REQUIRED", "APPROVED"],                       color: "teal",   icon: "CheckCircle" },
-  { key: "wordpress",  label: "WordPress",          labelTh: "ส่ง WordPress",    status: ["WORDPRESS_DRAFTED", "POSTED"],                                        color: "indigo", icon: "Globe" },
-];
-
 export const STATUS_CONFIG: Record<ArticleStatus, { label: string; labelTh: string; color: string; bg: string }> = {
   NEW:                  { label: "New",                labelTh: "บทความใหม่",           color: "text-gray-600",    bg: "bg-gray-100" },
   KEYWORD_RESEARCHING:  { label: "Researching",        labelTh: "กำลังวิจัย Keyword",   color: "text-blue-600",    bg: "bg-blue-100" },

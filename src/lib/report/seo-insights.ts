@@ -108,12 +108,6 @@ export interface SEOInsight {
 }
 
 // ── Normalize URL for cross-source joining ─────────────────────────────────────
-export function normalizeUrl(raw: string): string {
-  try {
-    const u = new URL(raw.startsWith("http") ? raw : `https://${raw}`);
-    return u.pathname.replace(/\/$/, "") || "/";
-  } catch { return raw; }
-}
 
 // ── GSC Insights ──────────────────────────────────────────────────────────────
 export function deriveGSCInsights(gsc: GSCData): SEOInsight[] {

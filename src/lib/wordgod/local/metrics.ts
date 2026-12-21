@@ -180,11 +180,6 @@ export const NON_COMPETITOR_DOMAINS = [
   'lazada.co.th', 'twitter.com', 'x.com', 'line.me',
 ];
 
-export function isCompetitorDomain(domain: string): boolean {
-  const d = domain.toLowerCase();
-  return !NON_COMPETITOR_DOMAINS.some(skip => d === skip || d.endsWith(`.${skip}`) || d.endsWith(skip));
-}
-
 /** ป้ายที่มาแบบอ่านง่ายสำหรับ UI/Excel */
 export function referenceSourceLabel(source: ReferenceSource): string {
   switch (source) {

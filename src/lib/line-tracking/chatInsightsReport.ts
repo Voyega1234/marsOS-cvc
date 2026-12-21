@@ -59,7 +59,6 @@ import { channelGroupLabel } from "./services/channelService";
 
 export type Granularity = "day" | "week" | "month";
 export const GRANULARITIES: readonly Granularity[] = ["day", "week", "month"];
-export const GRANULARITY_LABEL: Record<Granularity, string> = { day: "รายวัน", week: "รายสัปดาห์", month: "รายเดือน" };
 export const GRANULARITY_UNIT: Record<Granularity, string> = { day: "วัน", week: "สัปดาห์", month: "เดือน" };
 
 /** More points than this on one chart cannot be read; the unit is made coarser instead. */

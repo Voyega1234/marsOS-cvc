@@ -31,9 +31,6 @@ export function truncate(value: string, max: number): string {
   return `${chars.slice(0, Math.max(1, max - 1)).join("").trimEnd()}…`;
 }
 
-/** Placeholder text in square brackets. */
-export const bracket = (text: string): string => `[${text}]`;
-
 /** First paragraph, cut at a sentence end or a space when it is longer than `max`. */
 export function snippet(value: string, max = 160): string {
   const first = (value.split("\n")[0] ?? "").trim();

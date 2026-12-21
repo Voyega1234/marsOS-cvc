@@ -343,18 +343,6 @@ export function topicCoverage(pairTokens: string[], covered: Set<string>, weight
   return total > 0 ? hit / total : 0
 }
 
-/** คำที่อยู่ในคู่ลิงก์เกิน 30% (pool ตั้งแต่ 5 คู่) — บอกหัวข้อไม่ได้ เช่น "ปลวก" ในเว็บกำจัดปลวก */
-export function commonTopicTokens(pairs: UploadLinkPair[]): Set<string> {
-  const df = new Map<string, number>()
-  const withKeyword = pairs.filter((p) => p.keyword.trim())
-  for (const p of withKeyword) for (const t of topicTokens(p.keyword)) df.set(t, (df.get(t) ?? 0) + 1)
-  const n = withKeyword.length
-  const out = new Set<string>()
-  if (n < 5) return out
-  df.forEach((d, t) => { if (d / n > 0.3) out.add(t) })
-  return out
-}
-
 /**
  * คู่ลิงก์ที่ keyword มีคำร่วมกับ keyword/ชื่อบทความ เรียงจากตรงมากสุด — คู่ที่ไม่มีคำร่วมเลยถูกตัดทิ้ง
  * คำที่อยู่ในคู่ลิงก์เกิน 30% (pool ตั้งแต่ 5 คู่) ไม่นับ, anchor ว่างไม่เอา, เสมอกัน = manual ก่อน แล้วคลิกมากก่อน

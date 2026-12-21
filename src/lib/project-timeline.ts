@@ -116,20 +116,6 @@ export function mergeTimelineWrite(existingRaw: unknown, incoming: unknown): str
   return serializeTimeline({ plan: current.plan, entries: [] })
 }
 
-/** true เมื่อทีมตั้งช่วงเวลาไว้แล้ว (อย่างน้อยหนึ่งด้าน) */
-export function hasPlanRange(plan: TimelinePlan): boolean {
-  return Boolean(plan.startDate || plan.endDate)
-}
-
-/** วันที่อยู่ในช่วงที่ทีมตั้งไว้หรือไม่ — ด้านที่ยังไม่ตั้งถือว่าไม่จำกัด */
-export function isDateWithinPlan(plan: TimelinePlan, iso: string | null | undefined): boolean {
-  const d = normalizePlanDate(iso)
-  if (!d) return true
-  if (plan.startDate && d < plan.startDate) return false
-  if (plan.endDate && d > plan.endDate) return false
-  return true
-}
-
 /** ข้อความไทยอธิบายว่าวันที่หลุดช่วงยังไง (null = ไม่หลุด) */
 export function planViolation(plan: TimelinePlan, iso: string | null | undefined): string | null {
   const d = normalizePlanDate(iso)

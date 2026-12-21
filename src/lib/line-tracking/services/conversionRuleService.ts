@@ -112,10 +112,3 @@ export function getRuleForStatus(projectId: string, leadStatus: LeadStatus) {
     where: { projectId_leadStatus: { projectId, leadStatus } },
   });
 }
-
-export function listRules(projectId: string) {
-  return prisma.conversionRule.findMany({
-    where: { projectId },
-    orderBy: { leadStatus: "asc" },
-  });
-}

@@ -1,5 +1,5 @@
-import type { IntentRatio } from './intentRatioSkill';
-import { buildIntentPromptSection, DEFAULT_RATIO } from './intentRatioSkill';
+import type { IntentRatio } from '../wordgod/skills/intentRatioSkill';
+import { buildIntentPromptSection, DEFAULT_RATIO } from '../wordgod/skills/intentRatioSkill';
 
 export type { IntentRatio };
 
@@ -73,8 +73,6 @@ NEVER generate keywords that contain or imply:
 - รีวิวสินค้า, รีวิวบริการ, ยี่ห้อไหนดี (เพื่อซื้อ), แนะนำสินค้า
 - affiliate, commission, ลิงก์แนะนำ
 `;
-
-export const KEYWORD_RESEARCH_SKILL = KEYWORD_RESEARCH_SKILL_STANDARD;
 
 // ─── Problem-First Context Section (Gap-Fill — Area 1, 4) ─────────────────────
 // Injected into the Gemini prompt when customer problem context is available.

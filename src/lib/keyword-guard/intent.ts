@@ -222,10 +222,3 @@ export const SUB_INTENT_LABEL_TH: Record<SubIntent, string> = {
   LOCATION: 'หาบริการใกล้ตัว',
   BRAND: 'ค้นหาแบรนด์',
 };
-
-export const PRIMARY_INTENT_LABEL_TH: Record<PrimaryIntent, string> = {
-  INFORMATIONAL: 'หาข้อมูล',
-  COMMERCIAL: 'เทียบก่อนตัดสินใจ',
-  TRANSACTIONAL: 'พร้อมจ้าง/ซื้อ',
-  NAVIGATIONAL: 'หาแบรนด์เฉพาะ',
-};
