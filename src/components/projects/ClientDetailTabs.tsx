@@ -2,31 +2,22 @@
 
 import { useState, useRef, useEffect, useCallback, Fragment } from 'react'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { toast } from 'sonner'
 import {
   ChevronRight, Upload, Sparkles, RefreshCw, Download, Calendar, CheckCircle2, XCircle, Clock, AlertTriangle, Zap, Image as ImageIcon, Eye, Save, X, Lock, Unlock, ChevronDown, Info, Target, BarChart2, Globe, Code2, FileText, Edit3, Copy, Check, Settings as SettingsIcon, Maximize2, Minimize2,
 } from 'lucide-react'
 import type { AuthorProfile } from '@/types'
-import { ClientReportClient } from '@/components/report/ClientReportClient'
 import ArticleFrame from '@/components/shared/ArticleFrame'
 import ScopedEditable from '@/components/shared/ScopedEditable'
 import EditorToolbar from '@/components/shared/EditorToolbar'
 import RestrictionWarningBox from '@/components/shared/RestrictionWarningBox'
-import { ClientOverview } from '@/components/projects/workspace/ClientOverview'
-import { ProjectTimeline } from '@/components/projects/workspace/ProjectTimeline'
-import { OnPageSeo } from '@/components/projects/workspace/OnPageSeo'
-import { TechnicalSeo } from '@/components/projects/workspace/TechnicalSeo'
-import { IndexingCrawling } from '@/components/projects/workspace/IndexingCrawling'
 import KeywordBankTab, { toKeywordRow as bankRowToKeywordRow, type BankKeyword } from '@/components/projects/KeywordBankTab'
 import WordGodTab from '@/components/projects/WordGodTab'
 import ContentEngineReadyBar, { useContentEngineStatus } from '@/components/projects/ContentEngineReadyBar'
-import { ProjectContentRefresh } from '@/components/projects/workspace/ProjectContentRefresh'
 import { useSetupChecklistStatus } from '@/components/projects/useSetupChecklistStatus'
-import CompetitorGapTab from '@/components/projects/competitor-gap/CompetitorGapTab'
 import LanguageModeSelect from '@/components/projects/LanguageModeSelect'
 import ClientAvatar from '@/components/upload-article/ClientAvatar'
-import RequestIndexTab from '@/components/projects/RequestIndexTab'
-import SmePushTab from '@/components/projects/sme-push/SmePushTab'
 import type { OwnerControls } from '@/components/upload-article/ArticleOwnerSelect'
 import type { UploadOwnerTag } from '@/lib/upload-article/types'
 import { readLanguagePrefs } from '@/lib/keyword-language'
@@ -36,11 +27,27 @@ import { applyFaqDisplay } from '@/lib/upload-article/theme-css'
 import { PAGE_TYPE_LABEL_TH } from '@/lib/wordgod/intent-skill/handoff'
 import type { ProjectData, KeywordRow, TimelineEntry, ArticleJob } from '@/components/projects/sme-types'
 import { useProjectArticleLook } from '@/components/projects/useProjectArticleLook'
-import { SmeReviewTab } from '@/components/projects/sme-review/SmeReviewTab'
-import SmeSettingsShell from '@/components/projects/settings/SmeSettingsShell'
 import { legacyTabToSection, SME_LAB_SECTIONS, type SmeSettingsSection } from '@/components/projects/settings/sme-settings-sections'
 import { useIsoLayoutEffect } from '@/hooks/use-url-state'
 import { readAllowedParam, replaceUrlParams, type UrlParamChanges } from '@/lib/url-state'
+
+// Tabs that render only while selected load on demand, so opening a project
+// downloads only the code for the tab on screen. Props and behaviour are unchanged.
+function TabLoading() {
+  return <div className="py-12 text-center text-sm text-gray-400">กำลังโหลด...</div>
+}
+const ClientReportClient = dynamic(() => import('@/components/report/ClientReportClient').then(m => m.ClientReportClient), { loading: TabLoading })
+const ClientOverview = dynamic(() => import('@/components/projects/workspace/ClientOverview').then(m => m.ClientOverview), { loading: TabLoading })
+const ProjectTimeline = dynamic(() => import('@/components/projects/workspace/ProjectTimeline').then(m => m.ProjectTimeline), { loading: TabLoading })
+const OnPageSeo = dynamic(() => import('@/components/projects/workspace/OnPageSeo').then(m => m.OnPageSeo), { loading: TabLoading })
+const TechnicalSeo = dynamic(() => import('@/components/projects/workspace/TechnicalSeo').then(m => m.TechnicalSeo), { loading: TabLoading })
+const IndexingCrawling = dynamic(() => import('@/components/projects/workspace/IndexingCrawling').then(m => m.IndexingCrawling), { loading: TabLoading })
+const ProjectContentRefresh = dynamic(() => import('@/components/projects/workspace/ProjectContentRefresh').then(m => m.ProjectContentRefresh), { loading: TabLoading })
+const CompetitorGapTab = dynamic(() => import('@/components/projects/competitor-gap/CompetitorGapTab'), { loading: TabLoading })
+const RequestIndexTab = dynamic(() => import('@/components/projects/RequestIndexTab'), { loading: TabLoading })
+const SmePushTab = dynamic(() => import('@/components/projects/sme-push/SmePushTab'), { loading: TabLoading })
+const SmeReviewTab = dynamic(() => import('@/components/projects/sme-review/SmeReviewTab').then(m => m.SmeReviewTab), { loading: TabLoading })
+const SmeSettingsShell = dynamic(() => import('@/components/projects/settings/SmeSettingsShell'), { loading: TabLoading })
 
 /** เมนูทั้งหมดใน settings drawer — ใช้ตรวจค่า ?settings= จาก URL */
 const SETTINGS_SECTION_VALUES: readonly SmeSettingsSection[] = ['checklist', 'website', 'google', 'engine', ...SME_LAB_SECTIONS]
@@ -4544,17 +4551,20 @@ export default function ClientDetailTabs({ project: initialProject, userRole = '
     } catch { /* ignore */ }
 
     // Load scheduler (timeline + autoSchedule) — lightweight, no keywordRows
-    // ระหว่างโหลด (fetch ต่อกัน 3 ชั้น) แท็บ Article ต้องขึ้น loading ไม่ใช่ empty state
+    // ระหว่างโหลด แท็บ Article ต้องขึ้น loading ไม่ใช่ empty state
+    // Project and articles start alongside the scheduler call instead of after it;
+    // their results are used only when the scheduler reports a timeline, as before.
+    const projPromise = fetch(`/api/projects/${initialProject.id}`)
+      .then(r => r.ok ? r.json() : null).catch(() => null)
+    const articlesPromise = fetch(`/api/articles?projectId=${initialProject.id}`)
+      .then(r => r.ok ? r.json() : []).catch(() => [])
     fetch(`/api/scheduler?projectId=${initialProject.id}`)
       .then(r => r.ok ? r.json() : null)
       .then(async d => {
         if (!d) return
         if (d.autoSchedule !== undefined) setAutoSchedule(d.autoSchedule)
         if (d.total > 0) {
-          const [proj, articles] = await Promise.all([
-            fetch(`/api/projects/${initialProject.id}`).then(r => r.ok ? r.json() : null),
-            fetch(`/api/articles?projectId=${initialProject.id}`).then(r => r.ok ? r.json() : []),
-          ])
+          const [proj, articles] = await Promise.all([projPromise, articlesPromise])
           if (proj?.timeline) {
             try {
               const tl = timelineEntries<TimelineEntry>(proj.timeline)
