@@ -20,6 +20,7 @@ import { ProviderLogo } from "./ProviderLogo";
 import { ANSWER_ZONE_CAPTION, fmtNum, fmtPct, INSUFFICIENT, NO_DATA_MESSAGE, fmtZoneBrief, providerLabelFor, radarQuery, type TabProps } from "./shared";
 import { LoadState, Pager, useApiData } from "./PromptDialogs";
 import ResponseViewer, { AnswerBody, type ViewerTarget } from "./ResponseViewer";
+import { SourceStatusCard } from "./SourceStatusCard";
 import { BRAND_ROW_CLS, BrandHighlight } from "./BrandHighlight";
 import { brandTermsOf } from "@/lib/brand-radar/highlight";
 
@@ -226,6 +227,9 @@ export default function AnswersTab({ projectId, filters, refreshKey, onGoTab, cl
           hint={`1 = ถูกเอ่ยเป็นชื่อแรก · ${ANSWER_ZONE_CAPTION}: ${fmtZoneBrief(t.mentionStyle?.zones) ?? "ยังไม่มีข้อมูล"}`}
         />
       </div>
+
+      {/* Which websites these answers cite, and which ones the AI read without citing (same card as the Overview) */}
+      <SourceStatusCard status={data.sourceStatus} onGoTab={onGoTab} compact />
 
       <div ref={topRef} className="scroll-mt-24" />
       {/* Real answers */}

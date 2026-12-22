@@ -13,9 +13,9 @@ import {
   type CitationRow, type Dataset, type MentionRow, type PromptLite, type RespRow, type RunLite,
 } from './metrics'
 import {
-  INSIGHT_LIMITS, aggregateInsight, answerLead, bangkokDay, dailyTrend, emptyInsight, factorPassage, fallbackQuote, mentionStyleOf, parseStoredFoundSources, parseStoredQueries, parseStoredSentiment,
+  INSIGHT_LIMITS, aggregateInsight, answerLead, bangkokDay, dailyTrend, emptyInsight, factorPassage, fallbackQuote, foundOnlyDomains, mentionStyleOf, parseStoredFoundSources, platformViews, parseStoredQueries, parseStoredSentiment, sourceStatusOf,
   type BrandMentionLite, type InsightRow,
-  type FoundSource,
+  type FoundOwnerResolver, type FoundSource,
 } from './insight'
 import { buildOpportunities } from './opportunities'
 import { buildScorecard } from './scorecard-load'
@@ -33,7 +33,7 @@ import {
   ANSWER_MENTION_FILTERS, answerZone, JOURNEY_STAGES, OPPORTUNITY_TYPES, OPPORTUNITY_TYPE_LABEL, PRIORITIES, PROMPT_INTENTS, PROMPT_SOURCES, PROMPT_STATUSES,
   PROVIDERS, PROVIDER_KEYS, answerKind, isManualProjectId, isProviderKey, normalizeSchedule,
   type AnswerInsightDTO, type AnswerSentiment, type FactorPolarity, type InsightQuote, type BrandStatus, type BrandSummaryDTO,
-  type AnswerFeedDTO, type AnswerFeedItem, type AnswerKind, type AnswerKindCounts, type AnswerMentionFilter, type CitationComparison, type CitationOwner, type CitationsDTO, type CitationView, type CitedDomainRow, type CollectionMethod, type CompetitorDTO,
+  type AnswerFeedDTO, type AnswerFeedItem, type AnswerKind, type AnswerKindCounts, type AnswerMentionFilter, CITATION_SORTS, CITATION_STATUSES, type CitationComparison, type CitationOwner, type CitationsDTO, type CitationSort, type CitationStatus, type CitationView, type CitedDomainRow, type CollectionMethod, type CompetitorDTO,
   type CompetitorInsightsDTO, type Confidence, type JourneyStage, type OpportunityDTO, type OpportunityListRes,
   type OpportunityStatus, type OpportunityType, type OtherEntity, type OverviewDTO, type Priority, type ProfileDTO, type ProjectOptDTO,
   type PromptDTO, type PromptDetailDTO, type PromptIntent, type PromptListDTO, type PromptRowDTO, type PromptSource,
@@ -486,7 +486,44 @@ interface StoredInsight { responseId: string; searchQueries: string[]; foundSour
  * Insight rows by answer id or by scan. The tables come from a later SQL file, so a database that does not
  * have them yet answers "not available" and the rest of the report keeps working.
  */
-async function loadInsights(base: Base, by: { responseIds: string[] } | { runIds: string[] }): Promise<{ available: boolean; rows: StoredInsight[] }> {
+type StoredInsights = { available: boolean; rows: StoredInsight[] }
+
+/** The insight rows of every scan the dataset's answers belong to (one query; answers outside the dataset are skipped by the callers). */
+function loadDatasetInsights(base: Base, ds: Dataset): Promise<StoredInsights> {
+  return loadInsights(base, { runIds: Array.from(new Set(ds.responses.map((r) => r.runId))) })
+}
+
+/** Answer id -> the pages that answer's search returned and did not cite; answers without any are left out. */
+function foundSourcesByAnswer(stored: StoredInsights): Map<string, FoundSource[]> {
+  const out = new Map<string, FoundSource[]>()
+  for (const r of stored.rows) if (r.foundSources.length > 0) out.set(r.responseId, r.foundSources)
+  return out
+}
+
+/**
+ * Owner of a website the AI only found. The stored type is kept; a competitor's name comes from the domains of the competitors
+ * in the dataset (the ACTIVE ones). A competitor website that matches none of them stays an unnamed competitor for staff and
+ * becomes a third party for a customer login, so a competitor staff have hidden is never revealed.
+ */
+async function foundOwnerResolver(base: Base, ds: Dataset, clientView: boolean): Promise<FoundOwnerResolver> {
+  let comps: Array<{ id: string; name: string; domains: string[] }> = []
+  if (ds.competitors.length > 0) {
+    try {
+      const rows = await prisma.brandRadarCompetitor.findMany({ where: { ...base, id: { in: ds.competitors.map((c) => c.id) } }, select: { id: true, name: true, domains: true } })
+      comps = rows.map((c) => ({ id: c.id, name: c.name, domains: parseStrings(c.domains) }))
+    } catch {
+      comps = []
+    }
+  }
+  return (domain, stored) => {
+    if (stored !== 'competitor') return { ownerType: stored, competitorId: null, competitorName: '' }
+    const hit = comps.find((c) => c.domains.some((d) => domainMatches(domain, d)))
+    if (hit) return { ownerType: 'competitor', competitorId: hit.id, competitorName: hit.name }
+    return { ownerType: clientView ? 'external' : 'competitor', competitorId: null, competitorName: '' }
+  }
+}
+
+async function loadInsights(base: Base, by: { responseIds: string[] } | { runIds: string[] }): Promise<StoredInsights> {
   const ids = 'responseIds' in by ? by.responseIds : by.runIds
   if (ids.length === 0) return { available: true, rows: [] }
   try {
@@ -557,11 +594,11 @@ async function loadQueryGroups(base: Base): Promise<Map<string, string>> {
 }
 
 /** Search Query Groups + brand sentiment over every answer inside the filters */
-export async function buildInsight(base: Base, ds: Dataset): Promise<AnswerInsightDTO> {
+export async function buildInsight(base: Base, ds: Dataset, preloaded?: Promise<StoredInsights>): Promise<AnswerInsightDTO> {
   if (ds.responses.length === 0) return emptyInsight(true)
   const byId = new Map(ds.responses.map((r) => [r.id, r]))
   const [stored, groups] = await Promise.all([
-    loadInsights(base, { runIds: Array.from(new Set(ds.responses.map((r) => r.runId))) }),
+    preloaded ?? loadDatasetInsights(base, ds),
     loadQueryGroups(base),
   ])
   const rows: InsightRow[] = []
@@ -1021,9 +1058,14 @@ export async function buildAnswerFeed(ctx: RadarCtx, filters: RadarFilters, opts
   const slice = shown.slice((page - 1) * pageSize, page * pageSize)
 
   // Insight reads only the dataset, so it loads while the page of answers does
-  const insightJob = buildInsight(base, ds)
+  // One read of the stored insight rows serves both the insight section and the Cited / Found but not cited list
+  const storedJob: Promise<StoredInsights> = ds.responses.length > 0 ? loadDatasetInsights(base, ds) : Promise.resolve({ available: true, rows: [] })
+  storedJob.catch(() => {})
+  const insightJob = buildInsight(base, ds, storedJob)
   // Observed here so a failure in the answer load below cannot leave this rejection unhandled; awaited further down
   insightJob.catch(() => {})
+  // Never rejects; runs beside the answer load
+  const foundOwnerJob = foundOwnerResolver(base, ds, !!ctx.clientView)
   // Never rejects; runs beside the answer load
   const domainsJob = feedEntityDomains(base, ds.competitors.map((c) => c.id))
 
@@ -1045,6 +1087,7 @@ export async function buildAnswerFeed(ctx: RadarCtx, filters: RadarFilters, opts
   const insight = await insightJob
   const entityDomains = await domainsJob
   const scorecard = await scorecardJob
+  const sourceStatus = sourceStatusOf(ds, foundOnlyDomains(ds, foundSourcesByAnswer(await storedJob)), await foundOwnerJob)
   return {
     configured,
     hasData: asked > 0,
@@ -1071,6 +1114,8 @@ export async function buildAnswerFeed(ctx: RadarCtx, filters: RadarFilters, opts
       answers: d.responses, rate: rate(d.responses, asked),
     })),
     entityDomains,
+    byPlatform: platformViews(ds, (key) => providerLabelOf(ctx, key)),
+    sourceStatus,
     insight,
     scans: scanProgress(ds, runs),
     scorecard,
@@ -1384,17 +1429,56 @@ async function loadPreviousCitations(ctx: RadarCtx, filters: RadarFilters, promp
   return { range: prev, citations }
 }
 
-export interface CitationParams { view?: string; q?: string; competitorId?: string; page?: number; pageSize?: number; vendorOnly?: boolean }
+export interface CitationParams {
+  view?: string; q?: string; competitorId?: string; page?: number; pageSize?: number; vendorOnly?: boolean
+  /** all (default) | cited | found: which websites the table lists */
+  status?: string
+  /** a CITATION_SORTS column; 'default' keeps most citing answers first */
+  sort?: string
+  /** asc | desc (default) */
+  dir?: string
+}
+
+function citationSortValue(r: CitedDomainRow, sort: CitationSort): number | string {
+  if (sort === 'domain') return r.domain
+  if (sort === 'citations') return r.citations
+  if (sort === 'found') return r.foundOnly ?? 0
+  if (sort === 'platforms') return r.providers.length
+  return r.responses
+}
 
 export async function buildCitations(ctx: RadarCtx, filters: RadarFilters, p: CitationParams): Promise<CitationsDTO> {
   const view = oneOf<CitationView>(['own', 'competitor', 'external', 'gap'], p.view, 'external')
   const pageSize = Math.min(1000, Math.max(1, Math.floor(p.pageSize ?? 50) || 50))
   const page = Math.max(1, Math.floor(p.page ?? 1) || 1)
+  const status = oneOf<CitationStatus>(CITATION_STATUSES, p.status, 'all')
+  const sort = oneOf<CitationSort>(CITATION_SORTS, p.sort, 'default')
+  const dir: 'asc' | 'desc' = p.dir === 'asc' ? 'asc' : 'desc'
+  const base = { organizationId: ctx.orgId, projectId: ctx.project.id }
   const [{ ds, promptRows }, flags] = await Promise.all([loadDataset(ctx, filters), flagsFor(ctx)])
-  const prev = await loadPreviousCitations(ctx, filters, new Set(promptRows.map((r) => r.id)))
+  const [prev, stored, ownerOf] = await Promise.all([
+    loadPreviousCitations(ctx, filters, new Set(promptRows.map((r) => r.id))),
+    ds.responses.length > 0 ? loadDatasetInsights(base, ds) : Promise.resolve<StoredInsights>({ available: true, rows: [] }),
+    foundOwnerResolver(base, ds, !!ctx.clientView),
+  ])
 
-  const all = applyFlags(citedDomains(ds), flags)
-  const gap = applyFlags(citationGapDomains(ds), flags)
+  // Found but not cited per website. A website that is cited keeps its row and gains the number; a website that was only
+  // found gets a row of its own with 0 citations, listed after the cited ones.
+  const found = foundOnlyDomains(ds, foundSourcesByAnswer(stored))
+  const foundBy = new Map(found.rows.map((f) => [f.domain, f]))
+  const withFound = (rows: CitedDomainRow[]): CitedDomainRow[] => rows.map((r) => ({ ...r, foundOnly: foundBy.get(r.domain)?.answers ?? 0 }))
+
+  const all = withFound(applyFlags(citedDomains(ds), flags))
+  const gap = withFound(applyFlags(citationGapDomains(ds), flags))
+  const citedSet = new Set(all.map((r) => r.domain))
+  const foundOnlyRows = applyFlags(found.rows.filter((f) => !citedSet.has(f.domain)).map((f): CitedDomainRow => {
+    const o = ownerOf(f.domain, f.ownerType)
+    return {
+      domain: f.domain, ownerType: o.ownerType, competitorId: o.competitorId, competitorName: o.competitorName,
+      citations: 0, responses: 0, prompts: 0, urls: f.urls, providers: [], lastSeenAt: f.lastSeenAt,
+      vendor: null, isOwnPbn: false, foundOnly: f.answers,
+    }
+  }), flags)
   const q = (p.q ?? '').trim().toLowerCase()
   const refine = (rows: CitedDomainRow[]): CitedDomainRow[] => rows.filter((r) => {
     if (p.competitorId && r.competitorId !== p.competitorId) return false
@@ -1402,8 +1486,17 @@ export async function buildCitations(ctx: RadarCtx, filters: RadarFilters, p: Ci
     if (q && !r.domain.toLowerCase().includes(q) && !r.urls.some((u) => u.url.toLowerCase().includes(q) || u.title.toLowerCase().includes(q))) return false
     return true
   })
-  const source = view === 'gap' ? gap : all.filter((r) => r.ownerType === view)
-  const rows = refine(source)
+  // Citation Gap is about websites that are cited, so websites that were only found are not part of it
+  const source = view === 'gap' ? gap : [...all, ...foundOnlyRows].filter((r) => r.ownerType === view)
+  const inStatus = (r: CitedDomainRow): boolean => status === 'cited' ? r.citations > 0 : status === 'found' ? (r.foundOnly ?? 0) > 0 : true
+  const listed = refine(source).filter(inStatus)
+  // `listed` is already in the default order; a chosen column re-orders it and ties keep that order (the sort is stable)
+  const rows = sort === 'default' ? listed : [...listed].sort((a, b) => {
+    const x = citationSortValue(a, sort)
+    const y = citationSortValue(b, sort)
+    const cmp = typeof x === 'string' || typeof y === 'string' ? String(x).localeCompare(String(y)) : x - y
+    return dir === 'asc' ? cmp : -cmp
+  })
 
   const withCitations = new Set(ds.citations.map((c) => c.responseId))
 
@@ -1434,6 +1527,15 @@ export async function buildCitations(ctx: RadarCtx, filters: RadarFilters, p: Ci
     pages,
     comparison,
     view,
+    status,
+    sort,
+    dir,
+    statusCounts: {
+      all: source.length,
+      cited: source.filter((r) => r.citations > 0).length,
+      found: source.filter((r) => (r.foundOnly ?? 0) > 0).length,
+    },
+    found: { withFound: found.withFound, providers: found.providers },
     rows: rows.slice((page - 1) * pageSize, page * pageSize),
     total: rows.length,
     page,

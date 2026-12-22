@@ -708,7 +708,9 @@ export default function ResponseViewer({ projectId, filters, target, onClose, cl
                       <p className="text-xs text-gray-500">
                         {current.provider === "openai"
                           ? "คำตอบนี้ไม่มีหน้าที่ค้นเจอแต่ไม่ได้นำมาอ้างอิง"
-                          : "แพลตฟอร์มนี้ไม่ส่งรายการหน้าที่ค้นเจอแต่ไม่ได้อ้างอิงมาให้ จึงไม่แสดงแทนด้วยการเดา"}
+                          : ["claude", "grok", "perplexity", "deepseek"].includes(current.provider)
+                            ? "คำตอบนี้ไม่มีรายการหน้าที่ค้นเจอแต่ไม่ได้อ้างอิง (แพลตฟอร์มนี้มีรายการให้เฉพาะคำตอบที่สแกนใหม่ คำตอบเก่าจึงว่าง)"
+                            : "แพลตฟอร์มนี้ไม่ส่งรายการหน้าที่ค้นเจอแต่ไม่ได้อ้างอิงมาให้ จึงไม่แสดงแทนด้วยการเดา"}
                       </p>
                     ) : (
                       <ul className="space-y-2">

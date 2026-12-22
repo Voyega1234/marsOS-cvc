@@ -8,11 +8,12 @@
  * Everything that comes from a model (queries, group names, summaries, descriptors) is untrusted text.
  * It is validated against the fixed vocabularies here, length-capped, and only ever rendered as text.
  */
-import type { Dataset } from './metrics'
+import { citedDomains, entityShares, filterDataset, type Dataset } from './metrics'
+import { normalizeDomain } from './normalize'
 import {
-  BRAND_POSITIONINGS, BRAND_POSITIONING_LABEL, answerZone, SEARCH_QUERY_SUPPORT, SENTIMENT_FACTORS, SENTIMENT_FACTOR_LABEL,
+  BRAND_POSITIONINGS, BRAND_POSITIONING_LABEL, PROVIDER_KEYS, answerZone, SEARCH_QUERY_SUPPORT, SENTIMENT_FACTORS, SENTIMENT_FACTOR_LABEL,
   type AnswerInsightDTO, type AnswerSentiment, type AnswerSentimentEntity, type BrandPositioning, type CitationOwner, type EntityShare, type FactorPolarity,
-  type FactorExample, type InsightEntityDTO, type InsightQuote, type MentionStyleCounts, type ProviderKey, type QueryGroupDTO, type SentimentFactor, type SentimentTone, type ToneExample,
+  type FactorExample, type InsightEntityDTO, type InsightQuote, type MentionStyleCounts, type PlatformViewDTO, type ProviderKey, type QueryGroupDTO, type SentimentFactor, type SentimentTone, type SourceStatusDTO, type SourceStatusRow, type ToneExample,
 } from './types'
 
 export const INSIGHT_LIMITS = {
@@ -746,5 +747,155 @@ export function dailyTrend(ds: Dataset, entities: EntityShare[]): DailyTrend {
     },
     change: changeOf('brand'),
     entityChange,
+  }
+}
+
+/**
+ * The competitor ranking and the cited websites for each AI platform alone, so the report can show one platform
+ * instead of all of them together. Only platforms with answers are returned, in the fixed platform order.
+ * Same functions as the combined tables, run over that platform's answers: every rate is over that platform's answers.
+ */
+export function platformViews(ds: Dataset, labelOf: (key: ProviderKey) => string): PlatformViewDTO[] {
+  const out: PlatformViewDTO[] = []
+  for (const key of PROVIDER_KEYS) {
+    const sub = filterDataset(ds, (r) => r.provider === key)
+    const asked = sub.responses.length
+    if (asked === 0) continue
+    const entities = entityShares(sub)
+    out.push({
+      provider: key,
+      label: labelOf(key),
+      asked,
+      entities,
+      entityChange: dailyTrend(sub, entities).entityChange,
+      sources: citedDomains(sub).slice(0, INSIGHT_LIMITS.sources).map((d) => ({
+        domain: d.domain, ownerType: d.ownerType, competitorName: d.competitorName, answers: d.responses, rate: rate(d.responses, asked),
+      })),
+    })
+  }
+  return out
+}
+
+// ── Cited / Found but not cited per website ──────────────────────────────────
+
+/** A website the AI read while searching, counted over the answers that did not cite it. */
+export interface FoundOnlyDomain {
+  domain: string
+  /** as classified when the page was found: own beats competitor beats third party */
+  ownerType: CitationOwner
+  /** answers where a page of the domain was found and no page of the domain was cited in that same answer */
+  answers: number
+  prompts: number
+  /** up to 5 found pages, most answers first */
+  urls: Array<{ url: string; title: string; count: number }>
+  providers: ProviderKey[]
+  lastSeenAt: string | null
+}
+
+export interface FoundOnlyResult {
+  /** most answers first */
+  rows: FoundOnlyDomain[]
+  /** answers inside the dataset that carry at least one found page */
+  withFound: number
+  /** platforms those answers came from */
+  providers: ProviderKey[]
+}
+
+/**
+ * Found but not cited per website. `foundOf` maps an answer id to the pages that answer's search returned and did not cite.
+ * The check is per answer at the website level: a website counts for an answer only when the answer cites none of its pages,
+ * so "read one page, cited another page of the same website" is Cited, not Found but not cited.
+ * Answers outside the dataset (other filters) are ignored.
+ */
+export function foundOnlyDomains(ds: Dataset, foundOf: ReadonlyMap<string, readonly FoundSource[]>): FoundOnlyResult {
+  const citedOf = new Map<string, Set<string>>()
+  for (const c of ds.citations) {
+    const set = citedOf.get(c.responseId)
+    if (set) set.add(c.domain)
+    else citedOf.set(c.responseId, new Set([c.domain]))
+  }
+  interface Acc { owners: Set<CitationOwner>; answers: Set<string>; prompts: Set<string>; urls: Map<string, { title: string; answers: Set<string> }>; providers: Set<ProviderKey>; last: number | null }
+  const acc = new Map<string, Acc>()
+  const providers = new Set<ProviderKey>()
+  let withFound = 0
+  for (const r of ds.responses) {
+    const found = foundOf.get(r.id)
+    if (!found || found.length === 0) continue
+    withFound++
+    providers.add(r.provider)
+    const cited = citedOf.get(r.id)
+    for (const f of found) {
+      const domain = f.domain || normalizeDomain(f.url)
+      if (!domain || cited?.has(domain)) continue
+      let a = acc.get(domain)
+      if (!a) {
+        a = { owners: new Set(), answers: new Set(), prompts: new Set(), urls: new Map(), providers: new Set(), last: null }
+        acc.set(domain, a)
+      }
+      a.owners.add(f.ownerType)
+      a.answers.add(r.id)
+      a.prompts.add(r.promptId)
+      a.providers.add(r.provider)
+      const u = a.urls.get(f.url)
+      if (u) {
+        u.answers.add(r.id)
+        if (!u.title && f.title) u.title = f.title
+      } else {
+        a.urls.set(f.url, { title: f.title, answers: new Set([r.id]) })
+      }
+      const at = r.collectedAt ? r.collectedAt.getTime() : null
+      if (at !== null && (a.last === null || at > a.last)) a.last = at
+    }
+  }
+  const rows: FoundOnlyDomain[] = Array.from(acc.entries()).map(([domain, a]) => ({
+    domain,
+    ownerType: a.owners.has('own') ? 'own' : a.owners.has('competitor') ? 'competitor' : 'external',
+    answers: a.answers.size,
+    prompts: a.prompts.size,
+    urls: Array.from(a.urls.entries())
+      .map(([url, u]) => ({ url, title: u.title, count: u.answers.size }))
+      .sort((x, y) => y.count - x.count || x.url.localeCompare(y.url))
+      .slice(0, 5),
+    providers: PROVIDER_KEYS.filter((k) => a.providers.has(k)),
+    lastSeenAt: a.last === null ? null : new Date(a.last).toISOString(),
+  }))
+  rows.sort((x, y) => y.answers - x.answers || x.domain.localeCompare(y.domain))
+  return { rows, withFound, providers: PROVIDER_KEYS.filter((k) => providers.has(k)) }
+}
+
+/** Who a website that was only found belongs to: the stored type, with the competitor's name when it is one the viewer may see. */
+export type FoundOwnerResolver = (domain: string, stored: CitationOwner) => { ownerType: CitationOwner; competitorId: string | null; competitorName: string }
+
+/**
+ * Cited and Found but not cited side by side per website. A website that is cited somewhere keeps the owner of its citations;
+ * a website that was only found gets its owner from `ownerOf`. The list holds the most cited websites and the most
+ * found-only websites (each up to `limit`), so the websites the AI reads without citing are never pushed out by the cap.
+ */
+export function sourceStatusOf(ds: Dataset, found: FoundOnlyResult, ownerOf: FoundOwnerResolver, limit: number = INSIGHT_LIMITS.sources): SourceStatusDTO {
+  const foundBy = new Map(found.rows.map((f) => [f.domain, f]))
+  const cited = citedDomains(ds)
+  const citedSet = new Set(cited.map((d) => d.domain))
+  const citedRows: SourceStatusRow[] = cited.map((d) => ({
+    domain: d.domain, ownerType: d.ownerType, competitorName: d.competitorName, cited: d.responses, foundOnly: foundBy.get(d.domain)?.answers ?? 0,
+  }))
+  const neverRows: SourceStatusRow[] = found.rows.filter((f) => !citedSet.has(f.domain)).map((f) => {
+    const o = ownerOf(f.domain, f.ownerType)
+    return { domain: f.domain, ownerType: o.ownerType, competitorName: o.competitorName, cited: 0, foundOnly: f.answers }
+  })
+  const all = [...citedRows, ...neverRows]
+  // found.rows is already "most answers first", so its first `limit` domains are the top found-only websites
+  const keep = new Set<string>([...cited.slice(0, limit).map((d) => d.domain), ...found.rows.slice(0, limit).map((f) => f.domain)])
+  const rows = all.filter((r) => keep.has(r.domain))
+  return {
+    rows,
+    counts: {
+      all: all.length,
+      cited: citedRows.length,
+      foundOnly: all.filter((r) => r.foundOnly > 0).length,
+      neverCited: neverRows.length,
+    },
+    withFound: found.withFound,
+    providers: found.providers,
+    truncated: rows.length < all.length,
   }
 }

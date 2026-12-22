@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, Download, ExternalLink, Loader2, Upload } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ChevronsUpDown, Download, ExternalLink, Loader2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -14,11 +14,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Chip, EmptyState, MeterBar, downloadCsv } from "@/components/ds";
 import {
   COUNTRIES, JOURNEY_STAGES, LANGUAGES, LIMITS, PRIORITIES, PROMPT_INTENTS, PROMPT_INTENT_LABEL, PROMPT_SOURCE_LABEL,
-  type CitedDomainRow, type EntityShare, type JourneyStage, type Priority, type PromptCandidate,
+  type CitationSort, type CitedDomainRow, type EntityShare, type JourneyStage, type Priority, type PromptCandidate,
   type PromptDTO, type PromptGenerateRes, type PromptInput, type PromptIntent, type PromptSaveRes, type PromptSource, type PromptStatus,
 } from "@/lib/brand-radar/types";
 import { detectPromptLanguage } from "@/lib/brand-radar/language";
 import { ColumnHelp } from "./ColumnHelp";
+import type { ColumnHelpKey } from "./column-help";
 import { ProviderLogo } from "./ProviderLogo";
 import { ANSWER_ZONE_LEGEND, api, clearRadarCache, domainHref, fmtNum, fmtPct, fmtZoneShare, postJson, providerShort, radarCacheGeneration, radarCacheGet, radarCacheSet } from "./shared";
 
@@ -177,42 +178,96 @@ function vendorText(v: NonNullable<CitedDomainRow["vendor"]>): { price: string; 
   };
 }
 
-export function exportCitedCsv(filename: string, rows: CitedDomainRow[], clientView?: boolean) {
-  const head = ["Domain", "Owner", "Citations", "Responses", "Prompts", "AI platforms", "Example URLs", "In backlink library", "Price", "Currency", "DR", "Link type", "Own PBN"];
+/** `withFound` adds the "Found but not cited" column right after Citations (the Citations tab); without it the file is unchanged. */
+export function exportCitedCsv(filename: string, rows: CitedDomainRow[], clientView?: boolean, withFound?: boolean) {
+  const shared = ["Domain", "Owner", "Citations", ...(withFound ? ["Found but not cited"] : []), "Responses", "Prompts", "AI platforms", "Example URLs"];
+  const staffOnly = ["In backlink library", "Price", "Currency", "DR", "Link type", "Own PBN"];
   const body = rows.map((r) => {
     const v = r.vendor;
-    if (clientView) {
-      return [
-        r.domain, ownerText(r), r.citations, r.responses, r.prompts,
-        r.providers.map(providerShort).join("; "), r.urls.map((u) => u.url).join(" "),
-      ];
-    }
-    return [
-      r.domain, ownerText(r), r.citations, r.responses, r.prompts,
+    const cells = [
+      r.domain, ownerText(r), r.citations, ...(withFound ? [r.foundOnly ?? 0] : []), r.responses, r.prompts,
       r.providers.map(providerShort).join("; "), r.urls.map((u) => u.url).join(" "),
+    ];
+    if (clientView) return cells;
+    return [
+      ...cells,
       v ? "yes" : "no", v ? (v.price === null ? "N/A" : v.price) : "", v ? v.currency : "",
       v ? (v.domainRating === null ? "N/A" : v.domainRating) : "", v ? (v.linkType || "N/A") : "",
       r.isOwnPbn ? "yes" : "no",
     ];
   });
-  downloadCsv(filename, [clientView ? head.slice(0, 7) : head, ...body]);
+  downloadCsv(filename, [clientView ? shared : [...shared, ...staffOnly], ...body]);
 }
 
 function safeHref(url: string): string | null {
   return /^https?:\/\//i.test(url) ? url : null;
 }
 
-export function CitedDomainsTable({ rows, clientView }: { rows: CitedDomainRow[]; clientView?: boolean }) {
+/** Order of the cited websites table: which column, and which way. "default" = the server's own order. */
+export interface CitedSortState { sort: CitationSort; dir: "asc" | "desc" }
+
+/** What one more press on a heading does: first press = that column's natural direction, second = the other way, third = back to the default order. */
+export function nextCitedSort(current: CitedSortState, column: Exclude<CitationSort, "default">): CitedSortState {
+  const first = column === "domain" ? "asc" : "desc";
+  if (current.sort !== column) return { sort: column, dir: first };
+  if (current.dir === first) return { sort: column, dir: first === "asc" ? "desc" : "asc" };
+  return { sort: "default", dir: "desc" };
+}
+
+/**
+ * A table heading. With `onSort` it is a button that re-orders the table (the arrow shows the order in use);
+ * without it, plain text. Either way it keeps the 2-second hover help.
+ */
+function SortHead({ column, label, help, align = "start", className, sorting, onSort }: {
+  column: Exclude<CitationSort, "default">;
+  label: string;
+  help: ColumnHelpKey;
+  align?: "start" | "end";
+  className?: string;
+  sorting?: CitedSortState;
+  onSort?: (next: CitedSortState) => void;
+}) {
+  const on = !!sorting && sorting.sort === column;
+  const cls = cn(align === "end" && "text-right", className);
+  if (!onSort || !sorting) return <TableHead className={cls}><ColumnHelp k={help} align={align}>{label}</ColumnHelp></TableHead>;
+  const Icon = !on ? ChevronsUpDown : sorting.dir === "asc" ? ArrowUp : ArrowDown;
+  return (
+    <TableHead className={cls} aria-sort={!on ? "none" : sorting.dir === "asc" ? "ascending" : "descending"}>
+      <ColumnHelp k={help} align={align}>
+        <button
+          type="button"
+          onClick={() => onSort(nextCitedSort(sorting, column))}
+          title={!on ? `กดเพื่อเรียงตาม ${label}` : `เรียงตาม ${label}: ${column === "domain" ? (sorting.dir === "asc" ? "ก ถึง ฮ / A ถึง Z" : "ฮ ถึง ก / Z ถึง A") : sorting.dir === "asc" ? "น้อยไปมาก" : "มากไปน้อย"}`}
+          className={cn("inline-flex items-center gap-1 rounded-sm font-medium hover:text-brand-blue focus:outline-none focus-visible:ring-2 focus-visible:ring-ring", on && "text-brand-blue")}
+        >
+          {label}
+          <Icon className={cn("h-3.5 w-3.5 shrink-0", !on && "text-gray-400")} aria-hidden />
+        </button>
+      </ColumnHelp>
+    </TableHead>
+  );
+}
+
+export function CitedDomainsTable({ rows, clientView, found, sorting, onSort }: {
+  rows: CitedDomainRow[];
+  clientView?: boolean;
+  /** shows the "Found but not cited" column beside Citations; `available` false = no answer carries found pages, so the cell reads "-" */
+  found?: { available: boolean };
+  /** order in use; together with `onSort` it makes the headings pressable */
+  sorting?: CitedSortState;
+  onSort?: (next: CitedSortState) => void;
+}) {
   return (
     <div className="overflow-x-auto">
-      <Table className="min-w-[760px]">
+      <Table className={found ? "min-w-[880px]" : "min-w-[760px]"}>
         <TableHeader>
           <TableRow>
-            <TableHead><ColumnHelp k="domain" align="start">Domain</ColumnHelp></TableHead>
+            <SortHead column="domain" label="Domain" help="domain" sorting={sorting} onSort={onSort} />
             <TableHead><ColumnHelp k="ownerType" align="start">Owner</ColumnHelp></TableHead>
-            <TableHead className="text-right"><ColumnHelp k="citedDomainLinks" align="end">Citations</ColumnHelp></TableHead>
-            <TableHead className="text-right"><ColumnHelp k="citedDomainResponses" align="end">Responses</ColumnHelp></TableHead>
-            <TableHead><ColumnHelp k="citedDomainPlatforms" align="start">AI platforms</ColumnHelp></TableHead>
+            <SortHead column="citations" label="Citations" help="citedDomainLinks" align="end" sorting={sorting} onSort={onSort} />
+            {found ? <SortHead column="found" label="Found but not cited" help="foundNotCited" align="end" className="min-w-[112px]" sorting={sorting} onSort={onSort} /> : null}
+            <SortHead column="responses" label="Responses" help="citedDomainResponses" align="end" sorting={sorting} onSort={onSort} />
+            <SortHead column="platforms" label="AI platforms" help="citedDomainPlatforms" sorting={sorting} onSort={onSort} />
             <TableHead className="min-w-[220px]"><ColumnHelp k="citedDomainExamples" align="start">Example URLs</ColumnHelp></TableHead>
             {clientView ? null : <TableHead className="min-w-[200px]"><ColumnHelp k="backlinkAvailable" align="start">ซื้อ backlink ได้?</ColumnHelp></TableHead>}
           </TableRow>
@@ -228,11 +283,18 @@ export function CitedDomainsTable({ rows, clientView }: { rows: CitedDomainRow[]
                 ) : (
                   <span className="inline-flex items-center gap-1 font-medium">{r.domain}</span>
                 )}
+                {/* on its own line under the website name, so the extra column still fits a 1440 screen without sideways scroll */}
+                {found && r.citations === 0 && (r.foundOnly ?? 0) > 0 ? <div className="mt-1"><Chip tone="info">ยังไม่ถูกอ้างอิง</Chip></div> : null}
               </TableCell>
               <TableCell>
                 <Chip tone={r.ownerType === "own" ? "ok" : r.ownerType === "competitor" ? "warn" : "muted"}>{ownerText(r)}</Chip>
               </TableCell>
               <TableCell className="text-right tabular-nums">{fmtNum(r.citations)}</TableCell>
+              {found ? (
+                <TableCell className="text-right tabular-nums">
+                  {found.available ? fmtNum(r.foundOnly ?? 0) : <span className="text-gray-400" title="ยังไม่มีคำตอบที่บอกว่า AI อ่านหน้าไหน">-</span>}
+                </TableCell>
+              ) : null}
               <TableCell className="text-right tabular-nums">{fmtNum(r.responses)}</TableCell>
               <TableCell className="text-xs">{r.providers.length ? <span className="flex flex-wrap gap-1">{r.providers.map((p) => <ProviderLogo key={p} provider={p} size={16} />)}</span> : "-"}</TableCell>
               <TableCell>

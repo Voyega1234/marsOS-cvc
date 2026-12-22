@@ -167,7 +167,59 @@ export type ORContentPart =
   /** ไฟล์ PDF: file_data เป็น data URL (data:application/pdf;base64,...) */
   | { type: 'file'; file: { filename: string; file_data: string } }
 
-export async function orChat(params: {
+/** How web search is switched on in a request: the old `plugins: [{ id: 'web' }]` or the `openrouter:web_search` server tool */
+export type WebSearchVia = 'plugin' | 'tool'
+
+export interface WebSearchOptions { engine?: 'exa'; maxResults?: number; includeDomains?: string[] }
+
+/**
+ * The server tool lets the model search more than once in one request (the plugin always searched exactly once).
+ * This caps it, so one call cannot run up search charges.
+ */
+const WEB_TOOL_MAX_SEARCHES = 3
+
+/**
+ * Request fields that switch web search on.
+ * OpenRouter deprecated the plugin and names the server tool as its replacement (docs read 2026-12-22, no end date
+ * given). Same options either way: the plugin's `include_domains` is `allowed_domains` on the tool.
+ */
+export function webSearchFields(via: WebSearchVia, o?: WebSearchOptions): Record<string, unknown> {
+  const engine = o?.engine ? { engine: o.engine } : {}
+  const max = o?.maxResults ?? 8
+  const domains = o?.includeDomains?.length ? o.includeDomains : null
+  if (via === 'tool') {
+    return {
+      tools: [{
+        type: 'openrouter:web_search',
+        parameters: { ...engine, max_results: max, max_uses: WEB_TOOL_MAX_SEARCHES, ...(domains ? { allowed_domains: domains } : {}) },
+      }],
+    }
+  }
+  return { plugins: [{ id: 'web', ...engine, max_results: max, ...(domains ? { include_domains: domains } : {}) }] }
+}
+
+/** A server-tool request the plugin may still answer: the tool was refused, or the reply came back empty */
+function webToolRefused(e: unknown): boolean {
+  const x = e as { name?: string; httpStatus?: number; emptyAnswer?: boolean; bodyError?: boolean } | null
+  if (!x || x.name === 'TimeoutError' || x.name === 'AbortError') return false
+  return x.emptyAnswer === true || x.bodyError === true || x.httpStatus === 400 || x.httpStatus === 404 || x.httpStatus === 422
+}
+
+function addUsage(a: ORUsage, b?: ORUsage): ORUsage {
+  if (!b) return a
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    totalTokens: a.totalTokens + b.totalTokens,
+    costUsd: a.costUsd + b.costUsd,
+  }
+}
+
+/** Below this much time left, a second request is not started */
+const WEB_FALLBACK_MIN_MS = 10_000
+
+interface ORChatParams {
+
   /** SOP §3: action ที่กำลังทำ เช่น 'article_review' — ได้ชื่อจริงเป็น mars_<client>_<action> (บังคับ) */
   trace: string
   /** ลูกค้าเจ้าของงาน — ไม่ส่ง = อ่านจากบริบท request (withOrClient) */
@@ -182,7 +234,12 @@ export async function orChat(params: {
   /** เปิด web search plugin (แทน Google Search grounding ของ Gemini เดิม) */
   webSearch?: boolean
   /** ใช้คู่กับ webSearch: จำกัดโดเมน/จำนวนผล ไม่ส่ง = ค่าเดิม */
-  webSearchOptions?: { engine?: 'exa'; maxResults?: number; includeDomains?: string[] }
+  webSearchOptions?: WebSearchOptions
+  /**
+   * 'tool' (default) sends the `openrouter:web_search` server tool and falls back to the plugin once when the tool
+   * is refused or the answer carries no web source. 'plugin' sends the old plugin only, with no second request.
+   */
+  webSearchVia?: WebSearchVia
   /**
    * บังคับให้โมเดลตอบเป็น JSON object
    * จำเป็นกับ gemini ผ่าน OpenRouter: โหมดปกติจะคืน finish_reason=error /
@@ -191,7 +248,53 @@ export async function orChat(params: {
    */
   jsonMode?: boolean
   timeoutMs?: number
-}): Promise<ORChatResult> {
+}
+
+/**
+ * Chat Completions call. With `webSearch` it searches through the `openrouter:web_search` server tool.
+ * The plugin always searched once; with the tool the model decides, so an answer without any web source is asked
+ * again through the plugin, and so is a request the tool refuses. Both requests share one time limit, and the
+ * usage returned is the sum of both, so the cost a caller books is complete.
+ */
+export async function orChat(params: ORChatParams): Promise<ORChatResult> {
+  const total = params.timeoutMs ?? 240_000
+  if (!params.webSearch || params.webSearchVia === 'plugin') return chatOnce(params, 'plugin', total)
+
+  const deadline = Date.now() + total
+  let first: ORChatResult | undefined
+  let firstError: unknown
+  try {
+    first = await chatOnce(params, 'tool', total)
+    if (first.citations.length) return first
+  } catch (e) {
+    if (!webToolRefused(e)) throw e
+    firstError = e
+  }
+  const spent = first?.usage ?? (firstError as { usage?: ORUsage } | undefined)?.usage
+  const left = deadline - Date.now()
+  if (left < WEB_FALLBACK_MIN_MS) {
+    if (first) return first
+    throw firstError
+  }
+  console.warn(
+    `[openrouter] web search tool ${first ? 'returned no source' : 'failed'} (${traceName(params.trace, params.client)}), asking again with the plugin`
+    + (first ? '' : `: ${firstError instanceof Error ? firstError.message.slice(0, 160) : String(firstError)}`),
+  )
+  try {
+    const second = await chatOnce(params, 'plugin', left)
+    return { ...second, usage: addUsage(second.usage, spent) }
+  } catch (e) {
+    const lost = (e as { usage?: ORUsage } | null)?.usage
+    // The tool answered, only without a source: that answer is still better than an error
+    if (first) return { ...first, usage: addUsage(first.usage, lost) }
+    if (e && typeof e === 'object' && (spent || lost)) {
+      (e as { usage?: ORUsage }).usage = addUsage(lost ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0 }, spent)
+    }
+    throw e
+  }
+}
+
+async function chatOnce(params: ORChatParams, via: WebSearchVia, timeoutMs: number): Promise<ORChatResult> {
   const messages = params.messages ?? [{ role: 'user' as const, content: params.prompt ?? '' }]
   const body: Record<string, unknown> = {
     model: params.model || OR_MODELS.default(),
@@ -202,15 +305,7 @@ export async function orChat(params: {
   if (params.maxTokens) body.max_tokens = params.maxTokens
   if (typeof params.temperature === 'number') body.temperature = params.temperature
   if (params.reasoningEffort) body.reasoning = { effort: params.reasoningEffort }
-  if (params.webSearch) {
-    const o = params.webSearchOptions
-    body.plugins = [{
-      id: 'web',
-      ...(o?.engine ? { engine: o.engine } : {}),
-      max_results: o?.maxResults ?? 8,
-      ...(o?.includeDomains?.length ? { include_domains: o.includeDomains } : {}),
-    }]
-  }
+  if (params.webSearch) Object.assign(body, webSearchFields(via, params.webSearchOptions))
   // json_object ใช้ร่วมกับ web plugin ไม่ได้ — gemini จะคืน finish_reason=error content ว่างทุกครั้ง
   // (ทดสอบแล้ว: ws อย่างเดียว = STOP ปกติ, ws+json = error 2/2) จึงยอมถอย jsonMode ให้ web search
   if (params.jsonMode && !params.webSearch) body.response_format = { type: 'json_object' }
@@ -222,17 +317,23 @@ export async function orChat(params: {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(params.timeoutMs ?? 240_000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
   } finally {
     releaseSlot()
   }
   if (!res.ok) {
     const detail = await res.text().catch(() => '')
-    throw new Error(`OpenRouter ${res.status}: ${detail.slice(0, 300)}`)
+    const err = new Error(`OpenRouter ${res.status}: ${detail.slice(0, 300)}`)
+    ;(err as Error & { httpStatus?: number }).httpStatus = res.status
+    throw err
   }
   const data = await res.json()
-  if (data.error) throw new Error(`OpenRouter error: ${JSON.stringify(data.error).slice(0, 300)}`)
+  if (data.error) {
+    const err = new Error(`OpenRouter error: ${JSON.stringify(data.error).slice(0, 300)}`)
+    ;(err as Error & { bodyError?: boolean }).bodyError = true
+    throw err
+  }
   const msg = data.choices?.[0]?.message
   const annotations: Array<{ type?: string; url_citation?: { url?: string; title?: string; content?: string } }> = msg?.annotations ?? []
   const citations = annotations
@@ -256,6 +357,7 @@ export async function orChat(params: {
     // finishReason: ให้ผู้เรียกแยกได้ว่าว่างเพราะชนเพดานคำตอบ (length) หรือเหตุอื่น
     ;(err as Error & { usage?: ORUsage; finishReason?: string }).usage = usage
     ;(err as Error & { usage?: ORUsage; finishReason?: string }).finishReason = finishReason
+    ;(err as Error & { emptyAnswer?: boolean }).emptyAnswer = true
     throw err
   }
   return { text, usage, citations, finishReason }
@@ -266,8 +368,37 @@ const OR_RESPONSES_URL = 'https://openrouter.ai/api/v1/responses'
 export interface ORResponsesResult extends ORChatResult {
   /** what the model typed into its web search, in order, de-duplicated */
   searchQueries: string[]
+  /**
+   * Every page the model's web searches returned, cited or not, in order, one entry per URL.
+   * Empty when the reply lists no search results. The reply gives URLs only, so `title` is ''.
+   */
+  searchSources: { url: string; title: string }[]
   /** true when the answer stopped at the output-token cap */
   truncated: boolean
+}
+
+/**
+ * Pages listed under `action.sources` of the search items in the `output[]` of a Responses API reply.
+ * Measured 2026-12-22: Anthropic models return them in `openrouter:web_search` items and xAI models in
+ * `web_search_call` items, each as `{ type: 'url', url }`. The list is what the search returned, so it holds the
+ * pages the answer cites as well as the ones it does not.
+ */
+export function extractSearchSources(output: unknown, max = 100): { url: string; title: string }[] {
+  if (!Array.isArray(output)) return []
+  const out: { url: string; title: string }[] = []
+  const seen = new Set<string>()
+  for (const item of output) {
+    const action = (item as { action?: { type?: unknown; sources?: unknown } } | null)?.action
+    if (!action || action.type !== 'search' || !Array.isArray(action.sources)) continue
+    for (const s of action.sources as Array<{ url?: unknown; title?: unknown } | null>) {
+      if (out.length >= max) return out
+      const url = typeof s?.url === 'string' ? s.url.trim() : ''
+      if (!/^https?:\/\//i.test(url) || seen.has(url)) continue
+      seen.add(url)
+      out.push({ url, title: typeof s?.title === 'string' ? s.title : '' })
+    }
+  }
+  return out
 }
 
 /** Cleaned, de-duplicated search queries from the `output[]` items of a Responses API reply */
@@ -295,10 +426,40 @@ export function extractSearchQueries(output: unknown, max = 20, maxLen = 300): s
 }
 
 /**
- * OpenRouter Responses API (`/api/v1/responses`) with the web plugin.
+ * Answer text and cited links from the `output[]` of a Responses API reply: the `output_text` parts of every
+ * `message` item joined in order, and their `url_citation` annotations, one entry per URL.
+ */
+export function parseResponsesMessages(output: unknown): { text: string; citations: ORChatResult['citations'] } {
+  let text = ''
+  const citations: ORChatResult['citations'] = []
+  const seenUrl = new Set<string>()
+  for (const item of Array.isArray(output) ? output : []) {
+    const it = item as { type?: string; content?: unknown }
+    if (it?.type !== 'message' || !Array.isArray(it.content)) continue
+    for (const part of it.content as Array<{ type?: string; text?: unknown; annotations?: unknown }>) {
+      if (part?.type !== 'output_text') continue
+      if (typeof part.text === 'string') text += part.text
+      if (!Array.isArray(part.annotations)) continue
+      for (const a of part.annotations as Array<{ type?: string; url?: unknown; title?: unknown; content?: unknown }>) {
+        if (a?.type !== 'url_citation' || typeof a.url !== 'string' || !a.url || seenUrl.has(a.url)) continue
+        seenUrl.add(a.url)
+        citations.push({
+          url: a.url,
+          title: typeof a.title === 'string' ? a.title : '',
+          ...(typeof a.content === 'string' ? { content: a.content } : {}),
+        })
+      }
+    }
+  }
+  return { text, citations }
+}
+
+/**
+ * OpenRouter Responses API (`/api/v1/responses`) with web search.
  * Same labels, slot limit and error style as orChat. Used where the caller needs the search queries the model ran:
  * chat completions only return a count, the Responses API returns each `web_search_call` (checked 2026-11-18:
- * OpenAI and Anthropic models return them; Gemini and DeepSeek do not).
+ * OpenAI and Anthropic models return them; Gemini and DeepSeek do not). It also returns the pages each search
+ * found (see extractSearchSources).
  */
 export async function orResponses(params: {
   /** action name, becomes mars_<client>_<action> */
@@ -307,8 +468,13 @@ export async function orResponses(params: {
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
   model: string
   maxOutputTokens?: number
-  /** web plugin results per search; omit to call without web search */
+  /** web results per search; omit to call without web search */
   webMaxResults?: number
+  /**
+   * How web search is switched on. 'plugin' (default) sends `plugins: [{ id: 'web' }]`; 'tool' sends the
+   * `openrouter:web_search` server tool that OpenRouter names as the replacement for the plugin.
+   */
+  webSearchVia?: 'plugin' | 'tool'
   timeoutMs?: number
 }): Promise<ORResponsesResult> {
   const body: Record<string, unknown> = {
@@ -317,7 +483,12 @@ export async function orResponses(params: {
     ...labelFields(params.trace, params.client),
   }
   if (params.maxOutputTokens) body.max_output_tokens = params.maxOutputTokens
-  if (params.webMaxResults) body.plugins = [{ id: 'web', max_results: params.webMaxResults }]
+  if (params.webMaxResults && params.webSearchVia === 'tool') {
+    body.tools = [{ type: 'openrouter:web_search', parameters: { max_results: params.webMaxResults } }]
+    body.include = ['web_search_call.action.sources']
+  } else if (params.webMaxResults) {
+    body.plugins = [{ id: 'web', max_results: params.webMaxResults }]
+  }
 
   await acquireSlot()
   let res: Response
@@ -341,27 +512,7 @@ export async function orResponses(params: {
   if (data.error) throw new Error(`OpenRouter error: ${JSON.stringify(data.error).slice(0, 300)}`)
 
   const output: unknown[] = Array.isArray(data.output) ? data.output : []
-  let text = ''
-  const citations: ORChatResult['citations'] = []
-  const seenUrl = new Set<string>()
-  for (const item of output) {
-    const it = item as { type?: string; content?: unknown }
-    if (it?.type !== 'message' || !Array.isArray(it.content)) continue
-    for (const part of it.content as Array<{ type?: string; text?: unknown; annotations?: unknown }>) {
-      if (part?.type !== 'output_text') continue
-      if (typeof part.text === 'string') text += part.text
-      if (!Array.isArray(part.annotations)) continue
-      for (const a of part.annotations as Array<{ type?: string; url?: unknown; title?: unknown; content?: unknown }>) {
-        if (a?.type !== 'url_citation' || typeof a.url !== 'string' || !a.url || seenUrl.has(a.url)) continue
-        seenUrl.add(a.url)
-        citations.push({
-          url: a.url,
-          title: typeof a.title === 'string' ? a.title : '',
-          ...(typeof a.content === 'string' ? { content: a.content } : {}),
-        })
-      }
-    }
-  }
+  const { text, citations } = parseResponsesMessages(output)
   const u = (data.usage ?? {}) as Record<string, unknown>
   const input = Number(u.input_tokens ?? 0)
   const outTok = Number(u.output_tokens ?? 0)
@@ -373,7 +524,12 @@ export async function orResponses(params: {
     ;(err as Error & { usage?: ORUsage }).usage = usage
     throw err
   }
-  return { text, usage, citations, searchQueries: extractSearchQueries(output), truncated: data.status === 'incomplete' }
+  return {
+    text, usage, citations,
+    searchQueries: extractSearchQueries(output),
+    searchSources: extractSearchSources(output),
+    truncated: data.status === 'incomplete',
+  }
 }
 
 /** stream แบบ SSE — คืน ReadableStream ของ text delta + promise ของ usage ตอนจบ */
@@ -389,9 +545,15 @@ export async function orChatStream(params: {
   /** ระดับการคิดของโมเดลแบบ reasoning — ส่งเฉพาะโมเดลที่รองรับ (ดู efforts ใน openrouter-models) */
   reasoningEffort?: 'low' | 'medium' | 'high'
   timeoutMs?: number
-  /** ค้นเว็บสดก่อนตอบ (ปลั๊กอินเดียวกับ orChat) — ไม่ส่ง = ไม่ค้น */
+  /** ค้นเว็บสดก่อนตอบ (วิธีเดียวกับ orChat) — ไม่ส่ง = ไม่ค้น */
   webSearch?: boolean
-  webSearchOptions?: { engine?: 'exa'; maxResults?: number; includeDomains?: string[] }
+  webSearchOptions?: WebSearchOptions
+  /**
+   * 'tool' (default) sends the `openrouter:web_search` server tool; a request the tool refuses before any text
+   * arrives is sent again with the plugin. A streamed answer cannot be taken back, so unlike orChat an answer
+   * without a web source is not asked again.
+   */
+  webSearchVia?: WebSearchVia
   onDelta: (text: string) => void
 }): Promise<{ text: string; usage: ORUsage; finishReason: string; citations: { url: string; title: string }[] }> {
   const body: Record<string, unknown> = {
@@ -405,25 +567,25 @@ export async function orChatStream(params: {
   if (typeof params.temperature === 'number') body.temperature = params.temperature
   if (params.reasoningEffort) body.reasoning = { effort: params.reasoningEffort }
 
-  if (params.webSearch) {
-    const o = params.webSearchOptions
-    body.plugins = [{
-      id: 'web',
-      ...(o?.engine ? { engine: o.engine } : {}),
-      max_results: o?.maxResults ?? 8,
-      ...(o?.includeDomains?.length ? { include_domains: o.includeDomains } : {}),
-    }]
-  }
+  const viaTool = !!params.webSearch && params.webSearchVia !== 'plugin'
+  // One signal for the whole call: a second request does not get a fresh time limit
+  const signal = AbortSignal.timeout(params.timeoutMs ?? 600_000)
+  const post = (via: WebSearchVia) => fetch(OR_URL, {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify(params.webSearch ? { ...body, ...webSearchFields(via, params.webSearchOptions) } : body),
+    signal,
+  })
 
   await acquireSlot()
   let res: Response
   try {
-    res = await fetch(OR_URL, {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(params.timeoutMs ?? 600_000),
-    })
+    res = await post(viaTool ? 'tool' : 'plugin')
+    if (viaTool && (res.status === 400 || res.status === 404 || res.status === 422)) {
+      const detail = await res.text().catch(() => '')
+      console.warn(`[openrouter] web search tool failed (${traceName(params.trace, params.client)}), asking again with the plugin: OpenRouter ${res.status}: ${detail.slice(0, 160)}`)
+      res = await post('plugin')
+    }
   } catch (e) {
     releaseSlot()
     throw e

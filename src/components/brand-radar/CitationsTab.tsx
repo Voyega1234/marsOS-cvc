@@ -6,9 +6,10 @@ import { Download, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip, EmptyState, Panel, SearchPill, Segmented } from "@/components/ds";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { METRIC_DEFINITIONS, type CitationOwner, type CitationsDTO, type CitationView, type CitedPageRow } from "@/lib/brand-radar/types";
-import { NO_DATA_MESSAGE, api, fmtNum, radarQuery, type TabProps } from "./shared";
-import { CitedDomainsTable, LoadState, Pager, exportCitedCsv, useApiData } from "./PromptDialogs";
+import { METRIC_DEFINITIONS, type CitationOwner, type CitationStatus, type CitationsDTO, type CitationView, type CitedPageRow } from "@/lib/brand-radar/types";
+import { NO_DATA_MESSAGE, api, fmtNum, providerShort, radarQuery, type TabProps } from "./shared";
+import { CitedDomainsTable, LoadState, Pager, exportCitedCsv, useApiData, type CitedSortState } from "./PromptDialogs";
+import { PlatformFilter } from "./PlatformFilter";
 import { ColumnHelp } from "./ColumnHelp";
 
 const PAGE_SIZE = 50;
@@ -73,7 +74,7 @@ function CitedPagesTable({ rows, showNew }: { rows: CitedPageRow[]; showNew: boo
   );
 }
 
-export default function CitationsTab({ projectId, filters, refreshKey, profile, onGoTab, clientView }: TabProps) {
+export default function CitationsTab({ projectId, filters, refreshKey, profile, onGoTab, clientView, onFiltersChange }: TabProps) {
   const [view, setView] = useState<CitationView>("external");
   const [q, setQ] = useState("");
   const [qDebounced, setQDebounced] = useState("");
@@ -81,14 +82,23 @@ export default function CitationsTab({ projectId, filters, refreshKey, profile, 
   const [page, setPage] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [mode, setMode] = useState<ListMode>("domain");
+  // Cited / Found but not cited, and the column order: both belong to the domain list only
+  const [status, setStatus] = useState<CitationStatus>("all");
+  const [sorting, setSorting] = useState<CitedSortState>({ sort: "default", dir: "desc" });
 
   useEffect(() => {
     const t = setTimeout(() => setQDebounced(q.trim()), 300);
     return () => clearTimeout(t);
   }, [q]);
-  useEffect(() => { setPage(1); }, [view, qDebounced, vendorOnly, projectId, filters.from, filters.to, filters.country, filters.language, filters.provider]);
+  useEffect(() => { setPage(1); }, [view, qDebounced, vendorOnly, status, sorting.sort, sorting.dir, mode, projectId, filters.from, filters.to, filters.country, filters.language, filters.provider]);
 
-  const extra = { view, q: qDebounced, vendorOnly: vendorOnly && !clientView ? 1 : undefined };
+  const byDomain = mode === "domain";
+  const extra = {
+    view, q: qDebounced, vendorOnly: vendorOnly && !clientView ? 1 : undefined,
+    status: byDomain && status !== "all" ? status : undefined,
+    sort: byDomain && sorting.sort !== "default" ? sorting.sort : undefined,
+    dir: byDomain && sorting.sort !== "default" ? sorting.dir : undefined,
+  };
   const url = `/api/brand-radar/citations?${radarQuery(projectId, filters, { ...extra, page, pageSize: PAGE_SIZE })}`;
   const { data, loading, error, reload } = useApiData<CitationsDTO>(profile ? url : "", refreshKey, true);
 
@@ -110,13 +120,15 @@ export default function CitationsTab({ projectId, filters, refreshKey, profile, 
       toast.error(clientView ? "โหลดข้อมูลไม่สำเร็จ ลองใหม่อีกครั้ง" : r.data.error || "Export ไม่สำเร็จ");
       return;
     }
-    exportCitedCsv(`brand-radar-citations-${view}.csv`, r.data.rows ?? [], clientView);
+    exportCitedCsv(`brand-radar-citations-${view}.csv`, r.data.rows ?? [], clientView, true);
   }
 
   const t = data?.totals;
   const cmp = data?.comparison;
   const newDomains = new Set(cmp?.available ? cmp.newDomains : []);
   const newOnPage = data ? data.rows.filter((r) => newDomains.has(r.domain)) : [];
+  const sc = data?.statusCounts;
+  const found = data?.found;
 
   return (
     <div className="space-y-4">
@@ -149,6 +161,27 @@ export default function CitationsTab({ projectId, filters, refreshKey, profile, 
             { value: "page", label: "หน้า" },
           ]}
         /></div>
+        {byDomain ? (
+          <div className="max-w-full overflow-x-auto"><Segmented<CitationStatus>
+            size="sm"
+            ariaLabel="สถานะการใช้เว็บเป็นแหล่งข้อมูล"
+            value={status}
+            onChange={setStatus}
+            options={[
+              { value: "all", label: "ทั้งหมด", count: sc?.all },
+              { value: "cited", label: "Cited", count: sc?.cited },
+              { value: "found", label: "Found but not cited", count: sc?.found },
+            ]}
+          /></div>
+        ) : null}
+        {onFiltersChange ? (
+          <PlatformFilter
+            value={filters.provider}
+            onChange={(provider) => onFiltersChange({ provider })}
+            providers={profile.providers}
+            label="เลือก AI platform ของตารางนี้ (เปลี่ยนทั้งรายงาน)"
+          />
+        ) : null}
         <SearchPill value={q} onChange={setQ} placeholder="ค้นหาโดเมน" className="w-full sm:w-56" />
         {clientView ? null : (
           <label className="flex items-center gap-1.5 text-xs">
@@ -173,13 +206,25 @@ export default function CitationsTab({ projectId, filters, refreshKey, profile, 
         </p>
       ) : null}
 
+      {byDomain && found ? (
+        <p className="text-xs text-gray-600">
+          <b>Cited</b> = AI ใส่ลิงก์เว็บนี้ในคำตอบ · <b>Found but not cited</b> = AI เปิดอ่านเว็บนี้ตอนหาคำตอบ แต่ไม่ได้ใส่เป็นแหล่งอ้างอิงในคำตอบนั้น (เว็บที่ AI อ่านอยู่แล้วแต่ยังไม่อ้างอิง คือโอกาส){" "}
+          {found.withFound > 0
+            ? `ตัวเลข Found but not cited มาจาก ${found.providers.map(providerShort).join(", ")} ${fmtNum(found.withFound)} คำตอบ เพราะเป็น AI ที่บอกว่าอ่านหน้าไหนบ้าง`
+            : "ช่วงนี้ยังไม่มีคำตอบที่บอกว่า AI อ่านหน้าไหนบ้าง (ตอนนี้มีคำตอบจาก ChatGPT, Claude, Grok, Perplexity และ DeepSeek ที่บอก โดยทุกตัวยกเว้น ChatGPT มีเฉพาะคำตอบที่สแกนใหม่) คอลัมน์ Found but not cited จึงยังว่าง"}
+        </p>
+      ) : null}
+
       <Panel padded={false}>
         {loading || error || !data ? (
           <LoadState loading={loading} error={error} onRetry={reload} clientView={clientView} />
         ) : data.rows.length === 0 ? (
           <EmptyState
             title="ไม่พบเว็บในมุมมองนี้"
-            description={t && t.responses === 0 ? (clientView ? "ยังไม่มีข้อมูลในช่วงเวลานี้" : NO_DATA_MESSAGE) : vendorOnly || qDebounced ? "ลองล้างตัวกรอง" : "ยังไม่มี AI answer ที่ใส่ลิงก์ในมุมมองนี้"}
+            description={t && t.responses === 0 ? (clientView ? "ยังไม่มีข้อมูลในช่วงเวลานี้" : NO_DATA_MESSAGE)
+              : vendorOnly || qDebounced ? "ลองล้างตัวกรอง"
+              : byDomain && status === "found" ? "ยังไม่มีเว็บที่ AI อ่านแต่ไม่ได้อ้างอิงในมุมมองนี้"
+              : "ยังไม่มี AI answer ที่ใส่ลิงก์ในมุมมองนี้"}
           />
         ) : (
           mode === "page" ? (
@@ -198,7 +243,13 @@ export default function CitationsTab({ projectId, filters, refreshKey, profile, 
                   {newOnPage.length > 20 ? <span className="text-gray-400">+{newOnPage.length - 20}</span> : null}
                 </div>
               ) : null}
-              <CitedDomainsTable rows={data.rows} clientView={clientView} />
+              <CitedDomainsTable
+                rows={data.rows}
+                clientView={clientView}
+                found={found ? { available: found.withFound > 0 } : undefined}
+                sorting={sorting}
+                onSort={setSorting}
+              />
               <Pager page={data.page} pageSize={data.pageSize} total={data.total} onPage={setPage} />
             </>
           )

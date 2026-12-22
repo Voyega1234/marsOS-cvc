@@ -175,6 +175,48 @@ async function main() {
     assert.equal(c.totals.responses, 4)
     ok('citations views and totals')
 
+    // Cited / Found but not cited: answer 0 (ChatGPT) cites acme.com only and also read four other pages
+    await prisma.brandRadarInsight.create({
+      data: {
+        ...base, runId: run.id, responseId: resp[0], promptId: p1.id, provider: 'openai',
+        foundSources: JSON.stringify([
+          { url: 'https://acme.com/other', domain: 'acme.com', title: 'Other', ownerType: 'own' }, // cited in this answer: stays Cited
+          { url: 'https://vendor.com/b', domain: 'vendor.com', title: 'B', ownerType: 'external' }, // cited by other answers only
+          { url: 'https://readonly.com/x', domain: 'readonly.com', title: 'X', ownerType: 'external' }, // never cited
+          { url: 'https://rival.com/y', domain: 'rival.com', title: 'Y', ownerType: 'competitor' },
+        ]),
+      },
+    })
+    const brief = (rows: Array<{ domain: string; citations: number; foundOnly?: number }>) => rows.map((r) => `${r.domain}:${r.citations}:${r.foundOnly ?? 0}`)
+    const cf = await q.buildCitations(A, filters, { view: 'external' })
+    assert.deepEqual(brief(cf.rows), ['vendor.com:2:1', 'pbn-site.com:1:0', 'readonly.com:0:1'])
+    assert.deepEqual(cf.statusCounts, { all: 3, cited: 2, found: 2 })
+    assert.deepEqual(cf.found, { withFound: 1, providers: ['openai'] })
+    assert.equal(cf.totals.external, 2, 'the owner tab count stays the cited websites')
+    const never = cf.rows.find((r) => r.domain === 'readonly.com')!
+    assert.deepEqual([never.responses, never.providers, never.urls.map((u) => u.url)], [0, [], ['https://readonly.com/x']])
+    assert.deepEqual(brief((await q.buildCitations(A, filters, { view: 'external', status: 'found' })).rows), ['vendor.com:2:1', 'readonly.com:0:1'])
+    assert.deepEqual(brief((await q.buildCitations(A, filters, { view: 'external', status: 'cited' })).rows), ['vendor.com:2:1', 'pbn-site.com:1:0'])
+    assert.deepEqual(brief((await q.buildCitations(A, filters, { view: 'external', sort: 'citations', dir: 'asc' })).rows), ['readonly.com:0:1', 'pbn-site.com:1:0', 'vendor.com:2:1'])
+    assert.deepEqual(brief((await q.buildCitations(A, filters, { view: 'external', sort: 'found', dir: 'desc' })).rows), ['vendor.com:2:1', 'readonly.com:0:1', 'pbn-site.com:1:0'])
+    assert.deepEqual(brief((await q.buildCitations(A, filters, { view: 'external', sort: 'domain', dir: 'asc' })).rows), ['pbn-site.com:1:0', 'readonly.com:0:1', 'vendor.com:2:1'])
+    assert.deepEqual(brief((await q.buildCitations(A, filters, { view: 'competitor' })).rows), ['rival.com:1:1'])
+    assert.deepEqual(brief((await q.buildCitations(A, filters, { view: 'own' })).rows), ['acme.com:1:0'], 'read another page of a website the same answer cites = Cited')
+    assert.ok(!(await q.buildCitations(A, filters, { view: 'gap' })).rows.some((r) => r.domain === 'readonly.com'), 'Citation Gap lists cited websites only')
+    const gem = { ...filters, provider: 'gemini' } as typeof filters
+    const cg = await q.buildCitations(A, gem, { view: 'external' })
+    assert.deepEqual([brief(cg.rows), cg.found], [['vendor.com:1:0'], { withFound: 0, providers: [] }], 'one platform: only its own citations, no found data')
+    assert.equal((await q.buildCitations(B, filters, { view: 'external' })).rows.length, 0)
+    const feedA = await q.buildAnswerFeed(A, filters, {})
+    assert.deepEqual(feedA.sourceStatus?.counts, { all: 5, cited: 4, foundOnly: 3, neverCited: 1 })
+    assert.deepEqual([feedA.sourceStatus?.withFound, feedA.sourceStatus?.providers], [1, ['openai']])
+    assert.deepEqual(feedA.sourceStatus?.rows.find((r) => r.domain === 'readonly.com'), { domain: 'readonly.com', ownerType: 'external', competitorName: '', cited: 0, foundOnly: 1 })
+    assert.equal((await q.buildAnswerFeed(A, gem, {})).sourceStatus?.counts.foundOnly, 0)
+    assert.deepEqual(feedA.byPlatform?.map((v) => `${v.provider}:${v.asked}`).sort(), ['claude:1', 'gemini:1', 'openai:1', 'perplexity:1'])
+    const gemView = feedA.byPlatform?.find((v) => v.provider === 'gemini')
+    assert.deepEqual(gemView?.sources.map((x) => [x.domain, x.answers, x.rate]).sort(), [['rival.com', 1, 1], ['vendor.com', 1, 1]], 'per platform: websites that platform cited, rate over its own answers')
+    ok('Cited / Found but not cited: citations table (status, sort, per platform), source status on the report, per-platform views')
+
     // prompt list, null rate last both ways
     for (const sort of ['mention_rate_asc', 'mention_rate_desc']) {
       const l = await q.buildPromptList(A, filters, { sort })
@@ -529,6 +571,7 @@ async function main() {
     for (const org of [orgA, orgB]) {
       const w = { organizationId: org }
       await prisma.brandRadarClientAccess.deleteMany({ where: w })
+      await prisma.brandRadarInsight.deleteMany({ where: w })
       await prisma.brandRadarCitation.deleteMany({ where: w })
       await prisma.brandRadarMention.deleteMany({ where: w })
       await prisma.brandRadarResponse.deleteMany({ where: w })

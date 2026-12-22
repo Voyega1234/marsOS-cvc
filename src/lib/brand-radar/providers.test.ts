@@ -1,9 +1,9 @@
 // Brand Radar providers (pure parts): npx tsx src/lib/brand-radar/providers.test.ts
 import {
   modelFor, parseAiModeResponse, parseLlmScraperResponse, scraperKeyword, dfsListPrice, requiredEnv, hasCredentials,
-  providerStatuses, DEFAULT_MODELS, DFS_LIST_PRICE,
+  providerStatuses, DEFAULT_MODELS, DFS_LIST_PRICE, foundNotCited, splitByMarkers, splitByLinks,
 } from './providers'
-import { extractSearchQueries } from '../openrouter'
+import { extractSearchQueries, extractSearchSources, parseResponsesMessages } from '../openrouter'
 
 let passed = 0
 function eq(actual: unknown, expected: unknown, msg: string) {
@@ -207,5 +207,114 @@ eq(extractSearchQueries([sq({ type: 'search', query: 'Best  CRM' }), sq({ type: 
 eq(extractSearchQueries([sq({ type: 'search', queries: ['a', 7, '  ', 'b'] })]), ['a', 'b'], 'search queries: non-string and blank dropped')
 eq(extractSearchQueries([sq({ type: 'search', queries: ['a', 'b', 'c'] })], 2), ['a', 'b'], 'search queries: max cap')
 eq(extractSearchQueries([sq({ type: 'search', query: 'x'.repeat(50) })], 20, 10), ['x'.repeat(10)], 'search queries: maxLen cap')
+
+// extractSearchSources: the pages each search found. Item shapes as returned on 2026-12-22:
+// Anthropic models use `openrouter:web_search` items, xAI models `web_search_call` items.
+const src = (url: unknown, extra: Record<string, unknown> = {}) => ({ type: 'url', url, ...extra })
+const orItem = (sources: unknown) => ({ type: 'openrouter:web_search', action: { type: 'search', query: 'q', sources } })
+eq(extractSearchSources(null), [], 'search sources: non-array')
+eq(extractSearchSources([]), [], 'search sources: empty')
+eq(extractSearchSources([null, 5, {}, { action: null }, sq({ type: 'search', query: 'q' })]), [], 'search sources: items without sources ignored')
+eq(extractSearchSources([sq({ type: 'open_page', sources: [src('https://a.example/1')] })]), [], 'search sources: non-search action ignored')
+eq(
+  extractSearchSources([orItem([src('https://a.example/1'), src('https://b.example/2')])]),
+  [{ url: 'https://a.example/1', title: '' }, { url: 'https://b.example/2', title: '' }],
+  'search sources: Anthropic shape, URL only so title is empty',
+)
+eq(
+  extractSearchSources([sq({ type: 'search', query: 'q', sources: [src('https://a.example/1', { title: 'A' })] })]),
+  [{ url: 'https://a.example/1', title: 'A' }],
+  'search sources: xAI shape, title kept when present',
+)
+eq(
+  extractSearchSources([orItem([src('https://a.example/1')]), orItem([src('https://a.example/1'), src('https://c.example/3')])]).map((s) => s.url),
+  ['https://a.example/1', 'https://c.example/3'],
+  'search sources: one entry per URL across searches, order kept',
+)
+eq(
+  extractSearchSources([orItem([src(7), src(''), src('ftp://x.example/a'), null, src('  https://ok.example/p  ')])]).map((s) => s.url),
+  ['https://ok.example/p'],
+  'search sources: non-string, blank and non-http dropped, URL trimmed',
+)
+eq(extractSearchSources([orItem([src('https://a.example/1'), src('https://b.example/2'), src('https://c.example/3')])], 2).length, 2, 'search sources: max cap')
+eq(extractSearchSources([{ type: 'message', content: [{ type: 'output_text', text: 'x', annotations: [] }] }]), [], 'search sources: message items ignored')
+
+// parseResponsesMessages: answer text + cited links from the same output[]
+const msg = (text: string, annotations: unknown[]) => ({ type: 'message', content: [{ type: 'output_text', text, annotations }] })
+const cite = (url: unknown, title?: unknown) => ({ type: 'url_citation', url, title })
+eq(parseResponsesMessages(null), { text: '', citations: [] }, 'responses messages: non-array')
+eq(
+  parseResponsesMessages([orItem([src('https://a.example/1')]), msg('Hello ', [cite('https://a.example/1', 'A')]), msg('world', [cite('https://a.example/1', 'A'), cite('https://b.example/2')])]),
+  { text: 'Hello world', citations: [{ url: 'https://a.example/1', title: 'A' }, { url: 'https://b.example/2', title: '' }] },
+  'responses messages: text joined across message items, one citation per URL',
+)
+eq(
+  parseResponsesMessages([msg('x', [{ type: 'file_citation', url: 'https://a.example/1' }, cite(''), cite(5)])]).citations,
+  [],
+  'responses messages: non-url_citation and unusable URLs dropped',
+)
+
+// foundNotCited: what the search returned minus what the answer cites
+eq(foundNotCited(null, []), [], 'found not cited: no sources')
+eq(
+  foundNotCited(
+    [{ url: 'https://www.a.example/1/', title: '' }, { url: 'https://b.example/2?utm_source=x', title: '' }, { url: 'https://c.example/3', title: 'C' }],
+    [{ url: 'https://a.example/1' }, { url: 'https://b.example/2' }],
+  ),
+  [{ url: 'https://c.example/3', title: 'C' }],
+  'found not cited: a cited page is dropped even when www, trailing slash or utm differ',
+)
+eq(
+  foundNotCited([{ url: 'https://a.example/1' }, { url: 'https://a.example/1/' }, { url: 'https://a.example/2' }], []).map((c) => c.url),
+  ['https://a.example/1', 'https://a.example/2'],
+  'found not cited: one entry per page; another page of a cited-free domain stays',
+)
+eq(
+  foundNotCited([{ url: 'https://a.example/1' }, { url: 'https://a.example/2' }], [{ url: 'https://a.example/1' }]).map((c) => c.url),
+  ['https://a.example/2'],
+  'found not cited: a different page of a cited domain stays (the domain rule is applied later, per domain)',
+)
+eq(foundNotCited([{ url: 'javascript:alert(1)' }, { url: 'mailto:a@example.com' }, 7, null], []), [], 'found not cited: unusable entries dropped')
+eq(foundNotCited(Array.from({ length: 80 }, (_, i) => ({ url: `https://a.example/${i}` })), []).length, 50, 'found not cited: capped at 50')
+eq(foundNotCited([{ url: 'https://a.example/1' }], [{ url: 'https://a.example/1' }]), [], 'found not cited: every source cited gives an empty list')
+
+// splitByMarkers: Perplexity lists every page found and cites by [n], n = 1-based position in that list
+const pages = (n: number) => Array.from({ length: n }, (_, i) => ({ url: `https://s${i + 1}.example/p`, title: `T${i + 1}` }))
+{
+  const r = splitByMarkers('Pick A**[2][4]\n- B is fine[2][5]', pages(6))
+  eq(r.citations.map((c) => c.url), ['https://s2.example/p', 'https://s4.example/p', 'https://s5.example/p'], 'markers: cited pages are the marked positions, in list order')
+  eq(r.foundSources.map((c) => c.url), ['https://s1.example/p', 'https://s3.example/p', 'https://s6.example/p'], 'markers: the unmarked pages are found only')
+  eq(r.foundSources[0].title, 'T1', 'markers: found pages keep their title')
+}
+{
+  const all = pages(3)
+  eq(splitByMarkers('An answer with no marker at all', all), { citations: all, foundSources: [] }, 'markers: no marker keeps the old reading, nothing found only')
+  eq(splitByMarkers('Out of range [9] and a year [2026] and [0]', all), { citations: all, foundSources: [] }, 'markers: markers outside the list count as no marker')
+  eq(splitByMarkers('x[1]', []), { citations: [], foundSources: [] }, 'markers: empty list')
+}
+{
+  // a page listed twice: cited at one position, so the other copy must not show up as found only
+  const dup = [{ url: 'https://a.example/1', title: 'A' }, { url: 'https://b.example/2', title: 'B' }, { url: 'https://www.a.example/1/', title: 'A again' }]
+  const r = splitByMarkers('text[1]', dup)
+  eq(r.citations.map((c) => c.url), ['https://a.example/1'], 'markers: repeated page, cited once')
+  eq(r.foundSources.map((c) => c.url), ['https://b.example/2'], 'markers: the uncited copy of a cited page is not found only')
+}
+
+// splitByLinks: DeepSeek cites by writing the link in the answer
+{
+  const listed = [
+    { url: 'https://www.a.example/guide/', title: 'A' },
+    { url: 'https://b.example/x?utm_source=openrouter', title: 'B' },
+    { url: 'https://c.example/wiki/Shoe_(running)', title: 'C' },
+    { url: 'https://d.example/never-linked', title: 'D' },
+  ]
+  const text = 'ดู [a.example](https://a.example/guide) และ https://b.example/x. อีกแหล่ง [c](https://c.example/wiki/Shoe_(running)) และ [d](https://d.example/other-page)'
+  const r = splitByLinks(text, listed)
+  eq(r.citations.map((c) => c.title), ['A', 'B', 'C'], 'links: a page counts as cited when the answer links it (www, slash, utm, trailing dot, brackets in the path)')
+  eq(r.foundSources, [{ url: 'https://d.example/never-linked', title: 'D' }], 'links: a listed page the answer never links is found only, even when another page of that domain is linked')
+  eq(splitByLinks('คำตอบไม่มีลิงก์เลย [1]', listed), { citations: listed, foundSources: [] }, 'links: no listed page linked keeps the old reading')
+  eq(splitByLinks(text, []), { citations: [], foundSources: [] }, 'links: empty list')
+  eq(splitByLinks('https://a.example/guide', [{ url: 'https://a.example/guide', title: 'A' }]).foundSources, [], 'links: every page cited gives no found page')
+}
 
 console.log(`providers.test.ts: ${passed} checks passed`)

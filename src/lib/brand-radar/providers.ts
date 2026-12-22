@@ -112,8 +112,9 @@ export interface ProviderCallResult {
   /** what the AI typed into its own web search; empty when the platform does not expose it */
   searchQueries?: string[]
   /**
-   * Pages the AI found while searching but did not cite in the answer. Only the ChatGPT scraper returns this;
-   * absent or empty everywhere else. Never contains a page that is also in citations.
+   * Pages the AI found while searching but did not cite in the answer. Returned by the ChatGPT scraper and, from
+   * 2026-12-22, by Claude and Grok (URL only, no title) and by Perplexity and DeepSeek (with title); absent or
+   * empty for Gemini and both Google platforms. Never contains a page that is also in citations.
    */
   foundSources?: RawCitation[]
   /** Brands / products the platform itself tagged in the answer (DataForSEO scraper brand_entities); absent elsewhere */
@@ -282,6 +283,73 @@ function toCitations(list: unknown, out: RawCitation[], seen: Set<string>, skip?
   }
 }
 
+/**
+ * Pages a web search returned that the answer does not cite: `sources` without every page in `cited`,
+ * one entry per page, in the order the search returned them.
+ */
+export function foundNotCited(sources: unknown, cited: RawCitation[], cap = 50): RawCitation[] {
+  const citedKeys = new Set<string>()
+  for (const c of cited) {
+    const url = cleanUrl(c.url)
+    if (url) citedKeys.add(normalizeUrlKey(url))
+  }
+  const out: RawCitation[] = []
+  toCitations(sources, out, new Set<string>(), citedKeys, cap)
+  return out
+}
+
+/** The pages a chat reply lists, split into the ones the answer cites and the ones it only found. */
+export interface SourceSplit {
+  citations: RawCitation[]
+  foundSources: RawCitation[]
+}
+
+function splitSources(sources: RawCitation[], cited: boolean[]): SourceSplit {
+  // Nothing could be tied to the answer: the reply is not in the shape this split was measured on. Keep the old
+  // reading (every listed page counts as a citation) and report no page as found only, so nothing is guessed.
+  if (!cited.some(Boolean)) return { citations: sources, foundSources: [] }
+  const citations = sources.filter((_, i) => cited[i])
+  return { citations, foundSources: foundNotCited(sources.filter((_, i) => !cited[i]), citations) }
+}
+
+/**
+ * Perplexity lists every page its search returned and marks the ones it used with [n] in the answer, n being the
+ * 1-based position in that list (measured 2026-12-22: 29 pages listed, markers for 12 of them, no link in the
+ * text). `sources` must be the list exactly as returned, in order and with repeats, or the positions shift.
+ */
+export function splitByMarkers(text: string, sources: RawCitation[]): SourceSplit {
+  const used = new Set<number>()
+  const re = /\[(\d{1,3})\]/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) used.add(Number(m[1]))
+  return splitSources(sources, sources.map((_, i) => used.has(i + 1)))
+}
+
+/**
+ * The web plugin hands DeepSeek a few search results and lists all of them, cited or not; the answer cites by
+ * writing the link itself (measured 2026-12-22: 3 pages listed, all 3 linked in the text, no [n] marker). A listed
+ * page counts as cited when the answer contains a link to that same page. The plugin's own `uncited` flag is not
+ * used: it was true on all three although the answer linked each of them.
+ */
+export function splitByLinks(text: string, sources: RawCitation[]): SourceSplit {
+  const linked = new Set<string>()
+  const re = /https?:\/\/[^\s<>"'\])]+/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) {
+    const url = cleanUrl(m[0].replace(/[.,;:!?*]+$/, ''))
+    if (url) linked.add(normalizeUrlKey(url))
+  }
+  return splitSources(
+    sources,
+    sources.map((s) => {
+      const url = cleanUrl(s.url)
+      if (!url) return false
+      // the plain-text test covers URLs the pattern above cuts short, such as ones with brackets in the path
+      return linked.has(normalizeUrlKey(url)) || text.includes(url.replace(/\/+$/, ''))
+    }),
+  )
+}
+
 const ENTITY_NAME_MAX = 120
 const ENTITY_CATEGORY_MAX = 60
 const ENTITY_CAP = 60
@@ -410,9 +478,23 @@ const ANSWER_MAX_TOKENS = 2500
 
 /**
  * Platforms whose search queries OpenRouter returns, through the Responses API only (measured 2026-11-18).
- * The others stay on chat completions: Gemini returned no citations on the Responses API, DeepSeek no queries.
+ * The same replies list every page each search found, which is where Found but not cited comes from for these
+ * platforms (measured 2026-12-22: Claude 20 pages listed, 3 cited; Grok 26 listed, 9 cited).
+ * The others stay on chat completions: Gemini returned no citations on the Responses API, DeepSeek no queries,
+ * and Perplexity has no endpoint that accepts the search tool. Their found pages come from splitByMarkers and
+ * splitByLinks instead.
  */
-const RESPONSES_API_KEYS: ReadonlySet<ProviderKey> = new Set<ProviderKey>(['claude'])
+const RESPONSES_API_KEYS: ReadonlySet<ProviderKey> = new Set<ProviderKey>(['claude', 'grok'])
+
+/**
+ * Platforms sent with the `openrouter:web_search` server tool, not the web plugin. Grok lists the pages it found
+ * only this way: on chat completions with the plugin it returned cited links alone, and the Responses API with the
+ * plugin was not measured for it. Claude already lists them with the plugin, so its request stays as it was.
+ */
+const SERVER_TOOL_KEYS: ReadonlySet<ProviderKey> = new Set<ProviderKey>(['grok'])
+
+/** Answer cap of the connection test on the Responses API, kept at 16 because some providers reject a lower cap there */
+const TEST_MAX_OUTPUT_TOKENS = 16
 
 async function callOpenRouter(key: ProviderKey, input: ProviderCallInput): Promise<ProviderCallResult> {
   if (!process.env.OPENROUTER_API_KEY) throw new ProviderError('NOT_CONNECTED: OPENROUTER_API_KEY is not set on the server')
@@ -435,18 +517,27 @@ async function callOpenRouter(key: ProviderKey, input: ProviderCallInput): Promi
         model,
         maxOutputTokens: ANSWER_MAX_TOKENS,
         webMaxResults: maxResults,
+        ...(SERVER_TOOL_KEYS.has(key) ? { webSearchVia: 'tool' as const } : {}),
         timeoutMs: 120_000,
       })
+      const citations = r.citations.map((c) => ({ url: c.url, title: c.title }))
+      const foundSources = foundNotCited(r.searchSources, citations)
       return {
         status: 'DONE',
         text: r.text,
-        citations: r.citations.map((c) => ({ url: c.url, title: c.title })),
+        citations,
+        foundSources,
         costUsd: r.usage.costUsd,
         inputTokens: r.usage.inputTokens,
         outputTokens: r.usage.outputTokens,
         model,
         searchQueries: r.searchQueries,
-        raw: { citations: r.citations.length, searchQueries: r.searchQueries.length, truncated: r.truncated },
+        raw: {
+          citations: r.citations.length,
+          foundSources: foundSources.length,
+          searchQueries: r.searchQueries.length,
+          truncated: r.truncated,
+        },
       }
     }
     const r = await orChat({
@@ -456,19 +547,28 @@ async function callOpenRouter(key: ProviderKey, input: ProviderCallInput): Promi
       model,
       maxTokens: ANSWER_MAX_TOKENS,
       webSearch: search,
-      ...(search ? { webSearchOptions: { maxResults } } : {}),
+      // DeepSeek stays on the plugin: its listed pages and the cited/found split were measured with it
+      ...(search ? { webSearchOptions: { maxResults }, webSearchVia: 'plugin' as const } : {}),
       timeoutMs: 120_000,
     })
+    // Both chat platforms list every page the search returned, not only the cited ones: split them by how each
+    // platform marks a citation in its answer.
+    const listed = r.citations.map((c) => ({ url: c.url, title: c.title }))
+    const split: SourceSplit =
+      key === 'perplexity' ? splitByMarkers(r.text, listed)
+      : key === 'deepseek' ? splitByLinks(r.text, listed)
+      : { citations: listed, foundSources: [] }
     return {
       status: 'DONE',
       text: r.text,
-      citations: r.citations.map((c) => ({ url: c.url, title: c.title })),
+      citations: split.citations,
+      foundSources: split.foundSources,
       costUsd: r.usage.costUsd,
       inputTokens: r.usage.inputTokens,
       outputTokens: r.usage.outputTokens,
       model,
       searchQueries: [],
-      raw: { citations: r.citations.length },
+      raw: { listed: listed.length, citations: split.citations.length, foundSources: split.foundSources.length },
     }
   } catch (e) {
     const usage = (e as { usage?: { costUsd?: number } }).usage
@@ -630,15 +730,26 @@ export async function testProvider(key: ProviderKey, ctx: TestCtx, caller?: Prov
       if (!process.env.OPENROUTER_API_KEY) throw new ProviderError('NOT_CONNECTED: OPENROUTER_API_KEY is not set on the server')
       const model = modelFor(key)
       try {
-        const o = await orChat({
-          trace: 'brand_radar_scan',
-          client: ctx.clientName || undefined,
-          prompt,
-          model,
-          maxTokens: 10,
-          webSearch: false,
-          timeoutMs: 60_000,
-        })
+        // A platform whose scan runs on the server tool is tested on the same API the scan calls (no search, so
+        // the test stays as cheap as before)
+        const o = SERVER_TOOL_KEYS.has(key)
+          ? await orResponses({
+              trace: 'brand_radar_scan',
+              client: ctx.clientName || undefined,
+              messages: [{ role: 'user', content: prompt }],
+              model,
+              maxOutputTokens: TEST_MAX_OUTPUT_TOKENS,
+              timeoutMs: 60_000,
+            })
+          : await orChat({
+              trace: 'brand_radar_scan',
+              client: ctx.clientName || undefined,
+              prompt,
+              model,
+              maxTokens: 10,
+              webSearch: false,
+              timeoutMs: 60_000,
+            })
         r = { status: 'DONE', text: o.text, citations: [], costUsd: o.usage.costUsd, inputTokens: o.usage.inputTokens, outputTokens: o.usage.outputTokens, model }
       } catch (e) {
         const usage = (e as { usage?: { costUsd?: number } }).usage

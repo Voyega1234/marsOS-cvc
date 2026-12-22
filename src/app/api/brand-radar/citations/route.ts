@@ -15,6 +15,9 @@ export async function GET(req: NextRequest) {
     page: Number(sp.get('page')) || 1,
     pageSize: Number(sp.get('pageSize')) || 50,
     vendorOnly: sp.get('vendorOnly') === '1',
+    status: sp.get('status') ?? undefined,
+    sort: sp.get('sort') ?? undefined,
+    dir: sp.get('dir') ?? undefined,
   })
   return NextResponse.json(res)
 }

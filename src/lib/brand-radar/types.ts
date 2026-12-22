@@ -481,6 +481,11 @@ export interface CitedDomainRow {
   vendor: { price: number | null; currency: string; domainRating: number | null; traffic: number | null; linkType: string; category: string } | null
   /** true when the domain is one of the organization's own PBN sites */
   isOwnPbn: boolean
+  /**
+   * Found but not cited: answers where the AI read a page of this website while searching and cited no page of it in that same answer.
+   * Absent where the list does not carry found data (the question detail).
+   */
+  foundOnly?: number
 }
 
 /** A brand / product the AI platform itself tagged in one answer (DataForSEO scraper brand_entities). Not our tracked list. */
@@ -871,6 +876,51 @@ export interface AnswerFeedItem {
 }
 
 /** Result-first report: how often AI answers name the brand and the competitors, with the answers themselves */
+/**
+ * The competitor ranking and the cited websites counted over ONE AI platform's answers (same filters as the report).
+ * Every rate is divided by `asked`, that platform's answers, not by all answers.
+ */
+export interface PlatformViewDTO {
+  provider: ProviderKey
+  label: string
+  /** answers of this platform inside the filters */
+  asked: number
+  /** brand first, then tracked competitors, as in AnswerFeedDTO.entities */
+  entities: EntityShare[]
+  /** per entity key: Visibility of the newest day minus the oldest day on this platform; null with fewer than 2 days */
+  entityChange: Record<string, number | null>
+  /** websites this platform's answers cite, most answers first (capped) */
+  sources: Array<{ domain: string; ownerType: CitationOwner; competitorName: string; answers: number; rate: number | null }>
+}
+
+/** One website with both statuses: how many answers cite it, and how many only read it. */
+export interface SourceStatusRow {
+  domain: string
+  ownerType: CitationOwner
+  competitorName: string
+  /** Cited: answers that link to a page of this website */
+  cited: number
+  /** Found but not cited: answers where a page of this website was read while searching and none of its pages was cited in that same answer */
+  foundOnly: number
+}
+
+/**
+ * Cited / Found but not cited per website over the answers inside the filters.
+ * The found pages come from the platforms that show their search results, so `providers` says whose answers the second number covers.
+ */
+export interface SourceStatusDTO {
+  /** the most cited websites and the most found-only websites (each capped), cited first */
+  rows: SourceStatusRow[]
+  /** websites per status before the cap; neverCited = found in at least one answer and cited in none */
+  counts: { all: number; cited: number; foundOnly: number; neverCited: number }
+  /** answers that carry at least one found page */
+  withFound: number
+  /** platforms those answers came from */
+  providers: ProviderKey[]
+  /** true when `rows` leaves websites out */
+  truncated: boolean
+}
+
 export interface AnswerFeedDTO {
   configured: boolean
   hasData: boolean
@@ -918,6 +968,10 @@ export interface AnswerFeedDTO {
   sources: Array<{ domain: string; ownerType: CitationOwner; competitorName: string; answers: number; rate: number | null }>
   /** entity key -> website domain, for logos in the competitor table ('brand' = our site, competitor id = its first domain); absent = no logo */
   entityDomains?: Record<string, string>
+  /** the competitor table and the sources table for each AI platform alone, platforms with answers only; optional while the backend is updated */
+  byPlatform?: PlatformViewDTO[]
+  /** Cited / Found but not cited per website; optional while the backend is updated */
+  sourceStatus?: SourceStatusDTO
   /** AI search queries + brand sentiment over the answers inside the filters */
   insight: AnswerInsightDTO
   /** the brand per scan round inside the filters, oldest first (latest rounds only, capped); optional while the backend is updated */
@@ -1200,8 +1254,24 @@ export interface MentionSplit {
 
 export type CitationView = 'own' | 'competitor' | 'external' | 'gap'
 
+/** Which websites the table lists: every website, the cited ones, or the ones found but not cited in at least one answer. */
+export const CITATION_STATUSES = ['all', 'cited', 'found'] as const
+export type CitationStatus = (typeof CITATION_STATUSES)[number]
+
+/** Columns the cited-websites table can be ordered by; 'default' = most citing answers first. */
+export const CITATION_SORTS = ['default', 'domain', 'citations', 'found', 'responses', 'platforms'] as const
+export type CitationSort = (typeof CITATION_SORTS)[number]
+
 export interface CitationsDTO {
   view: CitationView
+  /** optional while the backend is updated */
+  status?: CitationStatus
+  sort?: CitationSort
+  dir?: 'asc' | 'desc'
+  /** websites of this view per status, before search */
+  statusCounts?: Record<CitationStatus, number>
+  /** answers inside the filters that carry found pages, and the platforms they came from */
+  found?: { withFound: number; providers: ProviderKey[] }
   rows: CitedDomainRow[]
   total: number
   page: number

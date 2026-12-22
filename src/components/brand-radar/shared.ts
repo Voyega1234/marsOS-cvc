@@ -42,6 +42,8 @@ export interface TabProps {
   focus?: TabFocusState | null
   /** call after a change other tabs depend on (profile saved, prompts changed, scan started) */
   onChanged: () => void
+  /** change the report-wide filters from inside a tab (same state as the filter bar); absent = the tab cannot change them */
+  onFiltersChange?: (patch: Partial<RadarFilters>) => void
   /** true = customer login: read-only report, no staff controls */
   clientView?: boolean
   /** picture of the selected brand: uploaded logo path and site favicon, both may be null */

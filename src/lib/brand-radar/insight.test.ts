@@ -1,7 +1,8 @@
 // Brand Radar insight (pure helpers): npx tsx src/lib/brand-radar/insight.test.ts
 import {
   INSIGHT_LIMITS, aggregateInsight, bangkokDay, cleanFoundSources, cleanQueries, dailyTrend, answerLead, emptyInsight, factorPassage, fallbackQuote, mentionStyleOf, normalizeQueryKey,
-  parseStoredFoundSources, parseStoredQueries, parseStoredSentiment, sanitizeSentiment, type InsightRow, type SentimentEntityRef,
+  parseStoredFoundSources, parseStoredQueries, parseStoredSentiment, sanitizeSentiment, foundOnlyDomains, platformViews, sourceStatusOf,
+  type FoundSource, type InsightRow, type SentimentEntityRef,
 } from './insight'
 import type { Dataset } from './metrics'
 import { SENTIMENT_FACTOR_LABEL, answerZone, type AnswerSentiment, type EntityShare } from './types'
@@ -393,5 +394,73 @@ const longLead = answerLead('z'.repeat(500))!
 ok(longLead.length <= 201 && longLead.startsWith('z') && longLead.endsWith('…'), 'lead: long line cut from its start')
 const longPassage = factorPassage('x'.repeat(300) + ' reputation ' + 'y'.repeat(300), 'trust')!
 ok(longPassage.includes('reputation') && longPassage.length <= 202 && longPassage.startsWith('…') && longPassage.endsWith('…'), 'passage: long line cut around the word')
+
+// platformViews / foundOnlyDomains / sourceStatusOf
+const pResp = (id: string, provider: 'openai' | 'gemini', promptId = 'p1') => ({
+  id, runId: 'run', promptId, provider, collectedAt: new Date('2026-11-01T10:00:00Z'),
+  brandMentioned: null, brandOccurrences: null, brandRecommended: null, ownedCited: null, citationCount: null,
+})
+const pCite = (responseId: string, provider: 'openai' | 'gemini', domain: string, ownerType: 'own' | 'competitor' | 'external' = 'external', path = '/a') => ({
+  responseId, runId: 'run', promptId: 'p1', provider, url: `https://${domain}${path}`, normalizedUrl: `https://${domain}${path}`,
+  domain, title: '', ownerType, competitorId: null, createdAt: null,
+})
+const fnd = (domain: string, path = '/x', ownerType: 'own' | 'competitor' | 'external' = 'external'): FoundSource =>
+  ({ url: `https://${domain}${path}`, domain, title: `${domain}${path}`, ownerType })
+const pds = {
+  brandName: 'Acme',
+  responses: [pResp('a1', 'openai'), pResp('a2', 'openai', 'p2'), pResp('a3', 'openai'), pResp('g1', 'gemini')],
+  mentions: [],
+  citations: [
+    pCite('a1', 'openai', 'cited.example'), pCite('a2', 'openai', 'cited.example'), pCite('a1', 'openai', 'acme.example', 'own'),
+    pCite('g1', 'gemini', 'gem.example'), pCite('g1', 'gemini', 'cited.example'),
+  ],
+  prompts: [], competitors: [],
+} as unknown as Dataset
+
+const views = platformViews(pds, (k) => `L:${k}`)
+eq(views.map((v) => v.provider), ['openai', 'gemini'], 'platformViews: only platforms with answers, fixed order')
+eq(views.map((v) => [v.label, v.asked]), [['L:openai', 3], ['L:gemini', 1]], 'platformViews: label + answers per platform')
+const oSrc = views[0].sources
+eq(oSrc.find((x) => x.domain === 'cited.example')?.answers, 2, 'platformViews: answers counted inside the platform only')
+eq(oSrc.find((x) => x.domain === 'cited.example')?.rate, 2 / 3, 'platformViews: rate over that platform\'s answers')
+ok(!oSrc.some((x) => x.domain === 'gem.example'), 'platformViews: a website another platform cited is not listed')
+eq(views[1].sources.map((x) => [x.domain, x.answers, x.rate]).sort(), [['cited.example', 1, 1], ['gem.example', 1, 1]], 'platformViews: second platform recalculated')
+eq(platformViews({ ...pds, responses: [], citations: [] } as unknown as Dataset, (k) => k), [], 'platformViews: no answers -> no views')
+
+const foundOf = new Map<string, FoundSource[]>([
+  // a1 cites cited.example: reading another page of it is still Cited. read.example is only read.
+  ['a1', [fnd('cited.example', '/other'), fnd('read.example', '/x'), fnd('read.example', '/y')]],
+  // a3 cites nothing: cited.example counts as found only here.
+  ['a3', [fnd('cited.example', '/other'), fnd('read.example', '/x'), fnd('rival.example', '/z', 'competitor')]],
+  ['a2', []],
+  ['zz', [fnd('outside.example')]], // answer outside the dataset
+])
+const fo = foundOnlyDomains(pds, foundOf)
+eq(fo.withFound, 2, 'foundOnly: answers that carry found pages (empty list not counted)')
+eq(fo.providers, ['openai'], 'foundOnly: platforms of those answers')
+eq(fo.rows.map((r) => [r.domain, r.answers]), [['read.example', 2], ['cited.example', 1], ['rival.example', 1]], 'foundOnly: most answers first, then name')
+ok(!fo.rows.some((r) => r.domain === 'outside.example'), 'foundOnly: answers outside the dataset ignored')
+const readRow = fo.rows[0]
+eq(readRow.urls.map((u) => [u.url, u.count]), [['https://read.example/x', 2], ['https://read.example/y', 1]], 'foundOnly: pages with answer counts')
+eq([readRow.prompts, readRow.providers, readRow.lastSeenAt], [1, ['openai'], '2026-11-01T10:00:00.000Z'], 'foundOnly: prompts, platforms, last seen')
+eq(fo.rows.find((r) => r.domain === 'rival.example')?.ownerType, 'competitor', 'foundOnly: owner type kept')
+eq(foundOnlyDomains(pds, new Map()), { rows: [], withFound: 0, providers: [] }, 'foundOnly: no found data')
+eq(foundOnlyDomains(pds, new Map([['a3', [{ url: 'https://www.nodomain.example/p', domain: '', title: '', ownerType: 'external' as const }]]])).rows.length, 1, 'foundOnly: domain taken from the URL when missing')
+
+const ownerOf = (domain: string, stored: 'own' | 'competitor' | 'external') =>
+  ({ ownerType: stored, competitorId: null, competitorName: domain === 'rival.example' ? 'Rival' : '' })
+const st = sourceStatusOf(pds, fo, ownerOf)
+const stRow = (d: string) => st.rows.find((r) => r.domain === d)
+eq([stRow('cited.example')?.cited, stRow('cited.example')?.foundOnly], [3, 1], 'status: cited website keeps both counts')
+eq([stRow('read.example')?.cited, stRow('read.example')?.foundOnly], [0, 2], 'status: found-only website has cited 0')
+eq([stRow('rival.example')?.ownerType, stRow('rival.example')?.competitorName], ['competitor', 'Rival'], 'status: found-only owner from the resolver')
+eq(stRow('acme.example')?.ownerType, 'own', 'status: cited website keeps the owner of its citations')
+eq(st.counts, { all: 5, cited: 3, foundOnly: 3, neverCited: 2 }, 'status: counts')
+eq([st.withFound, st.providers, st.truncated], [2, ['openai'], false], 'status: found coverage + not truncated')
+const st1 = sourceStatusOf(pds, fo, ownerOf, 1)
+eq(st1.rows.map((r) => r.domain).sort(), ['cited.example', 'read.example'], 'status: cap keeps the top cited and the top found-only website')
+eq([st1.truncated, st1.counts.all], [true, 5], 'status: truncated flag, counts stay complete')
+const stNone = sourceStatusOf(pds, foundOnlyDomains(pds, new Map()), ownerOf)
+eq([stNone.counts.foundOnly, stNone.counts.neverCited, stNone.withFound], [0, 0, 0], 'status: no found data -> cited websites only')
 
 console.log(`insight.test.ts: ${passed} checks passed`)

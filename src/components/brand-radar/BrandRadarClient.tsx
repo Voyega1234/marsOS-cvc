@@ -397,6 +397,7 @@ export default function BrandRadarClient({ userRole, initialProjects }: { userRo
     onGoTab: goTab,
     focus,
     onChanged,
+    onFiltersChange: onFilterChange,
     brandLogo: selected ? { logo: selected.logo, favicon: selected.favicon } : undefined,
     clientView,
   };
@@ -458,7 +459,7 @@ export default function BrandRadarClient({ userRole, initialProjects }: { userRo
         />
       )}
 
-      {onSettings ? null : <FilterBar filters={filters} onChange={onFilterChange} onRefresh={() => setRefreshKey((k) => k + 1)} />}
+      {onSettings ? null : <FilterBar filters={filters} onChange={onFilterChange} onRefresh={() => setRefreshKey((k) => k + 1)} providers={profile?.providers} />}
 
       {clientView && profileLoaded && !profile && (
         <div className="mb-4 rounded-2xl border border-gray-200 bg-white/70 p-3 text-sm text-gray-600">ยังไม่มีข้อมูลรายงานสำหรับแบรนด์นี้</div>

@@ -43,7 +43,8 @@ export function ProviderLogo({
       title={name}
       {...(withName ? {} : { role: "img", "aria-label": name })}
     >
-      <span className="inline-flex shrink-0 items-center justify-center rounded-md bg-white p-0.5 ring-1 ring-black/10">
+      {/* force-light: the plate stays white in dark mode, or a black mark (ChatGPT) disappears into the dark surface */}
+      <span className="force-light inline-flex shrink-0 items-center justify-center rounded-md bg-white p-0.5 ring-1 ring-black/10">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={`/logos/ai/${FILE[provider]}.svg`} alt="" width={size} height={size} loading="lazy" decoding="async" />
       </span>

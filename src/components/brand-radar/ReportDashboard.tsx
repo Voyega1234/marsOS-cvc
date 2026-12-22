@@ -17,6 +17,7 @@ import { fmtNum, NO_DATA_MESSAGE, providerLabelFor, radarQuery, type TabId, type
 import { LoadState, useApiData } from "./PromptDialogs";
 import ResponseViewer, { type ViewerTarget } from "./ResponseViewer";
 import { AnswerBreakdownCard, LatestAnswersTable, SourcesCard, TopCompetitorsCard, pct } from "./ReportCards";
+import { SourceStatusCard } from "./SourceStatusCard";
 import { QueryGroupsCard, SENTIMENT_SECTION_ID, SentimentSection } from "./InsightSections";
 import { BottomRow, DossierHeader, HeroRow, type BrandOpt } from "./ReportDossier";
 import { ScanProgressSection } from "./ScanProgressSection";
@@ -171,6 +172,9 @@ export default function ReportDashboard({ projectId, filters, refreshKey, onGoTa
         <TopCompetitorsCard dto={data} onGoTab={onGoTab} brand={brand} />
         <SourcesCard dto={data} onGoTab={onGoTab} />
       </div>
+
+      {/* Cited next to Found but not cited, per website: follows the report-wide filters */}
+      <SourceStatusCard status={data.sourceStatus} onGoTab={onGoTab} />
 
       <SentimentSection insight={data.insight} clientView={clientView} onOpenAnswer={setViewing} />
 

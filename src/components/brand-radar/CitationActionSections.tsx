@@ -177,11 +177,11 @@ function FunnelStep({ label, count, total, tone }: { label: string; count: numbe
 }
 
 export function FoundNotCitedSection({ funnel }: { funnel: FoundFunnel | null }) {
-  const subtitle = "ข้อมูลนี้มาจากแอป AI ที่รายงานแหล่งที่ค้นเจอระหว่างหาข้อมูลเท่านั้น (ตอนนี้มีเฉพาะ ChatGPT) · ดูว่า AI ค้นเจอเว็บเราแล้วแต่ไม่ลิงก์ในคำตอบ";
+  const subtitle = "ข้อมูลนี้มาจากแอป AI ที่รายงานแหล่งที่ค้นเจอระหว่างหาข้อมูลเท่านั้น (ตอนนี้มี ChatGPT, Claude, Grok, Perplexity และ DeepSeek โดยทุกตัวยกเว้น ChatGPT มีเฉพาะคำตอบที่สแกนใหม่) · ดูว่า AI ค้นเจอเว็บเราแล้วแต่ไม่ลิงก์ในคำตอบ";
   if (!funnel) {
     return (
       <Panel title="เจอเว็บเราแต่ไม่อ้างอิง" subtitle={subtitle}>
-        <EmptyState title="ยังไม่มีข้อมูลแหล่งที่ AI ค้นเจอในช่วงที่เลือก" description="ต้องสแกนด้วยแอป AI ที่รายงานแหล่งที่ค้นเจอ (ตอนนี้มีเฉพาะ ChatGPT) จึงจะเห็นข้อมูลนี้" />
+        <EmptyState title="ยังไม่มีข้อมูลแหล่งที่ AI ค้นเจอในช่วงที่เลือก" description="ต้องสแกนด้วยแอป AI ที่รายงานแหล่งที่ค้นเจอ (ตอนนี้มี ChatGPT, Claude, Grok, Perplexity และ DeepSeek) จึงจะเห็นข้อมูลนี้" />
       </Panel>
     );
   }

@@ -3,8 +3,9 @@
 import { RefreshCw, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { COUNTRIES, LANGUAGES, PROVIDER_KEYS, type RadarFilters } from "@/lib/brand-radar/types";
+import { COUNTRIES, LANGUAGES, PROVIDER_KEYS, type ProviderKey, type RadarFilters } from "@/lib/brand-radar/types";
 import { fmtDate, providerShort } from "./shared";
+import { PlatformFilter } from "./PlatformFilter";
 
 const fieldCls = "h-9 w-full rounded-xl border border-input bg-white/90 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 const labelCls = "mb-1 block text-xs font-medium text-gray-500";
@@ -37,13 +38,16 @@ function monthsAgo(months: number): { from: string; to: string } {
 const DEFAULT_DAYS = 90;
 
 /**
- * Report filters. The page keeps one slim line (the range in use, the filters that are on, refresh);
- * every control lives in a panel that drops down from the "ตัวกรอง" button on the right.
+ * Report filters. The page keeps one slim line (the range in use, the AI platform picker, the filters that are on, refresh);
+ * every other control lives in a panel that drops down from the "ตัวกรอง" button on the right.
+ * The AI platform picker is always in view: every platform first, one press narrows the whole report to one platform.
  */
-export default function FilterBar({ filters, onChange, onRefresh }: {
+export default function FilterBar({ filters, onChange, onRefresh, providers }: {
   filters: RadarFilters;
   onChange: (patch: Partial<RadarFilters>) => void;
   onRefresh: () => void;
+  /** platforms the selected brand scans (the picker offers these); missing = every platform */
+  providers?: readonly ProviderKey[] | null;
 }) {
   const ranges = [
     { label: "วันนี้", range: daysAgo(1) },
@@ -65,23 +69,29 @@ export default function FilterBar({ filters, onChange, onRefresh }: {
 
   const country = filters.country === "all" ? null : COUNTRIES.find((c) => c.code === filters.country)?.label ?? filters.country;
   const language = filters.language === "all" ? null : LANGUAGES.find((l) => l.code === filters.language)?.label ?? filters.language;
-  const provider = filters.provider === "all" ? null : providerShort(filters.provider);
+  // the platform in use is shown by the picker itself, so it gets no chip
   const chips: Array<{ key: string; text: string; clear: Partial<RadarFilters> }> = [];
   if (country) chips.push({ key: "country", text: country, clear: { country: "all" } });
   if (language) chips.push({ key: "language", text: language, clear: { language: "all" } });
-  if (provider) chips.push({ key: "provider", text: provider, clear: { provider: "all" } });
 
   const defaultRange = daysAgo(DEFAULT_DAYS);
-  const changed = chips.length + (isOn(defaultRange) ? 0 : 1);
+  const changed = chips.length + (filters.provider === "all" ? 0 : 1) + (isOn(defaultRange) ? 0 : 1);
   const reset = () => onChange({ ...defaultRange, country: "all", language: "all", provider: "all" });
 
   return (
     <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-      <p className="min-w-0 flex-1 text-xs text-gray-500">
+      {/* on a phone the range takes its own row, so the AI platform picker beside it does not squeeze it into one word per line */}
+      <p className="min-w-0 flex-1 basis-full text-xs text-gray-500 sm:basis-0">
         ช่วงข้อมูล{" "}
         <span className="font-medium text-brand-navy">{activeRange ? activeRange.label : dates}</span>
         {activeRange ? <span className="hidden sm:inline"> ({dates})</span> : null}
       </p>
+      <PlatformFilter
+        value={filters.provider}
+        onChange={(provider) => onChange({ provider })}
+        providers={providers}
+        label="เลือก AI platform ของทั้งรายงาน"
+      />
       {chips.map((c) => (
         <span key={c.key} className="inline-flex items-center gap-1 rounded-full bg-brand-mist px-2.5 py-1 text-xs text-brand-navy">
           {c.text}

@@ -3,15 +3,16 @@
 /**
  * Brand Radar — cards of the Overview dashboard:
  * answer kinds / platforms, the competitor ranking table, the sources table, latest answers.
+ * The competitor and sources tables each carry their own AI platform dropdown: all platforms together, or one alone.
  * Table headings carry a 2-second hover help (ColumnHelp).
  * All API text is untrusted: rendered as React text nodes only; only http(s) values become links.
  */
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip, Panel, Segmented, StackedBar } from "@/components/ds";
-import { ANSWER_KINDS, answerKind, type AnswerFeedDTO, type AnswerKind } from "@/lib/brand-radar/types";
+import { ANSWER_KINDS, answerKind, type AnswerFeedDTO, type AnswerKind, type PlatformViewDTO, type ProviderKey } from "@/lib/brand-radar/types";
 import { ProviderLogo } from "./ProviderLogo";
-import { ANSWER_ZONE_LEGEND, fmtDate, fmtNum, fmtZoneShare, providerLabelFor, type TabId } from "./shared";
+import { ANSWER_ZONE_LEGEND, fmtDate, fmtNum, fmtZoneShare, providerLabelFor, providerShort, type TabId } from "./shared";
 import type { ViewerTarget } from "./ResponseViewer";
 import { KIND_SHORT, KIND_TONE } from "./AnswersTab";
 import { INSIGHT_LIMITS } from "@/lib/brand-radar/insight";
@@ -103,16 +104,58 @@ const TH = "py-1.5 pr-3 font-medium";
 /** heading row that stays in view while a long table scrolls inside its card */
 const STICKY_HEAD = "sticky top-0 z-10 bg-white text-left text-xs text-gray-500 shadow-[0_1px_0_0_rgb(0_0_0/0.06)]";
 
+type PlatformPick = "all" | ProviderKey;
+
+/**
+ * Which AI platform a table shows: "all" = every platform together (the report's own numbers), or one platform alone.
+ * A pick that has no answers under the current filters falls back to all platforms.
+ */
+function usePlatformPick(dto: Dto): { views: PlatformViewDTO[]; pick: PlatformPick; setPick: (p: PlatformPick) => void; view: PlatformViewDTO | null } {
+  const [picked, setPick] = useState<PlatformPick>("all");
+  const views = dto.byPlatform ?? [];
+  const view = picked === "all" ? null : views.find((v) => v.provider === picked) ?? null;
+  return { views, pick: view ? view.provider : "all", setPick, view };
+}
+
+/** The dropdown itself; hidden when the answers come from fewer than two platforms (nothing to choose between) */
+function PlatformSelect({ views, value, onChange, label }: { views: PlatformViewDTO[]; value: PlatformPick; onChange: (p: PlatformPick) => void; label: string }) {
+  if (views.length < 2) return null;
+  return (
+    <select
+      aria-label={label}
+      title={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value as PlatformPick)}
+      className="h-8 max-w-[11rem] rounded-full border border-input bg-white/90 px-3 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-ring"
+    >
+      <option value="all">ทุก AI (รวม)</option>
+      {views.map((v) => <option key={v.provider} value={v.provider}>{providerShort(v.provider)}</option>)}
+    </select>
+  );
+}
+
+/** "เฉพาะคำตอบจาก ChatGPT (120 คำตอบ)": tells the reader the table is one platform, and what the rates are divided by */
+function platformNote(view: PlatformViewDTO): string {
+  return `เฉพาะคำตอบจาก ${providerShort(view.provider)} (${fmtNum(view.asked)} คำตอบ)`;
+}
+
 /** 3c: our brand and every tracked competitor, ranked by Visibility; our brand is highlighted in its real place */
 export function TopCompetitorsCard({ dto, onGoTab, brand }: { dto: Dto; onGoTab: (t: TabId) => void; brand?: BrandOpt }) {
-  const rows = [...(dto.entities ?? [])].sort((a, b) =>
+  const { views, pick, setPick, view } = usePlatformPick(dto);
+  const change = view ? view.entityChange : dto.entityChange;
+  const rows = [...((view ? view.entities : dto.entities) ?? [])].sort((a, b) =>
     (b.visibilityRate ?? b.mentionRate ?? -1) - (a.visibilityRate ?? a.mentionRate ?? -1) || (b.visible ?? b.mentions) - (a.visible ?? a.mentions) || (a.name ?? "").localeCompare(b.name ?? ""));
   return (
     <Panel
       title="Top Competitors"
-      subtitle="แบรนด์เราเทียบกับคู่แข่งที่ติดตาม เรียงจาก Visibility มากไปน้อย"
+      subtitle={view ? `${platformNote(view)} เรียงจาก Visibility มากไปน้อย` : "แบรนด์เราเทียบกับคู่แข่งที่ติดตาม เรียงจาก Visibility มากไปน้อย"}
       className="h-full"
-      actions={<Button size="sm" variant="outline" onClick={() => onGoTab("competitors")}>ดูทั้งหมด</Button>}
+      actions={
+        <>
+          <PlatformSelect views={views} value={pick} onChange={setPick} label="เลือก AI ของตาราง Top Competitors" />
+          <Button size="sm" variant="outline" onClick={() => onGoTab("competitors")}>ดูทั้งหมด</Button>
+        </>
+      }
     >
       {rows.length === 0 ? (
         <p className="py-6 text-center text-sm text-gray-500">ยังไม่มีข้อมูล</p>
@@ -150,7 +193,7 @@ export function TopCompetitorsCard({ dto, onGoTab, brand }: { dto: Dto; onGoTab:
                       </span>
                     </td>
                     <td className="py-2.5 pr-3 text-right tabular-nums">{pct(e.visibilityRate ?? e.mentionRate)}</td>
-                    <td className="py-2.5 pr-3 text-right"><ChangeChip c={dto.entityChange?.[e.key] ?? null} /></td>
+                    <td className="py-2.5 pr-3 text-right"><ChangeChip c={change?.[e.key] ?? null} /></td>
                     <td className="py-2.5 text-right tabular-nums">
                       {pct(e.avgPositionPct, 0)}
                       {hasOrder && <span className="block text-[11px] font-normal text-gray-500">ลำดับเฉลี่ย {(e.avgPosition as number).toFixed(1)}</span>}
@@ -169,24 +212,31 @@ export function TopCompetitorsCard({ dto, onGoTab, brand }: { dto: Dto; onGoTab:
 
 /** 3d: websites the answers cite, most cited first; the card scrolls when the list is long */
 export function SourcesCard({ dto, onGoTab }: { dto: Dto; onGoTab: (t: TabId) => void }) {
-  const sources = dto.sources ?? [];
+  const { views, pick, setPick, view } = usePlatformPick(dto);
+  const sources = (view ? view.sources : dto.sources) ?? [];
   return (
     <Panel
       title="Sources"
-      subtitle="เว็บที่ AI อ้างอิงในคำตอบ เรียงจากถูกอ้างอิงบ่อยที่สุด"
+      subtitle={view ? `${platformNote(view)} เรียงจากถูกอ้างอิงบ่อยที่สุด` : "เว็บที่ AI อ้างอิงในคำตอบ เรียงจากถูกอ้างอิงบ่อยที่สุด"}
       className="h-full"
-      actions={<Button size="sm" variant="outline" onClick={() => onGoTab("citations")}>ดูทั้งหมด</Button>}
+      actions={
+        <>
+          <PlatformSelect views={views} value={pick} onChange={setPick} label="เลือก AI ของตาราง Sources" />
+          <Button size="sm" variant="outline" onClick={() => onGoTab("citations")}>ดูทั้งหมด</Button>
+        </>
+      }
     >
       {sources.length === 0 ? (
-        <p className="py-6 text-center text-sm text-gray-500">ยังไม่มีข้อมูล</p>
+        <p className="py-6 text-center text-sm text-gray-500">{view ? `${providerShort(view.provider)} ไม่ได้อ้างอิงเว็บไหนในคำตอบช่วงนี้` : "ยังไม่มีข้อมูล"}</p>
       ) : (
         <>
           <div className="max-h-[28rem] overflow-auto">
-            <table className="w-full min-w-[320px] text-sm">
+            <table className="w-full min-w-[400px] text-sm">
               <thead>
                 <tr className={STICKY_HEAD}>
                   <th className={TH}><ColumnHelp k="domain" align="start">Domain</ColumnHelp></th>
-                  <th className="w-36 py-1.5 text-right font-medium"><ColumnHelp k="citationShare" align="end">Citation %</ColumnHelp></th>
+                  <th className="w-24 py-1.5 pr-3 text-right font-medium"><ColumnHelp k="citedDomainResponses" align="end">คำตอบ</ColumnHelp></th>
+                  <th className="w-32 py-1.5 text-right font-medium"><ColumnHelp k="citationShare" align="end">Citation %</ColumnHelp></th>
                 </tr>
               </thead>
               <tbody>
@@ -203,6 +253,7 @@ export function SourcesCard({ dto, onGoTab }: { dto: Dto; onGoTab: (t: TabId) =>
                             : null}
                         </span>
                       </td>
+                      <td className="py-2 pr-3 text-right tabular-nums text-gray-800">{fmtNum(s.answers)}</td>
                       <td className="py-2 text-right">
                         <span className="block font-medium tabular-nums text-brand-navy">{pct(s.rate)}</span>
                         <span className="mt-1 block h-1.5 rounded-full bg-gray-100">
