@@ -10,31 +10,38 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 86 ไฟล์ (unit test 17 ไฟล์)
+รวม 115 ไฟล์ (unit test 22 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
-| `src/app/(app)/seeding` | 5 |
-| `src/app/api/seeding` | 13 |
-| `src/components/seeding` | 30 |
-| `src/lib/seeding` | 38 |
+| `src/app/(app)/seeding` | 7 |
+| `src/app/api/seeding` | 20 |
+| `src/components/seeding` | 35 |
+| `src/lib/seeding` | 53 |
 
 ## หน้า
 
+- `/seeding/[id]/alerts` — `src/app/(app)/seeding/[id]/alerts/page.tsx`
 - `/seeding/[id]` — `src/app/(app)/seeding/[id]/page.tsx`
 - `/seeding` — `src/app/(app)/seeding/page.tsx`
 
 ## API
 
 <details>
-<summary>13 route</summary>
+<summary>20 route</summary>
 
 | URL | Method | ไฟล์ |
 | --- | --- | --- |
+| `/api/seeding/alerts/[alertId]` | DELETE, PATCH | `src/app/api/seeding/alerts/[alertId]/route.ts` |
+| `/api/seeding/alerts/cron` | GET | `src/app/api/seeding/alerts/cron/route.ts` |
 | `/api/seeding/images/[id]` | GET | `src/app/api/seeding/images/[id]/route.ts` |
 | `/api/seeding/posts/[postId]/image` | DELETE, POST, PUT | `src/app/api/seeding/posts/[postId]/image/route.ts` |
 | `/api/seeding/posts/[postId]/reply` | POST | `src/app/api/seeding/posts/[postId]/reply/route.ts` |
 | `/api/seeding/posts/[postId]` | GET | `src/app/api/seeding/posts/[postId]/route.ts` |
+| `/api/seeding/projects/[id]/alerts` | GET, POST | `src/app/api/seeding/projects/[id]/alerts/route.ts` |
+| `/api/seeding/projects/[id]/alerts/run` | POST | `src/app/api/seeding/projects/[id]/alerts/run/route.ts` |
+| `/api/seeding/projects/[id]/alerts/send` | POST | `src/app/api/seeding/projects/[id]/alerts/send/route.ts` |
+| `/api/seeding/projects/[id]/alerts/settings` | PUT | `src/app/api/seeding/projects/[id]/alerts/settings/route.ts` |
 | `/api/seeding/projects/[id]/comments` | POST | `src/app/api/seeding/projects/[id]/comments/route.ts` |
 | `/api/seeding/projects/[id]/export` | GET | `src/app/api/seeding/projects/[id]/export/route.ts` |
 | `/api/seeding/projects/[id]/logo` | DELETE, POST | `src/app/api/seeding/projects/[id]/logo/route.ts` |
@@ -44,8 +51,13 @@
 | `/api/seeding/projects` | GET, POST | `src/app/api/seeding/projects/route.ts` |
 | `/api/seeding/searches/[id]` | DELETE | `src/app/api/seeding/searches/[id]/route.ts` |
 | `/api/seeding/searches/[id]/run` | POST | `src/app/api/seeding/searches/[id]/run/route.ts` |
+| `/api/seeding/slack/channels` | GET | `src/app/api/seeding/slack/channels/route.ts` |
 
 </details>
+
+## Cron (vercel.json)
+
+- `/api/seeding/alerts/cron` ตามเวลา `*/15 * * * *`
 
 ## ต้องใช้อะไรบ้าง
 
@@ -53,24 +65,25 @@
 
 ไฟล์ SQL ที่สร้างตารางของ module นี้ (รันบนฐานข้อมูลจริงแล้ว ห้ามรันซ้ำโดยไม่ถามเจ้าของระบบ):
 
+- `scripts/sql/add-seeding-alerts-tables.sql`: `plans_seo_pipeline.sd_alert_items`, `plans_seo_pipeline.sd_alert_settings`, `plans_seo_pipeline.sd_alerts`
 - `scripts/sql/add-seeding-tables.sql`: `plans_seo_pipeline.sd_comments`, `plans_seo_pipeline.sd_images`, `plans_seo_pipeline.sd_posts`, `plans_seo_pipeline.sd_projects`, `plans_seo_pipeline.sd_ranks`, `plans_seo_pipeline.sd_searches`
 
-Prisma model ที่โค้ดของ module นี้เรียก (6): `SdComment`, `SdImage`, `SdPost`, `SdProject`, `SdRank`, `SdSearch`
+Prisma model ที่โค้ดของ module นี้เรียก (9): `SdAlert`, `SdAlertItem`, `SdAlertSetting`, `SdComment`, `SdImage`, `SdPost`, `SdProject`, `SdRank`, `SdSearch`
 
 ### Environment variable
 
-อ่านในไฟล์ของ module นี้: `APIFY_TOKEN`, `OPENROUTER_API_KEY`
+อ่านในไฟล์ของ module นี้: `APIFY_TOKEN`, `CRON_SECRET`, `OPENROUTER_API_KEY`, `VERCEL_PROJECT_PRODUCTION_URL`
 
-อ่านในโค้ดส่วนอื่นที่ module นี้เรียกต่อ: `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, `NODE_ENV`, `OPENROUTER_MAX_CONCURRENCY`, `OPENROUTER_MIN_INTERVAL_MS`, `OPENROUTER_MODEL_DEFAULT`, `OPENROUTER_MODEL_KEYWORD`, `OPENROUTER_MODEL_TRANSLATE`, `OPENROUTER_MODEL_WRITER`, `VERCEL`, `VERCEL_ENV`
+อ่านในโค้ดส่วนอื่นที่ module นี้เรียกต่อ: `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, `NODE_ENV`, `OPENROUTER_MAX_CONCURRENCY`, `OPENROUTER_MIN_INTERVAL_MS`, `OPENROUTER_MODEL_DEFAULT`, `OPENROUTER_MODEL_KEYWORD`, `OPENROUTER_MODEL_TRANSLATE`, `OPENROUTER_MODEL_WRITER`, `VERCEL`, `VERCEL_ENV`, `WP_ENCRYPTION_KEY`
 
 ### npm package
 
 ไฟล์ของ module นี้ import ตรง: `lucide-react@^0.454.0`, `next@14.2.35`, `node-html-parser@^9.0.4`, `react@^18`, `sharp@^0.35.2`, `sonner@^1.7.0`
 
 <details>
-<summary>ผ่านโค้ดส่วนอื่นที่เรียกต่อ (8)</summary>
+<summary>ผ่านโค้ดส่วนอื่นที่เรียกต่อ (9)</summary>
 
-`@prisma/client@^5.22.0`, `@radix-ui/react-dialog@^1.1.15`, `@radix-ui/react-label@^2.1.0`, `@radix-ui/react-slot@^1.2.4`, `@supabase/ssr@^0.12.4`, `class-variance-authority@^0.7.1`, `clsx@^2.1.1`, `tailwind-merge@^2.5.4`
+`@prisma/client@^5.22.0`, `@radix-ui/react-dialog@^1.1.15`, `@radix-ui/react-label@^2.1.0`, `@radix-ui/react-slot@^1.2.4`, `@radix-ui/react-switch@^1.1.0`, `@supabase/ssr@^0.12.4`, `class-variance-authority@^0.7.1`, `clsx@^2.1.1`, `tailwind-merge@^2.5.4`
 
 </details>
 
@@ -96,7 +109,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (6):
 <details>
 <summary>Core: AI (`core-ai`) — import 3 ไฟล์</summary>
 
-- `src/lib/logAIJob.ts` (ใช้ใน 4 ไฟล์)
+- `src/lib/logAIJob.ts` (ใช้ใน 5 ไฟล์)
 - `src/lib/openrouter.ts` (ใช้ใน 2 ไฟล์)
 - `src/lib/orClient.ts` (ใช้ใน 2 ไฟล์)
 
@@ -105,27 +118,28 @@ Prisma model ที่โค้ดของ module นี้เรียก (6):
 <details>
 <summary>Core: Login และสิทธิ์ (`core-auth`) — import 1 ไฟล์</summary>
 
-- `src/lib/auth.ts` (ใช้ใน 4 ไฟล์)
+- `src/lib/auth.ts` (ใช้ใน 5 ไฟล์)
 
 </details>
 
 <details>
 <summary>Core: ฐานข้อมูล (`core-data`) — import 1 ไฟล์</summary>
 
-- `src/lib/prisma.ts` (ใช้ใน 6 ไฟล์)
+- `src/lib/prisma.ts` (ใช้ใน 9 ไฟล์)
 
 </details>
 
 <details>
-<summary>Core: โครงหน้าและ UI (`core-shell`) — import 8 ไฟล์</summary>
+<summary>Core: โครงหน้าและ UI (`core-shell`) — import 9 ไฟล์</summary>
 
-- `src/components/ds/index.ts` (ใช้ใน 15 ไฟล์)
-- `src/components/layout/PageLoading.tsx` (ใช้ใน 2 ไฟล์)
-- `src/components/ui/button.tsx` (ใช้ใน 16 ไฟล์)
+- `src/components/ds/index.ts` (ใช้ใน 20 ไฟล์)
+- `src/components/layout/PageLoading.tsx` (ใช้ใน 3 ไฟล์)
+- `src/components/ui/button.tsx` (ใช้ใน 19 ไฟล์)
 - `src/components/ui/dialog.tsx` (ใช้ใน 4 ไฟล์)
-- `src/components/ui/input.tsx` (ใช้ใน 3 ไฟล์)
+- `src/components/ui/input.tsx` (ใช้ใน 5 ไฟล์)
 - `src/components/ui/sheet.tsx` (ใช้ใน 1 ไฟล์)
-- `src/components/ui/textarea.tsx` (ใช้ใน 3 ไฟล์)
+- `src/components/ui/switch.tsx` (ใช้ใน 2 ไฟล์)
+- `src/components/ui/textarea.tsx` (ใช้ใน 4 ไฟล์)
 - `src/lib/utils.ts` (ใช้ใน 11 ไฟล์)
 
 </details>
@@ -133,14 +147,14 @@ Prisma model ที่โค้ดของ module นี้เรียก (6):
 <details>
 <summary>Local SEO (`local-seo`) — import 1 ไฟล์</summary>
 
-- `src/lib/local-seo/util.ts` (ใช้ใน 1 ไฟล์)
+- `src/lib/local-seo/util.ts` (ใช้ใน 3 ไฟล์)
 
 </details>
 
 <details>
 <summary>Shared: ข้อมูล Google และ DataForSEO (`seo-data`) — import 1 ไฟล์</summary>
 
-- `src/lib/dfsClient.ts` (ใช้ใน 3 ไฟล์)
+- `src/lib/dfsClient.ts` (ใช้ใน 6 ไฟล์)
 
 </details>
 
@@ -159,13 +173,15 @@ Prisma model ที่โค้ดของ module นี้เรียก (6):
 </details>
 
 <details>
-<summary>Website Monitor (`website-monitor`) — import 1 ไฟล์</summary>
+<summary>Website Monitor (`website-monitor`) — import 3 ไฟล์</summary>
 
 - `src/components/website-monitor/shared.tsx` (ใช้ใน 1 ไฟล์)
+- `src/lib/website-monitor/slack-channels.ts` (ใช้ใน 3 ไฟล์)
+- `src/lib/website-monitor/slack.ts` (ใช้ใน 2 ไฟล์)
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 44 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 51 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
@@ -174,13 +190,13 @@ Prisma model ที่โค้ดของ module นี้เรียก (6):
 | [Brand Radar](brand-radar.md) | 2 |
 | [Core: AI](core-ai.md) | 3 |
 | [Core: Login และสิทธิ์](core-auth.md) | 7 |
-| [Core: ฐานข้อมูล](core-data.md) | 1 |
-| [Core: โครงหน้าและ UI](core-shell.md) | 21 |
+| [Core: ฐานข้อมูล](core-data.md) | 2 |
+| [Core: โครงหน้าและ UI](core-shell.md) | 22 |
 | [Local SEO](local-seo.md) | 1 |
 | [Shared: ข้อมูล Google และ DataForSEO](seo-data.md) | 1 |
 | [Shared: ไฟล์ร่วมอื่น ๆ](shared-misc.md) | 1 |
 | [Website Builder](website-builder.md) | 2 |
-| [Website Monitor](website-monitor.md) | 3 |
+| [Website Monitor](website-monitor.md) | 8 |
 
 ## ใครพึ่ง module นี้
 
@@ -195,7 +211,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (6):
 
 ## ทดสอบ
 
-unit test 17 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
+unit test 22 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```bash
 npx tsx --test $(node scripts/modules/build.mjs --tests seeding)

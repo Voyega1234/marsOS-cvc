@@ -195,9 +195,11 @@ Prisma model ที่โค้ดของ module นี้เรียก (23)
 </details>
 
 <details>
-<summary>Seeding (`seeding`) — import 1 ไฟล์</summary>
+<summary>Seeding (`seeding`) — import 3 ไฟล์</summary>
 
 - `src/components/website-monitor/shared.tsx`
+- `src/lib/website-monitor/slack-channels.ts`
+- `src/lib/website-monitor/slack.ts`
 
 </details>
 

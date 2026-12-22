@@ -396,7 +396,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (2):
 </details>
 
 <details>
-<summary>Seeding (`seeding`) — import 8 ไฟล์</summary>
+<summary>Seeding (`seeding`) — import 9 ไฟล์</summary>
 
 - `src/components/ds/index.ts`
 - `src/components/layout/PageLoading.tsx`
@@ -404,6 +404,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (2):
 - `src/components/ui/dialog.tsx`
 - `src/components/ui/input.tsx`
 - `src/components/ui/sheet.tsx`
+- `src/components/ui/switch.tsx`
 - `src/components/ui/textarea.tsx`
 - `src/lib/utils.ts`
 
@@ -619,7 +620,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (2):
 | `src/components/ui/sheet.tsx` | 4 | backlink-management, brand-radar, mars-report, seeding |
 | `src/components/ui/sidebar.tsx` | 0 | - |
 | `src/components/ui/skeleton.tsx` | 2 | website-builder, website-monitor |
-| `src/components/ui/switch.tsx` | 11 | brand-radar, compliance, content-engine, local-seo, other-pages, pbn-backlinks ... |
+| `src/components/ui/switch.tsx` | 12 | brand-radar, compliance, content-engine, local-seo, other-pages, pbn-backlinks ... |
 | `src/components/ui/table.tsx` | 8 | brand-radar, compliance, content-engine, mars-report, pbn-backlinks, seo-sme ... |
 | `src/components/ui/tabs.tsx` | 5 | pbn-backlinks, seo-sme, settings, upload-article, website-builder |
 | `src/components/ui/textarea.tsx` | 10 | backlink-management, compliance, content-engine, other-pages, pbn-backlinks, seeding ... |

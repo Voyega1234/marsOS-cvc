@@ -725,8 +725,8 @@
     "src/components/backlink-management",
     "src/lib/backlink-management"
    ],
-   "files": 145,
-   "tests": 25,
+   "files": 146,
+   "tests": 26,
    "pages": [
     "/backlink-management"
    ],
@@ -1144,17 +1144,24 @@
     "src/components/seeding",
     "src/lib/seeding"
    ],
-   "files": 86,
-   "tests": 17,
+   "files": 115,
+   "tests": 22,
    "pages": [
+    "/seeding/[id]/alerts",
     "/seeding/[id]",
     "/seeding"
    ],
    "api": [
+    "/api/seeding/alerts/[alertId]",
+    "/api/seeding/alerts/cron",
     "/api/seeding/images/[id]",
     "/api/seeding/posts/[postId]/image",
     "/api/seeding/posts/[postId]/reply",
     "/api/seeding/posts/[postId]",
+    "/api/seeding/projects/[id]/alerts",
+    "/api/seeding/projects/[id]/alerts/run",
+    "/api/seeding/projects/[id]/alerts/send",
+    "/api/seeding/projects/[id]/alerts/settings",
     "/api/seeding/projects/[id]/comments",
     "/api/seeding/projects/[id]/export",
     "/api/seeding/projects/[id]/logo",
@@ -1163,13 +1170,23 @@
     "/api/seeding/projects/[id]/searches",
     "/api/seeding/projects",
     "/api/seeding/searches/[id]",
-    "/api/seeding/searches/[id]/run"
+    "/api/seeding/searches/[id]/run",
+    "/api/seeding/slack/channels"
    ],
-   "crons": [],
+   "crons": [
+    {
+     "path": "/api/seeding/alerts/cron",
+     "schedule": "*/15 * * * *"
+    }
+   ],
    "sql": [
+    "scripts/sql/add-seeding-alerts-tables.sql",
     "scripts/sql/add-seeding-tables.sql"
    ],
    "prismaModels": [
+    "SdAlert",
+    "SdAlertItem",
+    "SdAlertSetting",
     "SdComment",
     "SdImage",
     "SdPost",
@@ -1179,7 +1196,9 @@
    ],
    "env": [
     "APIFY_TOKEN",
-    "OPENROUTER_API_KEY"
+    "CRON_SECRET",
+    "OPENROUTER_API_KEY",
+    "VERCEL_PROJECT_PRODUCTION_URL"
    ],
    "envViaOtherCode": [
     "DATAFORSEO_LOGIN",
@@ -1194,7 +1213,8 @@
     "OPENROUTER_MODEL_TRANSLATE",
     "OPENROUTER_MODEL_WRITER",
     "VERCEL",
-    "VERCEL_ENV"
+    "VERCEL_ENV",
+    "WP_ENCRYPTION_KEY"
    ],
    "packages": [
     "lucide-react",
@@ -1220,7 +1240,7 @@
    "usedBy": [
     "core-shell"
    ],
-   "filesPulledFromOtherModules": 44
+   "filesPulledFromOtherModules": 51
   },
   {
    "slug": "line-tracking",
@@ -3269,6 +3289,8 @@
   "src/app/(app)/prompts/new/page.tsx": "content-engine",
   "src/app/(app)/prompts/page.tsx": "content-engine",
   "src/app/(app)/review/page.tsx": "seo-sme",
+  "src/app/(app)/seeding/[id]/alerts/loading.tsx": "seeding",
+  "src/app/(app)/seeding/[id]/alerts/page.tsx": "seeding",
   "src/app/(app)/seeding/[id]/loading.tsx": "seeding",
   "src/app/(app)/seeding/[id]/page.tsx": "seeding",
   "src/app/(app)/seeding/layout.tsx": "seeding",
@@ -3566,10 +3588,16 @@
   "src/app/api/report/site-link/route.ts": "seo-data",
   "src/app/api/reviews/route.ts": "seo-sme",
   "src/app/api/scheduler/route.ts": "seo-sme",
+  "src/app/api/seeding/alerts/[alertId]/route.ts": "seeding",
+  "src/app/api/seeding/alerts/cron/route.ts": "seeding",
   "src/app/api/seeding/images/[id]/route.ts": "seeding",
   "src/app/api/seeding/posts/[postId]/image/route.ts": "seeding",
   "src/app/api/seeding/posts/[postId]/reply/route.ts": "seeding",
   "src/app/api/seeding/posts/[postId]/route.ts": "seeding",
+  "src/app/api/seeding/projects/[id]/alerts/route.ts": "seeding",
+  "src/app/api/seeding/projects/[id]/alerts/run/route.ts": "seeding",
+  "src/app/api/seeding/projects/[id]/alerts/send/route.ts": "seeding",
+  "src/app/api/seeding/projects/[id]/alerts/settings/route.ts": "seeding",
   "src/app/api/seeding/projects/[id]/comments/route.ts": "seeding",
   "src/app/api/seeding/projects/[id]/export/route.ts": "seeding",
   "src/app/api/seeding/projects/[id]/logo/route.ts": "seeding",
@@ -3579,6 +3607,7 @@
   "src/app/api/seeding/projects/route.ts": "seeding",
   "src/app/api/seeding/searches/[id]/route.ts": "seeding",
   "src/app/api/seeding/searches/[id]/run/route.ts": "seeding",
+  "src/app/api/seeding/slack/channels/route.ts": "seeding",
   "src/app/api/seo-lab/ai-visibility/route.ts": "other-pages",
   "src/app/api/seo-lab/audit/route.ts": "other-pages",
   "src/app/api/seo-lab/backlinks/route.ts": "other-pages",
@@ -4098,6 +4127,11 @@
   "src/components/seeding/ProjectsClient.tsx": "seeding",
   "src/components/seeding/ReadCommentsBox.tsx": "seeding",
   "src/components/seeding/ReadCommentsDialog.tsx": "seeding",
+  "src/components/seeding/alerts/AlertItemsPanel.tsx": "seeding",
+  "src/components/seeding/alerts/AlertSettingsPanel.tsx": "seeding",
+  "src/components/seeding/alerts/AlertTermsPanel.tsx": "seeding",
+  "src/components/seeding/alerts/AlertsClient.tsx": "seeding",
+  "src/components/seeding/alerts/alertUi.ts": "seeding",
   "src/components/seeding/copyReply.ts": "seeding",
   "src/components/seeding/filters.test.ts": "seeding",
   "src/components/seeding/filters.ts": "seeding",
@@ -4485,6 +4519,7 @@
   "src/lib/backlink-management/budget-tracker.ts": "backlink-management",
   "src/lib/backlink-management/budget.test.ts": "backlink-management",
   "src/lib/backlink-management/budget.ts": "backlink-management",
+  "src/lib/backlink-management/domain.test.ts": "backlink-management",
   "src/lib/backlink-management/domain.ts": "backlink-management",
   "src/lib/backlink-management/expense-log-write-server.ts": "backlink-management",
   "src/lib/backlink-management/expense-log-write.itest.ts": "backlink-management",
@@ -4931,6 +4966,21 @@
   "src/lib/safe-redirect.ts": "core-auth",
   "src/lib/secret-mask.ts": "core-data",
   "src/lib/seeding/access.ts": "seeding",
+  "src/lib/seeding/alerts/cron.ts": "seeding",
+  "src/lib/seeding/alerts/digest.test.ts": "seeding",
+  "src/lib/seeding/alerts/digest.ts": "seeding",
+  "src/lib/seeding/alerts/feed.test.ts": "seeding",
+  "src/lib/seeding/alerts/feed.ts": "seeding",
+  "src/lib/seeding/alerts/items.test.ts": "seeding",
+  "src/lib/seeding/alerts/items.ts": "seeding",
+  "src/lib/seeding/alerts/query.test.ts": "seeding",
+  "src/lib/seeding/alerts/query.ts": "seeding",
+  "src/lib/seeding/alerts/runner.ts": "seeding",
+  "src/lib/seeding/alerts/server.ts": "seeding",
+  "src/lib/seeding/alerts/sources.test.ts": "seeding",
+  "src/lib/seeding/alerts/sources.ts": "seeding",
+  "src/lib/seeding/alerts/store.ts": "seeding",
+  "src/lib/seeding/alerts/types.ts": "seeding",
   "src/lib/seeding/apify.ts": "seeding",
   "src/lib/seeding/classify.test.ts": "seeding",
   "src/lib/seeding/classify.ts": "seeding",

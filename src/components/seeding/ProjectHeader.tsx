@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Archive, Pencil } from "lucide-react";
+import { Archive, Bell, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ds";
@@ -50,6 +51,12 @@ export default function ProjectHeader({ project, onSaved }: { project: ProjectDT
         }
         actions={
           <>
+            <Button variant="outline" asChild>
+              <Link href={`/seeding/${project.id}/alerts`}>
+                <Bell className="mr-1.5 h-4 w-4" />
+                Google Alerts
+              </Link>
+            </Button>
             <Button variant="outline" onClick={() => setEditOpen(true)}>
               <Pencil className="mr-1.5 h-4 w-4" />
               แก้ไข

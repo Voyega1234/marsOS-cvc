@@ -3531,3 +3531,85 @@ model SdImage {
   @@map("sd_images")
   @@schema("plans_seo_pipeline")
 }
+
+/// One term a project watches with Google Alerts: a brand name, a keyword or a domain. kind is brand, keyword or url.
+model SdAlert {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  term           String
+  kind           String
+  /// The term folded for de-duplication (lower case, single spaces).
+  termKey        String
+  /// A Google Alerts RSS link, read by the working-day round; null = the term is only looked at by a scan.
+  feedUrl        String?
+  active         Boolean   @default(true)
+  /// Asia/Bangkok day (YYYY-MM-DD) of the last check, so the working-day round never reads a term twice a day.
+  lastCheckDay   String?
+  lastCheckedAt  DateTime?
+  /// Set while a check runs; older than 5 minutes = a check that died.
+  checkingAt     DateTime?
+  lastError      String?
+  lastNewCount   Int       @default(0)
+  costUsd        Float     @default(0)
+  createdById    String
+  createdAt      DateTime  @default(now())
+
+  @@unique([projectId, kind, termKey])
+  @@index([organizationId, projectId])
+  @@map("sd_alerts")
+  @@schema("plans_seo_pipeline")
+}
+
+/// A page found for a term. One row per page per project, however many terms find it. sentAt = already in a Slack summary.
+model SdAlertItem {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  alertId        String
+  /// The address without scheme, www, tracking parameters and trailing slash.
+  urlKey         String
+  url            String
+  title          String
+  snippet        String?
+  domain         String
+  /// news, web or rss.
+  source         String
+  platform       String    @default("web")
+  publishedAt    DateTime?
+  /// The title or snippet names the project's own brand.
+  brandHit       Boolean   @default(false)
+  /// Brand and competitor names found in the title or snippet, as a list of strings.
+  names          Json      @default("[]")
+  firstSeenAt    DateTime  @default(now())
+  sentAt         DateTime?
+
+  @@unique([projectId, urlKey])
+  @@index([organizationId, projectId, firstSeenAt])
+  @@index([alertId])
+  @@map("sd_alert_items")
+  @@schema("plans_seo_pipeline")
+}
+
+/// Daily round and Slack settings of a project's alerts. No row = the defaults (daily round off).
+model SdAlertSetting {
+  id              String    @id @default(cuid())
+  organizationId  String
+  projectId       String    @unique
+  dailyEnabled    Boolean   @default(false)
+  /// Hour of the day in Asia/Bangkok.
+  sendHour        Int       @default(8)
+  useNews         Boolean   @default(true)
+  useWeb          Boolean   @default(true)
+  slackChannelId  String?
+  slackChannelName String?
+  /// Asia/Bangkok day the summary was last claimed for, so two cron ticks never send it twice.
+  lastDigestDay   String?
+  lastDigestAt    DateTime?
+  lastDigestError String?
+  updatedById     String?
+  updatedAt       DateTime  @updatedAt
+
+  @@map("sd_alert_settings")
+  @@schema("plans_seo_pipeline")
+}

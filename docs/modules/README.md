@@ -17,10 +17,10 @@
 | [Mars Report](mars-report.md) | `/mars-report` | 88 | `ai-cost`, `backlink-management`, `brand-radar`, `content-engine`, `line-tracking`, `local-seo`, `seo-sme`, `upload-article`, `website-builder`, `website-monitor` |
 | [Upload Article](upload-article.md) | `/upload-article` | 234 | `ai-cost`, `content-engine`, `keyword-research`, `pbn-backlinks`, `seo-sme` |
 | [PBN Backlinks](pbn-backlinks.md) | `/pbn-backlinks` | 32 | `upload-article` |
-| [Backlink Management](backlink-management.md) | `/backlink-management` | 145 | `upload-article` |
+| [Backlink Management](backlink-management.md) | `/backlink-management` | 146 | `upload-article` |
 | [Compliance Checker](compliance.md) | `/compliance` | 61 | `ai-cost`, `content-engine`, `upload-article` |
 | [Brand Radar](brand-radar.md) | `/brand-radar` | 141 | `ai-cost`, `backlink-management`, `pbn-backlinks`, `upload-article` |
-| [Seeding](seeding.md) | `/seeding` | 86 | `ai-cost`, `brand-radar`, `local-seo`, `website-builder`, `website-monitor` |
+| [Seeding](seeding.md) | `/seeding` | 115 | `ai-cost`, `brand-radar`, `local-seo`, `website-builder`, `website-monitor` |
 | [LINE Tracking](line-tracking.md) | `/line-tracking` | 179 | ของกลางเท่านั้น |
 | [Keyword Research](keyword-research.md) | `/keyword-research` | 113 | `content-engine`, `seo-sme`, `upload-article` |
 | [Local SEO](local-seo.md) | `/local-seo` | 71 | `ai-cost`, `website-monitor` |

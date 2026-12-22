@@ -14,14 +14,14 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 145 ไฟล์ (unit test 25 ไฟล์)
+รวม 146 ไฟล์ (unit test 26 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
 | `src/app/(app)/backlink-management` | 2 |
 | `src/app/api/backlink-management` | 38 |
 | `src/components/backlink-management` | 26 |
-| `src/lib/backlink-management` | 79 |
+| `src/lib/backlink-management` | 80 |
 
 ## หน้า
 
@@ -195,7 +195,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (21)
 
 ## ทดสอบ
 
-unit test 25 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
+unit test 26 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```bash
 npx tsx --test $(node scripts/modules/build.mjs --tests backlink-management)

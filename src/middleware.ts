@@ -68,6 +68,8 @@ export async function middleware(request: NextRequest) {
     request.method === "GET" && (pathname === "/api/website-monitor/cron" || pathname === "/api/website-monitor/cron/links");
   // Local SEO cron (every 5 minutes): only GET on this exact path; the route checks "Bearer <CRON_SECRET>" itself.
   const isLocalSeoCron = request.method === "GET" && pathname === "/api/local-seo/cron";
+  // Seeding Google Alerts cron (every 15 minutes): only GET on this exact path; the route checks "Bearer <CRON_SECRET>" itself.
+  const isSeedingAlertsCron = request.method === "GET" && pathname === "/api/seeding/alerts/cron";
   // หน้า login มี 2 หน้า (ตรงตัวเท่านั้น ไม่ใช่ prefix): /login ของทีม กับ /client-login ของลูกค้า
   const onLoginPage = isLoginPath(pathname);
   const loginHint = request.cookies.get(LOGIN_KIND_COOKIE)?.value;
@@ -81,6 +83,7 @@ export async function middleware(request: NextRequest) {
     isBrandRadarCron ||
     isWebsiteMonitorCron ||
     isLocalSeoCron ||
+    isSeedingAlertsCron ||
     isLineTrackingPublic;
   const isApi = pathname.startsWith("/api/");
 

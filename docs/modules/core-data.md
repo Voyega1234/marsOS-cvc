@@ -273,7 +273,7 @@ Prisma client ตัวเดียวของทั้งระบบ แล�
 
 | ไฟล์ | module ที่ใช้ | ตัวอย่าง |
 | --- | --- | --- |
-| `src/lib/crypto.ts` | 9 | backlink-management, mars-report, pbn-backlinks, seo-data, seo-sme, settings ... |
+| `src/lib/crypto.ts` | 10 | backlink-management, mars-report, pbn-backlinks, seeding, seo-data, seo-sme ... |
 | `src/lib/prisma.ts` | 29 | activity-logs, ai-cost, article-engine, backlink-management, brand-radar, client-portal ... |
 | `src/lib/secret-mask.ts` | 1 | seo-sme |
 
