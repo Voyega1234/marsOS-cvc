@@ -16,8 +16,15 @@ export async function GET(req: NextRequest) {
     const n = Number(sp.get(k))
     return Number.isFinite(n) && n > 0 ? n : undefined
   }
+  // A website from the source status table: a bare hostname only, anything else is ignored
+  const siteDomain = (sp.get('site') ?? '').trim().toLowerCase().slice(0, 253)
+  const siteStatus = sp.get('siteStatus')
+  const site = /^[a-z0-9.-]+\.[a-z0-9-]+$/.test(siteDomain) && (siteStatus === 'cited' || siteStatus === 'found')
+    ? { domain: siteDomain, status: siteStatus as 'cited' | 'found' }
+    : undefined
   return NextResponse.json(
     await buildAnswerFeed(ctx, parseFilters(sp), {
+      site,
       mention,
       q: (sp.get('q') ?? '').slice(0, 200),
       page: num('page'),

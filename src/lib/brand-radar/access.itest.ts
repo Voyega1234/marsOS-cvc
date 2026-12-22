@@ -212,6 +212,20 @@ async function main() {
     assert.deepEqual([feedA.sourceStatus?.withFound, feedA.sourceStatus?.providers], [1, ['openai']])
     assert.deepEqual(feedA.sourceStatus?.rows.find((r) => r.domain === 'readonly.com'), { domain: 'readonly.com', ownerType: 'external', competitorName: '', cited: 0, foundOnly: 1 })
     assert.equal((await q.buildAnswerFeed(A, gem, {})).sourceStatus?.counts.foundOnly, 0)
+    // Clicking a count of the source status table lists exactly the answers behind it
+    const siteFeed = async (domain: string, status: 'cited' | 'found', f = filters) => {
+      const r = await q.buildAnswerFeed(A, f, { site: { domain, status }, pageSize: 50 })
+      return r.items.map((it) => `${it.provider}:${it.asked}`).sort()
+    }
+    assert.deepEqual(await siteFeed('vendor.com', 'cited'), ['gemini:1', 'perplexity:1'])
+    assert.deepEqual(await siteFeed('vendor.com', 'found'), ['openai:1'])
+    assert.deepEqual(await siteFeed('readonly.com', 'found'), ['openai:1'])
+    assert.deepEqual(await siteFeed('readonly.com', 'cited'), [])
+    assert.deepEqual(await siteFeed('acme.com', 'found'), [], 'another page of a website the same answer cites is not Found')
+    assert.deepEqual(await siteFeed('vendor.com', 'cited', gem), ['gemini:1'], 'report-wide filters still apply')
+    assert.equal((await q.buildAnswerFeed(A, filters, { site: { domain: 'vendor.com', status: 'cited' } })).sourceStatus?.counts.all, 5, 'the table numbers stay whole')
+    assert.equal((await q.buildAnswerFeed(B, filters, { site: { domain: 'vendor.com', status: 'cited' } })).items.length, 0)
+    ok('answer feed: site filter matches the Cited / Found but not cited counts')
     assert.deepEqual(feedA.byPlatform?.map((v) => `${v.provider}:${v.asked}`).sort(), ['claude:1', 'gemini:1', 'openai:1', 'perplexity:1'])
     const gemView = feedA.byPlatform?.find((v) => v.provider === 'gemini')
     assert.deepEqual(gemView?.sources.map((x) => [x.domain, x.answers, x.rate]).sort(), [['rival.com', 1, 1], ['vendor.com', 1, 1]], 'per platform: websites that platform cited, rate over its own answers')

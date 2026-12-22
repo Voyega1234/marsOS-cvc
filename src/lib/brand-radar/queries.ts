@@ -921,7 +921,11 @@ export async function buildPromptDetail(ctx: RadarCtx, filters: RadarFilters, pr
 
 // ── Answer feed (result-first report) ────────────────────────────────────────
 
-export interface AnswerFeedOpts { mention?: AnswerMentionFilter; q?: string; page?: number; pageSize?: number }
+export interface AnswerFeedOpts {
+  mention?: AnswerMentionFilter; q?: string; page?: number; pageSize?: number
+  /** Only the answers that cite this website ('cited') or found it without citing it ('found'), as counted by the source status table */
+  site?: { domain: string; status: 'cited' | 'found' }
+}
 
 const FEED_PAGE_DEFAULT = 10
 const FEED_PAGE_MAX = 50
@@ -1014,8 +1018,26 @@ export async function buildAnswerFeed(ctx: RadarCtx, filters: RadarFilters, opts
 
   const promptById = new Map(ds.prompts.map((p) => [p.id, p]))
   const time = (r: RespRow): number => (r.collectedAt ? r.collectedAt.getTime() : 0)
+
+  // One read of the stored insight rows serves the insight section, the Cited / Found but not cited list and the site filter
+  const storedJob: Promise<StoredInsights> = ds.responses.length > 0 ? loadDatasetInsights(base, ds) : Promise.resolve({ available: true, rows: [] })
+  storedJob.catch(() => {})
+
+  // Site filter: the same per-answer rule as the source status table, so the list matches the number that was clicked
+  let feedRows: RespRow[] = ds.responses
+  if (opts.site) {
+    const { domain, status } = opts.site
+    const citing = new Set(ds.citations.filter((c) => c.domain === domain).map((c) => c.responseId))
+    if (status === 'cited') {
+      feedRows = ds.responses.filter((r) => citing.has(r.id))
+    } else {
+      const foundOf = foundSourcesByAnswer(await storedJob)
+      feedRows = ds.responses.filter((r) => !citing.has(r.id) && (foundOf.get(r.id) ?? []).some((f) => (f.domain || normalizeDomain(f.url)) === domain))
+    }
+  }
+
   const groupMap = new Map<string, RespRow[]>()
-  for (const r of ds.responses) {
+  for (const r of feedRows) {
     const k = `${r.promptId}|${r.provider}`
     const list = groupMap.get(k)
     if (list) list.push(r)
@@ -1092,9 +1114,6 @@ export async function buildAnswerFeed(ctx: RadarCtx, filters: RadarFilters, opts
   const slice = shown.slice((page - 1) * pageSize, page * pageSize)
 
   // Insight reads only the dataset, so it loads while the page of answers does
-  // One read of the stored insight rows serves both the insight section and the Cited / Found but not cited list
-  const storedJob: Promise<StoredInsights> = ds.responses.length > 0 ? loadDatasetInsights(base, ds) : Promise.resolve({ available: true, rows: [] })
-  storedJob.catch(() => {})
   const insightJob = buildInsight(base, ds, storedJob)
   // Observed here so a failure in the answer load below cannot leave this rejection unhandled; awaited further down
   insightJob.catch(() => {})

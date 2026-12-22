@@ -75,12 +75,30 @@ function SortTh({ column, label, help, align = "end", className, sort, onSort }:
   );
 }
 
-export function SourceStatusCard({ status, onGoTab, compact }: {
+/** A count that opens the answers behind it when the page can show them; plain text otherwise. */
+function CountCell({ n, label, onOpen }: { n: number; label: string; onOpen?: () => void }) {
+  const body = <><span className="font-medium text-brand-navy">{fmtNum(n)}</span> <span className="hidden text-xs text-gray-500 sm:inline">คำตอบ</span></>;
+  if (!onOpen) return body;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={`ดูคำตอบที่ ${label}`}
+      className="rounded px-1 underline decoration-dotted underline-offset-4 hover:bg-gray-100 hover:decoration-solid focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {body}
+    </button>
+  );
+}
+
+export function SourceStatusCard({ status, onGoTab, compact, onOpenSite }: {
   /** absent while an older backend answers: the card is left out */
   status: SourceStatusDTO | null | undefined;
   onGoTab?: (t: TabId) => void;
   /** a shorter list, for pages where this card is not the main content */
   compact?: boolean;
+  /** show the answers behind a count; absent = the counts are plain text */
+  onOpenSite?: (domain: string, status: "cited" | "found") => void;
 }) {
   const [filter, setFilter] = useState<SourceStatusFilter>("all");
   const [sort, setSort] = useState<SourceStatusSort>({ column: null, dir: "desc" });
@@ -142,11 +160,11 @@ export function SourceStatusCard({ status, onGoTab, compact }: {
                       </span>
                     </td>
                     <td className="py-2 pr-3 text-right tabular-nums">
-                      {r.cited > 0 ? <><span className="font-medium text-brand-navy">{fmtNum(r.cited)}</span> <span className="hidden text-xs text-gray-500 sm:inline">คำตอบ</span></> : <span className="text-gray-400">0</span>}
+                      {r.cited > 0 ? <CountCell n={r.cited} label={`อ้างอิง ${r.domain}`} onOpen={onOpenSite ? () => onOpenSite(r.domain, "cited") : undefined} /> : <span className="text-gray-400">0</span>}
                     </td>
                     <td className="py-2 text-right tabular-nums">
                       {!hasFound ? <span className="text-gray-400" title="ช่วงนี้ยังไม่มีข้อมูลว่า AI เปิดอ่านเว็บไหน">-</span>
-                        : r.foundOnly > 0 ? <><span className="font-medium text-brand-navy">{fmtNum(r.foundOnly)}</span> <span className="hidden text-xs text-gray-500 sm:inline">คำตอบ</span></>
+                        : r.foundOnly > 0 ? <CountCell n={r.foundOnly} label={`เปิดอ่าน ${r.domain} แต่ไม่อ้างอิง`} onOpen={onOpenSite ? () => onOpenSite(r.domain, "found") : undefined} />
                         : <span className="text-gray-400">0</span>}
                     </td>
                   </tr>

@@ -18,6 +18,7 @@ import { LoadState, useApiData } from "./PromptDialogs";
 import ResponseViewer, { type ViewerTarget } from "./ResponseViewer";
 import { AnswerBreakdownCard, LatestAnswersTable, SourcesCard, TopCompetitorsCard, pct } from "./ReportCards";
 import { SourceStatusCard } from "./SourceStatusCard";
+import { SiteAnswersDialog, type SiteAnswersTarget } from "./AnswersTab";
 import { QueryGroupsCard, SENTIMENT_SECTION_ID, SentimentSection } from "./InsightSections";
 import { BottomRow, DossierHeader, HeroRow, type BrandOpt } from "./ReportDossier";
 import { ScanProgressSection } from "./ScanProgressSection";
@@ -118,6 +119,7 @@ function Skeleton() {
 
 export default function ReportDashboard({ projectId, filters, refreshKey, onGoTab, clientView, brands }: Pick<TabProps, "projectId" | "filters" | "refreshKey" | "onGoTab" | "clientView"> & { brands?: BrandOpt[]; onSwitchBrand?: (id: string) => void }) {
   const [viewing, setViewing] = useState<ViewerTarget | null>(null);
+  const [siteTarget, setSiteTarget] = useState<SiteAnswersTarget | null>(null);
   const url = `/api/brand-radar/responses?${radarQuery(projectId, filters, { pageSize: "8" })}`;
   const { data, loading, error, reload } = useApiData<Dto>(url, refreshKey, true);
   const brand = brands?.find((b) => b.id === projectId);
@@ -174,7 +176,7 @@ export default function ReportDashboard({ projectId, filters, refreshKey, onGoTa
       </div>
 
       {/* Cited next to Found but not cited, per website: follows the report-wide filters */}
-      <SourceStatusCard status={data.sourceStatus} onGoTab={onGoTab} />
+      <SourceStatusCard status={data.sourceStatus} onGoTab={onGoTab} onOpenSite={(domain, status) => setSiteTarget({ domain, status })} />
 
       <SentimentSection insight={data.insight} clientView={clientView} onOpenAnswer={setViewing} />
 
@@ -187,6 +189,10 @@ export default function ReportDashboard({ projectId, filters, refreshKey, onGoTa
       {/* last on the page by the owner's request */}
       <ActionPanel dto={data} onGoTab={onGoTab} clientView={clientView} />
 
+      <SiteAnswersDialog
+        projectId={projectId} filters={filters} refreshKey={refreshKey} clientView={clientView}
+        target={siteTarget} onClose={() => setSiteTarget(null)} onOpen={setViewing}
+      />
       <ResponseViewer clientView={clientView} projectId={projectId} filters={filters} target={viewing} onClose={() => setViewing(null)} />
     </div>
   );

@@ -23,12 +23,15 @@ export function ProviderLogo({
   provider,
   size = 20,
   withName = false,
+  stacked = false,
   title,
   className,
 }: {
   provider: string;
   size?: number;
   withName?: boolean;
+  /** put the small caption (Google AI Mode / Overview) under the logo instead of beside it, for narrow buttons */
+  stacked?: boolean;
   title?: string;
   className?: string;
 }) {
@@ -39,7 +42,7 @@ export function ProviderLogo({
   const caption = !withName ? CAPTION[provider] : undefined;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 align-middle ${className ?? ""}`}
+      className={`inline-flex items-center align-middle ${stacked && caption ? "flex-col gap-0.5" : "gap-1.5"} ${className ?? ""}`}
       title={name}
       {...(withName ? {} : { role: "img", "aria-label": name })}
     >
@@ -49,7 +52,7 @@ export function ProviderLogo({
         <img src={`/logos/ai/${FILE[provider]}.svg`} alt="" width={size} height={size} loading="lazy" decoding="async" />
       </span>
       {withName ? <span className="min-w-0">{name}</span> : null}
-      {caption ? <span className="whitespace-nowrap text-[10px] text-gray-500">{caption}</span> : null}
+      {caption ? <span className={`whitespace-nowrap text-gray-500 ${stacked ? "text-[9px] leading-none" : "text-[10px]"}`}>{caption}</span> : null}
     </span>
   );
 }

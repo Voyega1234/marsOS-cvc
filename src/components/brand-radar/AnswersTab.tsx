@@ -16,6 +16,8 @@ import {
   type MentionStyleCounts, type SentimentTone,
 } from "@/lib/brand-radar/types";
 import { cn } from "@/lib/utils";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { RadarFilters } from "@/lib/brand-radar/types";
 import { ProviderLogo } from "./ProviderLogo";
 import { ANSWER_ZONE_CAPTION, fmtNum, fmtPct, INSUFFICIENT, NO_DATA_MESSAGE, fmtZoneBrief, providerLabelFor, radarQuery, type TabProps } from "./shared";
 import { LoadState, Pager, useApiData } from "./PromptDialogs";
@@ -25,6 +27,59 @@ import { BRAND_ROW_CLS, BrandHighlight } from "./BrandHighlight";
 import { brandTermsOf } from "@/lib/brand-radar/highlight";
 
 const PAGE_SIZE = 10;
+
+/** A website and status picked from the source status table */
+export interface SiteAnswersTarget { domain: string; status: "cited" | "found" }
+
+/**
+ * The answers behind one count of the source status table: every question x AI platform with an answer that cited the website
+ * (or found it without citing it), under the same report-wide filters. A card opens the full answer in the viewer.
+ */
+export function SiteAnswersDialog({ projectId, filters, refreshKey, clientView, brandTerms, target, onClose, onOpen }: {
+  projectId: string;
+  filters: RadarFilters;
+  refreshKey: number;
+  clientView?: boolean;
+  brandTerms?: string[];
+  target: SiteAnswersTarget | null;
+  onClose: () => void;
+  onOpen: (t: ViewerTarget) => void;
+}) {
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [target, projectId, filters]);
+  const url = target
+    ? `/api/brand-radar/responses?${radarQuery(projectId, filters, { site: target.domain, siteStatus: target.status, page, pageSize: PAGE_SIZE })}`
+    : "";
+  const { data, loading, error, reload } = useApiData<AnswerFeedDTO>(url, refreshKey);
+  const shown = target && data ? data : null;
+  return (
+    <Dialog open={!!target} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="flex max-h-[90vh] w-full max-w-[calc(100vw-1.5rem)] flex-col gap-3 overflow-hidden sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle className="break-words pr-6 text-base">{target?.domain ?? ""}</DialogTitle>
+          <DialogDescription>
+            {target?.status === "found"
+              ? "คำตอบที่ AI เปิดอ่านเว็บนี้ตอนหาคำตอบ แต่ไม่ได้ใส่เป็นแหล่งอ้างอิง"
+              : "คำตอบที่ AI ใส่ลิงก์เว็บนี้เป็นแหล่งอ้างอิง"}
+            {shown ? ` · ${fmtNum(shown.total ?? 0)} คำถาม × AI` : ""}
+          </DialogDescription>
+        </DialogHeader>
+        <div className={cn("min-h-0 flex-1 overflow-y-auto", loading && shown && "opacity-70")}>
+          {!shown ? (
+            <LoadState loading={loading} error={error} onRetry={reload} clientView={clientView} />
+          ) : shown.items.length === 0 ? (
+            <p className="py-6 text-center text-sm text-gray-500">ไม่มีคำตอบให้แสดง</p>
+          ) : (
+            <div className="space-y-3">
+              {shown.items.map((it) => <AnswerCard key={`${it.promptId}-${it.provider}`} item={it} onOpen={onOpen} clientView={clientView} brandTerms={brandTerms} />)}
+            </div>
+          )}
+        </div>
+        {shown ? <Pager page={shown.page ?? page} pageSize={shown.pageSize ?? PAGE_SIZE} total={shown.total ?? 0} onPage={setPage} /> : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export const KIND_SHORT: Record<AnswerKind, string> = {
   both: "Brand Mention + AI Citation",
@@ -147,6 +202,7 @@ export default function AnswersTab({ projectId, filters, refreshKey, onGoTab, cl
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [viewing, setViewing] = useState<ViewerTarget | null>(null);
+  const [siteTarget, setSiteTarget] = useState<SiteAnswersTarget | null>(null);
   const brandTerms = useMemo(() => brandTermsOf(profile?.brandName, profile?.aliases), [profile]);
   const topRef = useRef<HTMLDivElement>(null);
   const appliedSeq = useRef(0);
@@ -154,7 +210,7 @@ export default function AnswersTab({ projectId, filters, refreshKey, onGoTab, cl
   const focusSeq = focus && focus.tab === "responses" ? focus.seq : 0;
 
   // new project or filters: back to page 1, close the viewer
-  useEffect(() => { setPage(1); setViewing(null); }, [projectId, filters]);
+  useEffect(() => { setPage(1); setViewing(null); setSiteTarget(null); }, [projectId, filters]);
 
   // Deep link from the Overview: apply the answer-type filter once per focus request (the provider filter is page-wide
   // and is already set by BrandRadarClient.goTab), then scroll the results into view once the data is on screen.
@@ -229,7 +285,7 @@ export default function AnswersTab({ projectId, filters, refreshKey, onGoTab, cl
       </div>
 
       {/* Which websites these answers cite, and which ones the AI read without citing (same card as the Overview) */}
-      <SourceStatusCard status={data.sourceStatus} onGoTab={onGoTab} compact />
+      <SourceStatusCard status={data.sourceStatus} onGoTab={onGoTab} compact onOpenSite={(domain, status) => setSiteTarget({ domain, status })} />
 
       <div ref={topRef} className="scroll-mt-24" />
       {/* Real answers */}
@@ -255,6 +311,10 @@ export default function AnswersTab({ projectId, filters, refreshKey, onGoTab, cl
         <Pager page={data.page ?? page} pageSize={data.pageSize ?? PAGE_SIZE} total={data.total ?? 0} onPage={setPage} />
       </Panel>
 
+      <SiteAnswersDialog
+        projectId={projectId} filters={filters} refreshKey={refreshKey} clientView={clientView} brandTerms={brandTerms}
+        target={siteTarget} onClose={() => setSiteTarget(null)} onOpen={setViewing}
+      />
       <ResponseViewer clientView={clientView} projectId={projectId} filters={filters} target={viewing} onClose={() => setViewing(null)} />
     </div>
   );

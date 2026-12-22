@@ -12,7 +12,7 @@ import { providerShort } from "./shared";
 
 export type PlatformChoice = ProviderKey | "all";
 
-const BTN = "inline-flex h-9 min-h-[36px] shrink-0 items-center justify-center rounded-xl border px-2 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const BTN = "inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-xl border px-2 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const ON = "border-brand-blue bg-brand-mist text-brand-blue";
 const OFF = "border-input bg-white/90 text-gray-600 hover:bg-white";
 
@@ -42,16 +42,17 @@ export function PlatformFilter({ value, onChange, providers, label = "เลื�
 }) {
   const list = platformChoices(providers, value);
   const column = orientation === "column";
-  const size = column ? "w-10 px-0" : "";
+  // column buttons are one fixed width; a Google button grows taller to fit its caption under the logo
+  const size = column ? "w-10 px-0 py-1" : "h-9";
   return (
     <div
       ref={rootRef}
       role="group"
       aria-label={label}
       aria-orientation={column ? "vertical" : undefined}
-      className={`flex items-center gap-1 ${column ? "flex-col overflow-y-auto" : "max-w-full overflow-x-auto"} ${className ?? ""}`}
+      className={`flex items-center gap-1 ${column ? "flex-col overflow-y-auto overflow-x-hidden" : "max-w-full overflow-x-auto"} ${className ?? ""}`}
     >
-      <button type="button" aria-pressed={value === "all"} onClick={() => onChange("all")} className={`${BTN} ${column ? `${size} text-[11px]` : "px-3"} ${value === "all" ? ON : OFF}`}>
+      <button type="button" aria-pressed={value === "all"} onClick={() => onChange("all")} className={`${BTN} ${column ? `${size} text-[11px]` : "h-9 px-3"} ${value === "all" ? ON : OFF}`}>
         ทุก AI
       </button>
       {list.map((k) => {
@@ -68,7 +69,7 @@ export function PlatformFilter({ value, onChange, providers, label = "เลื�
             onClick={() => onChange(on ? "all" : k)}
             className={`${BTN} ${size} ${on ? ON : OFF}`}
           >
-            <ProviderLogo provider={k} size={18} title={name} />
+            <ProviderLogo provider={k} size={18} title={name} stacked={column} />
           </button>
         );
       })}
