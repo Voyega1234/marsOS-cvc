@@ -34,7 +34,7 @@ function aiInput(r: Pick<MarsReport, "request" | "subject" | "period" | "results
     subject: r.subject,
     period: r.period,
     language: r.language,
-    sources: r.results.map((x) => ({ source: x.source, target: x.target.name, empty: x.empty, emptyReason: x.emptyReason, facts: x.facts, notes: x.notes, blocks: writtenBlocksOf(x).map((b) => b.id).filter((id) => !r.hidden?.includes(id)) })),
+    sources: r.results.map((x) => ({ source: x.source, target: x.target.name, domain: x.target.domain, empty: x.empty, emptyReason: x.emptyReason, facts: x.facts, notes: x.notes, blocks: writtenBlocksOf(x).map((b) => b.id).filter((id) => !r.hidden?.includes(id)) })),
   };
 }
 
@@ -53,10 +53,12 @@ export async function fetchPlan(r: MarsReport, model: string, signal: AbortSigna
 }
 
 interface ChatEnd { usage?: UsageInfo; cut: boolean; citations?: { url: string; title: string }[] }
+/** The AI decided to search the web for this question */
+export interface ChatSearch { query: string; site?: string }
 
 /** A question about a finished report; `onText` receives the answer so far. */
 export async function askAboutReport(
-  o: { report: MarsReport; messages: ChatTurn[]; model: string; signal: AbortSignal; onText: (text: string) => void },
+  o: { report: MarsReport; messages: ChatTurn[]; model: string; signal: AbortSignal; onText: (text: string) => void; onSearch?: (search: ChatSearch) => void },
 ): Promise<{ text: string } & ChatEnd> {
   const res = await fetch("/api/mars-report/chat", post({ report: aiInput(o.report), analysis: o.report.analysis, messages: o.messages, model: o.model }, o.signal));
   if (!res.ok || !res.body) throw await failure(res);
@@ -67,8 +69,13 @@ export async function askAboutReport(
   let end: ChatEnd | null = null;
   const line = (raw: string) => {
     if (!raw.trim()) return;
-    const m = JSON.parse(raw) as { d?: string; done?: UsageInfo; cut?: boolean; citations?: ChatEnd["citations"]; error?: string };
+    const m = JSON.parse(raw) as { d?: string; search?: ChatSearch; done?: UsageInfo; cut?: boolean; citations?: ChatEnd["citations"]; error?: string };
     if (m.error) throw new Error(m.error);
+    // The answer starts again after the search: what came before it was not the answer
+    if (m.search) {
+      text = "";
+      o.onSearch?.(m.search);
+    }
     if (m.d) o.onText((text += m.d));
     if (m.done) end = { usage: m.done, cut: m.cut === true, citations: m.citations?.length ? m.citations : undefined };
   };

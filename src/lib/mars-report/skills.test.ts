@@ -32,6 +32,8 @@ assert.deepEqual(fileRequest("ทำไมคลิกลดลง"), []);
 assert.ok(isGo("เริ่มเลย") && isGo("โอเค") && isGo("OK") && !isGo("ทำไมคลิกลดลง") && !isGo("google ลดเพราะอะไร"));
 assert.ok(isQuestion("คลิกลดลงเพราะอะไร") && isQuestion("ดีไหม") && !isQuestion("สร้างไฟล์ให้หน่อย"));
 assert.ok(wantsOutside("เทียบกับตลาดเป็นยังไง") && wantsOutside("มีข่าว Google core update ไหม") && !wantsOutside("สรุปการตลาดเดือนนี้"));
+assert.ok(wantsOutside("ไปดึงมาจาก source นอก") && wantsOutside("ดึงชื่อบทความจากเว็บมาให้หน่อย") && wantsOutside("หาจากแหล่งข้อมูลนอก"));
+assert.ok(!wantsOutside("ควรแก้บทความไหนก่อน") && !wantsOutside("คลิกจาก Search Console ลดลงเพราะอะไร"));
 
 // the language asked for
 assert.equal(languageInText("ทำรายงาน GSC ภาษาอังกฤษ"), "en");

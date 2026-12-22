@@ -230,7 +230,7 @@ export function MarsReportClient({ userId }: { userId: string }) {
     add(...ask, reply);
     await run(async (signal) => {
       try {
-        const r = await askAboutReport({ report: last.report, messages: turnsSince([...before, ...ask], last.index), model, signal, onText: (t) => patch("text", reply.id, (m) => ({ ...m, text: t })) });
+        const r = await askAboutReport({ report: last.report, messages: turnsSince([...before, ...ask], last.index), model, signal, onText: (t) => patch("text", reply.id, (m) => ({ ...m, text: t })), onSearch: (q) => patch("text", reply.id, (m) => ({ ...m, text: "", searching: q.site ? `${q.query} (${q.site})` : q.query })) });
         patch("text", reply.id, (m) => ({ ...m, text: r.text, state: "done", usage: r.usage, cut: r.cut, citations: r.citations }));
       } catch (e) {
         patch("text", reply.id, (m) => (isAbort(e) ? { ...m, state: "stopped" } : { ...m, state: "error", text: m.text ? `${m.text}\n\n${errorText(e)}` : errorText(e) }));
@@ -418,7 +418,7 @@ export function MarsReportClient({ userId }: { userId: string }) {
                   )}
                   {m.kind === "text" && (
                     <div className="mx-auto max-w-3xl">
-                      {m.state === "error" ? <p role="alert" className="whitespace-pre-line text-[15px] leading-7 text-red-700">{m.text}</p> : m.text ? <Answer text={m.text} /> : m.state === "streaming" ? <p className="animate-pulse text-[15px] text-gray-500 motion-reduce:animate-none">กำลังอ่านรายงาน</p> : null}
+                      {m.state === "error" ? <p role="alert" className="whitespace-pre-line text-[15px] leading-7 text-red-700">{m.text}</p> : m.text ? <Answer text={m.text} /> : m.state === "streaming" ? <p className="animate-pulse text-[15px] text-gray-500 motion-reduce:animate-none">{m.searching ? `กำลังค้นข้อมูลภายนอก: ${m.searching}` : "กำลังอ่านรายงาน"}</p> : null}
                       {m.state === "stopped" && <p className="mt-2 text-sm text-gray-500">หยุดแล้ว</p>}
                       {!!m.citations?.length && (
                         <div className="mt-4 text-sm">

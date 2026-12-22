@@ -78,7 +78,7 @@ export const asksWhy = (text: string) => QUESTION.test(text) && !/ทำไม.{
 
 export const isQuestion = (text: string) => QUESTION.test(text) || /[?？]|(?:ไหม|มั้ย|มั๊ย)/.test(text);
 
-const OUTSIDE = /ภายนอก|ข้างนอก|ในเน็ต|อินเทอร์เน็ต|อินเตอร์เน็ต|ค้นเว็บ|ค้นหาเพิ่ม|ค้นข้อมูล|หาข้อมูล|เสิร์ช|ข่าว|เทรนด์|(?<!การ)ตลาด|อุตสาหกรรม|คู่แข่งราย|อัลกอริทึม|algorithm|core update|benchmark|\b(?:web|internet|news|trends?|market|industry)\b/i;
+const OUTSIDE = /ภายนอก|ข้างนอก|นอกระบบ|แหล่ง(?:ข้อมูล)?นอก|source\s*นอก|ดึง.{0,20}(?:จากเว็บ|จากนอก)|ในเน็ต|อินเทอร์เน็ต|อินเตอร์เน็ต|ค้นเว็บ|ค้นหาเพิ่ม|ค้นข้อมูล|หาข้อมูล|เสิร์ช|ข่าว|เทรนด์|(?<!การ)ตลาด|อุตสาหกรรม|คู่แข่งราย|อัลกอริทึม|algorithm|core update|benchmark|\b(?:web|internet|news|trends?|market|industry)\b/i;
 /** The question needs information that is not in the report. */
 export const wantsOutside = (text: string) => OUTSIDE.test(text);
 

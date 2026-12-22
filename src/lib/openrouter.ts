@@ -391,7 +391,7 @@ export async function orChatStream(params: {
   timeoutMs?: number
   /** ค้นเว็บสดก่อนตอบ (ปลั๊กอินเดียวกับ orChat) — ไม่ส่ง = ไม่ค้น */
   webSearch?: boolean
-  webSearchOptions?: { maxResults?: number }
+  webSearchOptions?: { engine?: 'exa'; maxResults?: number; includeDomains?: string[] }
   onDelta: (text: string) => void
 }): Promise<{ text: string; usage: ORUsage; finishReason: string; citations: { url: string; title: string }[] }> {
   const body: Record<string, unknown> = {
@@ -405,7 +405,15 @@ export async function orChatStream(params: {
   if (typeof params.temperature === 'number') body.temperature = params.temperature
   if (params.reasoningEffort) body.reasoning = { effort: params.reasoningEffort }
 
-  if (params.webSearch) body.plugins = [{ id: 'web', max_results: params.webSearchOptions?.maxResults ?? 8 }]
+  if (params.webSearch) {
+    const o = params.webSearchOptions
+    body.plugins = [{
+      id: 'web',
+      ...(o?.engine ? { engine: o.engine } : {}),
+      max_results: o?.maxResults ?? 8,
+      ...(o?.includeDomains?.length ? { include_domains: o.includeDomains } : {}),
+    }]
+  }
 
   await acquireSlot()
   let res: Response

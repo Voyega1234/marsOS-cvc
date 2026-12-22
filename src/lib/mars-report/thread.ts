@@ -5,7 +5,10 @@ import type { ReportPlan, ReportTask, PreviousReport } from "./plan";
 import type { ChatTurn, MarsReport, ReportPeriod, SourceId, SourceTarget, UsageInfo } from "./types";
 
 export interface UserMsg { kind: "user"; id: string; text: string; sources: SourceId[] }
-export interface TextMsg { kind: "text"; id: string; text: string; state: "streaming" | "done" | "error" | "stopped"; usage?: UsageInfo; cut?: boolean; citations?: { url: string; title: string }[] }
+export interface TextMsg { kind: "text"; id: string; text: string; state: "streaming" | "done" | "error" | "stopped"; usage?: UsageInfo; cut?: boolean; citations?: { url: string; title: string }[];
+  /** what the AI is searching the web for, while the answer has not started */
+  searching?: string;
+}
 export interface ChooseMsg {
   kind: "choose";
   id: string;

@@ -4,6 +4,7 @@ import { listOrModels } from "@/lib/openrouter-models";
 import { logAIJob } from "@/lib/logAIJob";
 import { buildChatSystem, readAiInput } from "@/lib/mars-report/ai";
 import { resolveModel } from "@/lib/mars-report/models";
+import { lateSearchCall, searchGate, withSearch, type SearchCall } from "@/lib/mars-report/search";
 import { wantsOutside } from "@/lib/mars-report/skills";
 import { reportCtx } from "@/lib/mars-report/server";
 import type { ChatTurn, ReportAnalysis } from "@/lib/mars-report/types";
@@ -25,6 +26,7 @@ function readTurns(raw: unknown): ChatTurn[] {
 /**
  * POST { report: <same body as /analyze>, analysis, messages, model } → a question about a report that was already made.
  * Answers as NDJSON lines: {"d": text} ... then {"done": usage} or {"error": message}.
+ * {"search": {query, site}} comes before the text when the AI decided that the question needs the web.
  */
 export async function POST(req: NextRequest) {
   const auth = await reportCtx();
@@ -46,8 +48,11 @@ export async function POST(req: NextRequest) {
       inputSummary: `${input.subject} · ${input.period.label}`,
     });
 
-  // The web is searched only when the question asks for something outside the report: every search costs money
-  const web = wantsOutside(turns[turns.length - 1].content);
+  // The web costs money for every search. It is searched when the question asks for it, or when the AI, reading the
+  // report first, says that the answer is not in it (search.ts). Never more than once for one question.
+  const question = turns[turns.length - 1].content;
+  const asked = wantsOutside(question);
+  const maxTokens = Math.min(MAX_TOKENS, model.maxOutput ?? MAX_TOKENS);
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -60,24 +65,50 @@ export async function POST(req: NextRequest) {
           open = false; // the browser left; the answer is still read to the end so its cost is recorded
         }
       };
-      try {
+      // Both calls of one question are one line of AI cost
+      const spent: ORUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0 };
+      const add = (u?: ORUsage) => {
+        if (!u) return;
+        spent.inputTokens += u.inputTokens;
+        spent.outputTokens += u.outputTokens;
+        spent.totalTokens += u.totalTokens;
+        spent.costUsd += u.costUsd;
+      };
+      // One time limit for the whole question, under maxDuration
+      const deadline = Date.now() + 280_000;
+      const ask = async (search: SearchCall | null, onDelta: (d: string) => void) => {
         const res = await orChatStream({
           trace: "mars_report_chat",
           client: input.subject || undefined,
           model: model.id,
-          messages: [{ role: "system", content: buildChatSystem(input, analysis, web) }, ...turns],
-          maxTokens: Math.min(MAX_TOKENS, model.maxOutput ?? MAX_TOKENS),
+          messages: [{ role: "system", content: buildChatSystem(input, analysis, !!search || asked, !asked) }, ...(search ? withSearch(turns, search) : turns)],
+          maxTokens,
           reasoningEffort: model.effort,
-          timeoutMs: 280_000,
-          ...(web ? { webSearch: true, webSearchOptions: { maxResults: 6 } } : {}),
-          onDelta: (d) => send({ d }),
+          timeoutMs: Math.max(20_000, deadline - Date.now()),
+          ...(search?.site
+            ? { webSearch: true, webSearchOptions: { engine: "exa" as const, maxResults: 10, includeDomains: [search.site] } }
+            : search || asked ? { webSearch: true, webSearchOptions: { maxResults: 6 } } : {}),
+          onDelta,
         });
-        await log("SUCCESS", res.usage);
-        send({ done: { model: model.id, inputTokens: res.usage.inputTokens, outputTokens: res.usage.outputTokens, costUsd: res.usage.costUsd }, cut: res.finishReason === "length", citations: res.citations.slice(0, 8) });
+        add(res.usage);
+        return res;
+      };
+      try {
+        const gate = searchGate((d) => send({ d }), question);
+        let res = await ask(null, asked ? (d) => send({ d }) : gate.push);
+        // The call is one line by itself; a model that explains first still gets its search
+        const search = asked ? null : gate.end() ?? lateSearchCall(res.text, question);
+        if (search) {
+          send({ search });
+          res = await ask(search, (d) => send({ d }));
+        }
+        await log("SUCCESS", spent);
+        send({ done: { model: model.id, inputTokens: spent.inputTokens, outputTokens: spent.outputTokens, costUsd: spent.costUsd }, cut: res.finishReason === "length", citations: res.citations.slice(0, 10) });
       } catch (e) {
         const err = e as Error & { usage?: ORUsage };
         console.error("[mars-report] chat failed:", err);
-        await log("FAILED", err.usage, err.message);
+        add(err.usage);
+        await log("FAILED", spent, err.message);
         send({ error: "เรียก AI ไม่สำเร็จ ลองใหม่หรือเลือกโมเดลอื่น" });
       }
       if (open) controller.close();
