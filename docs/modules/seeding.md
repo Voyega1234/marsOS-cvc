@@ -10,14 +10,14 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 115 ไฟล์ (unit test 22 ไฟล์)
+รวม 123 ไฟล์ (unit test 24 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
 | `src/app/(app)/seeding` | 7 |
-| `src/app/api/seeding` | 20 |
-| `src/components/seeding` | 35 |
-| `src/lib/seeding` | 53 |
+| `src/app/api/seeding` | 21 |
+| `src/components/seeding` | 37 |
+| `src/lib/seeding` | 58 |
 
 ## หน้า
 
@@ -28,7 +28,7 @@
 ## API
 
 <details>
-<summary>20 route</summary>
+<summary>21 route</summary>
 
 | URL | Method | ไฟล์ |
 | --- | --- | --- |
@@ -38,6 +38,7 @@
 | `/api/seeding/posts/[postId]/image` | DELETE, POST, PUT | `src/app/api/seeding/posts/[postId]/image/route.ts` |
 | `/api/seeding/posts/[postId]/reply` | POST | `src/app/api/seeding/posts/[postId]/reply/route.ts` |
 | `/api/seeding/posts/[postId]` | GET | `src/app/api/seeding/posts/[postId]/route.ts` |
+| `/api/seeding/projects/[id]/alerts/promote` | POST | `src/app/api/seeding/projects/[id]/alerts/promote/route.ts` |
 | `/api/seeding/projects/[id]/alerts` | GET, POST | `src/app/api/seeding/projects/[id]/alerts/route.ts` |
 | `/api/seeding/projects/[id]/alerts/run` | POST | `src/app/api/seeding/projects/[id]/alerts/run/route.ts` |
 | `/api/seeding/projects/[id]/alerts/send` | POST | `src/app/api/seeding/projects/[id]/alerts/send/route.ts` |
@@ -125,22 +126,22 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 <details>
 <summary>Core: ฐานข้อมูล (`core-data`) — import 1 ไฟล์</summary>
 
-- `src/lib/prisma.ts` (ใช้ใน 9 ไฟล์)
+- `src/lib/prisma.ts` (ใช้ใน 10 ไฟล์)
 
 </details>
 
 <details>
 <summary>Core: โครงหน้าและ UI (`core-shell`) — import 9 ไฟล์</summary>
 
-- `src/components/ds/index.ts` (ใช้ใน 20 ไฟล์)
+- `src/components/ds/index.ts` (ใช้ใน 21 ไฟล์)
 - `src/components/layout/PageLoading.tsx` (ใช้ใน 3 ไฟล์)
-- `src/components/ui/button.tsx` (ใช้ใน 19 ไฟล์)
+- `src/components/ui/button.tsx` (ใช้ใน 21 ไฟล์)
 - `src/components/ui/dialog.tsx` (ใช้ใน 4 ไฟล์)
 - `src/components/ui/input.tsx` (ใช้ใน 5 ไฟล์)
 - `src/components/ui/sheet.tsx` (ใช้ใน 1 ไฟล์)
 - `src/components/ui/switch.tsx` (ใช้ใน 2 ไฟล์)
 - `src/components/ui/textarea.tsx` (ใช้ใน 4 ไฟล์)
-- `src/lib/utils.ts` (ใช้ใน 11 ไฟล์)
+- `src/lib/utils.ts` (ใช้ใน 12 ไฟล์)
 
 </details>
 
@@ -211,7 +212,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 
 ## ทดสอบ
 
-unit test 22 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
+unit test 24 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```bash
 npx tsx --test $(node scripts/modules/build.mjs --tests seeding)

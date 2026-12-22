@@ -450,7 +450,7 @@
     "website-monitor"
    ],
    "usedBy": [],
-   "filesPulledFromOtherModules": 229
+   "filesPulledFromOtherModules": 230
   },
   {
    "slug": "upload-article",
@@ -982,7 +982,7 @@
     "src/components/brand-radar",
     "src/lib/brand-radar"
    ],
-   "files": 141,
+   "files": 143,
    "tests": 25,
    "pages": [
     "/brand-radar"
@@ -1144,8 +1144,8 @@
     "src/components/seeding",
     "src/lib/seeding"
    ],
-   "files": 115,
-   "tests": 22,
+   "files": 123,
+   "tests": 24,
    "pages": [
     "/seeding/[id]/alerts",
     "/seeding/[id]",
@@ -1158,6 +1158,7 @@
     "/api/seeding/posts/[postId]/image",
     "/api/seeding/posts/[postId]/reply",
     "/api/seeding/posts/[postId]",
+    "/api/seeding/projects/[id]/alerts/promote",
     "/api/seeding/projects/[id]/alerts",
     "/api/seeding/projects/[id]/alerts/run",
     "/api/seeding/projects/[id]/alerts/send",
@@ -2916,8 +2917,8 @@
     "src/lib/coverOverlay*",
     "src/lib/cover-extras*"
    ],
-   "files": 11,
-   "tests": 3,
+   "files": 12,
+   "tests": 4,
    "pages": [],
    "api": [],
    "crons": [],
@@ -3594,6 +3595,7 @@
   "src/app/api/seeding/posts/[postId]/image/route.ts": "seeding",
   "src/app/api/seeding/posts/[postId]/reply/route.ts": "seeding",
   "src/app/api/seeding/posts/[postId]/route.ts": "seeding",
+  "src/app/api/seeding/projects/[id]/alerts/promote/route.ts": "seeding",
   "src/app/api/seeding/projects/[id]/alerts/route.ts": "seeding",
   "src/app/api/seeding/projects/[id]/alerts/run/route.ts": "seeding",
   "src/app/api/seeding/projects/[id]/alerts/send/route.ts": "seeding",
@@ -3895,6 +3897,7 @@
   "src/components/brand-radar/InsightSections.tsx": "brand-radar",
   "src/components/brand-radar/OpportunitiesTab.tsx": "brand-radar",
   "src/components/brand-radar/OverviewTab.tsx": "brand-radar",
+  "src/components/brand-radar/PlatformFilter.tsx": "brand-radar",
   "src/components/brand-radar/PlatformPicker.tsx": "brand-radar",
   "src/components/brand-radar/PromptDetail.tsx": "brand-radar",
   "src/components/brand-radar/PromptDialogs.tsx": "brand-radar",
@@ -3911,6 +3914,7 @@
   "src/components/brand-radar/ScorecardSection.tsx": "brand-radar",
   "src/components/brand-radar/SettingsTab.tsx": "brand-radar",
   "src/components/brand-radar/SiteReadinessSection.tsx": "brand-radar",
+  "src/components/brand-radar/SourceStatusCard.tsx": "brand-radar",
   "src/components/brand-radar/UntrackedBrandsSection.tsx": "brand-radar",
   "src/components/brand-radar/UrlMonitorTab.tsx": "brand-radar",
   "src/components/brand-radar/UsageDailyPanel.tsx": "brand-radar",
@@ -4127,6 +4131,8 @@
   "src/components/seeding/ProjectsClient.tsx": "seeding",
   "src/components/seeding/ReadCommentsBox.tsx": "seeding",
   "src/components/seeding/ReadCommentsDialog.tsx": "seeding",
+  "src/components/seeding/alerts/AlertCard.tsx": "seeding",
+  "src/components/seeding/alerts/AlertFeedGuide.tsx": "seeding",
   "src/components/seeding/alerts/AlertItemsPanel.tsx": "seeding",
   "src/components/seeding/alerts/AlertSettingsPanel.tsx": "seeding",
   "src/components/seeding/alerts/AlertTermsPanel.tsx": "seeding",
@@ -4949,6 +4955,7 @@
   "src/lib/mock-data/todos.ts": "other-pages",
   "src/lib/openrouter-models.test.ts": "core-ai",
   "src/lib/openrouter-models.ts": "core-ai",
+  "src/lib/openrouter.test.ts": "core-ai",
   "src/lib/openrouter.ts": "core-ai",
   "src/lib/orClient.ts": "core-ai",
   "src/lib/pdf-text-client.ts": "shared-misc",
@@ -4969,10 +4976,15 @@
   "src/lib/seeding/alerts/cron.ts": "seeding",
   "src/lib/seeding/alerts/digest.test.ts": "seeding",
   "src/lib/seeding/alerts/digest.ts": "seeding",
+  "src/lib/seeding/alerts/export.test.ts": "seeding",
+  "src/lib/seeding/alerts/export.ts": "seeding",
   "src/lib/seeding/alerts/feed.test.ts": "seeding",
   "src/lib/seeding/alerts/feed.ts": "seeding",
   "src/lib/seeding/alerts/items.test.ts": "seeding",
   "src/lib/seeding/alerts/items.ts": "seeding",
+  "src/lib/seeding/alerts/link.test.ts": "seeding",
+  "src/lib/seeding/alerts/link.ts": "seeding",
+  "src/lib/seeding/alerts/promote.ts": "seeding",
   "src/lib/seeding/alerts/query.test.ts": "seeding",
   "src/lib/seeding/alerts/query.ts": "seeding",
   "src/lib/seeding/alerts/runner.ts": "seeding",

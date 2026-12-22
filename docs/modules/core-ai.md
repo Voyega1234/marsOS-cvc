@@ -9,7 +9,7 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 11 ไฟล์ (unit test 3 ไฟล์)
+รวม 12 ไฟล์ (unit test 4 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
@@ -18,7 +18,7 @@
 | `src/lib/coverOverlay*` | 1 |
 | `src/lib/geminiImage*` | 1 |
 | `src/lib/logAIJob*` | 2 |
-| `src/lib/openrouter*` | 3 |
+| `src/lib/openrouter*` | 4 |
 | `src/lib/orClient*` | 1 |
 
 ## ต้องใช้อะไรบ้าง
@@ -213,7 +213,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (2):
 
 ## ทดสอบ
 
-unit test 3 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
+unit test 4 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```bash
 npx tsx --test $(node scripts/modules/build.mjs --tests core-ai)

@@ -6,10 +6,14 @@ import { prisma } from "@/lib/prisma";
 import { hasDfsCreds } from "@/lib/dfsClient";
 import { hasBotToken } from "@/lib/website-monitor/slack-channels";
 import { isChannelId } from "@/lib/website-monitor/slack";
+import { hasApify } from "../apify";
+import { failStalePostJobs } from "../comments";
 import { linksOf } from "../links";
+import { loadPostsByKeys, toProjectDTO } from "../projects";
 import type { SdCtx } from "../server";
 import { SdError } from "../util";
 import { fetchAlertFeed, isAlertFeedUrl } from "./feed";
+import { classifyAlertUrl } from "./link";
 import { buildQuery, cleanTerm, hostOfTerm, suggestTerms, termKeyOf } from "./query";
 import {
   ALERT_DEFAULT_SEND_HOUR,
@@ -120,6 +124,10 @@ export function toAlertItemDTO(r: AlertItemRow, alert: { term: string; kind: str
     brandHit: r.brandHit,
     names: Array.isArray(r.names) ? r.names.filter((n): n is string => typeof n === "string") : [],
     sent: r.sentAt !== null,
+    // The page fills these in; a Slack summary does not need them.
+    postId: null,
+    answerable: false,
+    canPromote: false,
   };
 }
 
@@ -177,13 +185,32 @@ export async function loadAlertsPage(orgId: string, projectId: string): Promise<
     slackReady = false;
   }
 
+  // Which found page is which Seeding post: both sides use the post key of Seeding.
+  const classOf = new Map(items.map((i) => [i.id, classifyAlertUrl(i.url)]));
+  const postKeys = Array.from(classOf.values()).flatMap((c) => (c ? [c.postKey] : []));
+  // A comment read or a reply that died must not keep the page polling.
+  if (postKeys.length) await failStalePostJobs(orgId, projectId);
+  const { posts, idByKey } = await loadPostsByKeys(orgId, project, postKeys);
+
   const canSearch = hasDfsCreds();
   const activeTerms = alerts.filter((a) => a.active).length;
   return {
     project: { id: project.id, name: project.name, brandName: project.brandName, archived: project.archived },
+    seeding: toProjectDTO(project),
     alerts: alerts.map((a) => toAlertDTO(a, countOf.get(a.id) ?? 0, now)),
     settings: settingsDto,
-    items: items.map((i) => toAlertItemDTO(i, byId.get(i.alertId))),
+    items: items.map((i) => {
+      const c = classOf.get(i.id) ?? null;
+      return {
+        ...toAlertItemDTO(i, byId.get(i.alertId)),
+        postId: c ? (idByKey.get(c.postKey) ?? null) : null,
+        answerable: c?.answerable ?? false,
+        canPromote: c !== null,
+      };
+    }),
+    posts,
+    apifyReady: hasApify(),
+    aiReady: !!process.env.OPENROUTER_API_KEY,
     itemTotal,
     suggestions: suggestTerms(
       {

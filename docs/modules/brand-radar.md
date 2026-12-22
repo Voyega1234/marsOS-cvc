@@ -14,13 +14,13 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 141 ไฟล์ (unit test 25 ไฟล์)
+รวม 143 ไฟล์ (unit test 25 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
 | `src/app/(app)/brand-radar` | 2 |
 | `src/app/api/brand-radar` | 37 |
-| `src/components/brand-radar` | 37 |
+| `src/components/brand-radar` | 39 |
 | `src/lib/brand-radar` | 65 |
 
 ## หน้า
@@ -156,9 +156,9 @@ Prisma model ที่โค้ดของ module นี้เรียก (21)
 <details>
 <summary>Core: โครงหน้าและ UI (`core-shell`) — import 13 ไฟล์</summary>
 
-- `src/components/ds/index.ts` (ใช้ใน 29 ไฟล์)
+- `src/components/ds/index.ts` (ใช้ใน 30 ไฟล์)
 - `src/components/layout/PageLoading.tsx` (ใช้ใน 1 ไฟล์)
-- `src/components/ui/button.tsx` (ใช้ใน 20 ไฟล์)
+- `src/components/ui/button.tsx` (ใช้ใน 21 ไฟล์)
 - `src/components/ui/dialog.tsx` (ใช้ใน 2 ไฟล์)
 - `src/components/ui/input.tsx` (ใช้ใน 1 ไฟล์)
 - `src/components/ui/popover.tsx` (ใช้ใน 1 ไฟล์)

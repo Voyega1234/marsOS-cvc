@@ -213,7 +213,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 229 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 230 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
@@ -221,7 +221,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 | [AI Cost](ai-cost.md) | 1 |
 | [Shared: เครื่องมือบทความ](article-engine.md) | 7 |
 | [Backlink Management](backlink-management.md) | 11 |
-| [Brand Radar](brand-radar.md) | 37 |
+| [Brand Radar](brand-radar.md) | 38 |
 | [Content Engine](content-engine.md) | 7 |
 | [Core: AI](core-ai.md) | 4 |
 | [Core: Login และสิทธิ์](core-auth.md) | 7 |

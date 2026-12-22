@@ -19,8 +19,8 @@
 | [PBN Backlinks](pbn-backlinks.md) | `/pbn-backlinks` | 32 | `upload-article` |
 | [Backlink Management](backlink-management.md) | `/backlink-management` | 146 | `upload-article` |
 | [Compliance Checker](compliance.md) | `/compliance` | 61 | `ai-cost`, `content-engine`, `upload-article` |
-| [Brand Radar](brand-radar.md) | `/brand-radar` | 141 | `ai-cost`, `backlink-management`, `pbn-backlinks`, `upload-article` |
-| [Seeding](seeding.md) | `/seeding` | 115 | `ai-cost`, `brand-radar`, `local-seo`, `website-builder`, `website-monitor` |
+| [Brand Radar](brand-radar.md) | `/brand-radar` | 143 | `ai-cost`, `backlink-management`, `pbn-backlinks`, `upload-article` |
+| [Seeding](seeding.md) | `/seeding` | 123 | `ai-cost`, `brand-radar`, `local-seo`, `website-builder`, `website-monitor` |
 | [LINE Tracking](line-tracking.md) | `/line-tracking` | 179 | ของกลางเท่านั้น |
 | [Keyword Research](keyword-research.md) | `/keyword-research` | 113 | `content-engine`, `seo-sme`, `upload-article` |
 | [Local SEO](local-seo.md) | `/local-seo` | 71 | `ai-cost`, `website-monitor` |
@@ -58,7 +58,7 @@
 | [Core: โครงหน้าและ UI](core-shell.md) | - | 86 | 25 module ใช้ |
 | [Core: Login และสิทธิ์](core-auth.md) | - | 22 | 25 module ใช้ |
 | [Core: ฐานข้อมูล](core-data.md) | - | 3 | 29 module ใช้ |
-| [Core: AI](core-ai.md) | - | 11 | 23 module ใช้ |
+| [Core: AI](core-ai.md) | - | 12 | 23 module ใช้ |
 | [Shared: เครื่องมือบทความ](article-engine.md) | - | 17 | 13 module ใช้ |
 | [Shared: ข้อมูล Google และ DataForSEO](seo-data.md) | - | 19 | 13 module ใช้ |
 | [Shared: ไฟล์ร่วมอื่น ๆ](shared-misc.md) | - | 4 | 8 module ใช้ |

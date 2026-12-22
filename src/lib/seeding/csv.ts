@@ -35,6 +35,10 @@ function quote(v: string): string {
 
 /** Where the status sits in a row, for the green rows of the Google Sheet copy. */
 export const STATUS_CELL = 12;
+/** Where the keywords sit in a row. */
+export const KEYWORD_CELL = 2;
+/** Where the note sits in a row. */
+export const NOTE_CELL = 13;
 
 /** Only a post the team chose (or already answered) may carry its reply, picture and our link out of the app. */
 export function isChosen(p: PostDTO): boolean {

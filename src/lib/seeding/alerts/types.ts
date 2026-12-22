@@ -8,6 +8,8 @@
  *     added and again only when a person presses "scan again" (owner's rule, 2026-12-22). A scan also reads the feed.
  */
 
+import type { PostDTO, ProjectDTO } from "../types";
+
 /** brand = a brand name, searched as an exact phrase. keyword = a search phrase. url = a domain, to find pages elsewhere that mention it. */
 export const ALERT_KINDS = ["brand", "keyword", "url"] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
@@ -90,6 +92,12 @@ export interface AlertItemDTO {
   names: string[];
   /** Already sent in a daily Slack summary. */
   sent: boolean;
+  /** The Seeding post of this page, when it was sent to Seeding (or the search found the same page). */
+  postId: string | null;
+  /** The page is one post with comments (a Pantip topic, a Facebook post, ...), so it can be answered. */
+  answerable: boolean;
+  /** False when the link names no real page (a hidden Google link), so it cannot become a Seeding post. */
+  canPromote: boolean;
 }
 
 export interface AlertSettingsDTO {
@@ -114,9 +122,17 @@ export interface AlertSuggestion {
 
 export interface AlertsPage {
   project: { id: string; name: string; brandName: string | null; archived: boolean };
+  /** The whole Seeding project (brand, competitors, our links): the comment and reply screens need it. */
+  seeding: ProjectDTO;
   alerts: AlertDTO[];
   settings: AlertSettingsDTO;
   items: AlertItemDTO[];
+  /** The Seeding posts that items of this page were sent to, found through AlertItemDTO.postId. */
+  posts: PostDTO[];
+  /** False when APIFY_TOKEN is not set: only Pantip comments can be read. */
+  apifyReady: boolean;
+  /** False when OPENROUTER_API_KEY is not set: no recommended replies. */
+  aiReady: boolean;
   /** Items of the project in total (the page shows the newest ALERT_ITEMS_ON_PAGE). */
   itemTotal: number;
   /** Terms taken from the project's own data that are not in the list yet. */
@@ -127,6 +143,19 @@ export interface AlertsPage {
   slackReady: boolean;
   /** The highest cost of scanning every active term once with the current settings, in USD. The scheduled round costs nothing. */
   scanMaxUsd: number;
+}
+
+/** What "send to Seeding" did. Sending is free: it only saves the page as a post of the project. */
+export interface AlertPromoteResult {
+  /** Posts that were created now. */
+  created: number;
+  /** Pages that were in Seeding already; those posts are left as they are. */
+  existing: number;
+  /** Items left out: not found, or a link that names no real page. */
+  skipped: number;
+  /** Which post each item is now. */
+  links: { itemId: string; postId: string }[];
+  posts: PostDTO[];
 }
 
 export interface AlertAddResult {

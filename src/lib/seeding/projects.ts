@@ -119,7 +119,7 @@ function textField(v: unknown, label: string, max: number, required: boolean): s
 
 // ─── mappers ─────────────────────────────────────────────────────────────────
 
-interface ProjectRow {
+export interface ProjectRow {
   id: string;
   name: string;
   brandName: string | null;
@@ -344,7 +344,7 @@ async function loadPosts(
   orgId: string,
   projectId: string,
   rules: ProjectRules,
-  only?: { id?: string; selected?: boolean; answerable?: boolean },
+  only?: { id?: string | { in: string[] }; selected?: boolean; answerable?: boolean },
   searches?: SearchLite[],
 ): Promise<PostDTO[]> {
   const list =
@@ -477,6 +477,28 @@ export async function loadPostDetail(orgId: string, postId: string): Promise<Pos
     })),
     reply: parseAdvice(row.reply),
   };
+}
+
+/**
+ * The posts of a project behind a list of post keys, and which key is which post. Google Alerts uses it to show the pages
+ * that were sent to Seeding. The caller has already loaded the project inside its organization.
+ */
+export async function loadPostsByKeys(
+  orgId: string,
+  project: ProjectRow,
+  postKeys: string[],
+): Promise<{ posts: PostDTO[]; idByKey: Map<string, string> }> {
+  const idByKey = new Map<string, string>();
+  const keys = Array.from(new Set(postKeys));
+  if (!keys.length) return { posts: [], idByKey };
+  const rows = await prisma.sdPost.findMany({
+    where: { organizationId: orgId, projectId: project.id, postKey: { in: keys }, NOT: GOTO_ROWS },
+    select: { id: true, postKey: true },
+  });
+  if (!rows.length) return { posts: [], idByKey };
+  for (const r of rows) idByKey.set(r.postKey, r.id);
+  const posts = await loadPosts(orgId, project.id, rulesOf(project), { id: { in: rows.map((r) => r.id) } });
+  return { posts, idByKey };
 }
 
 export async function loadPostsForExport(orgId: string, id: string, scope: string): Promise<PostDTO[]> {

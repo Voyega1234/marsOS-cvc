@@ -22,6 +22,7 @@ import {
   type AlertSuggestion,
 } from "@/lib/seeding/alerts/types";
 import { SD_API, ConfirmDialog, Field, api, errMsg, fmtDateTime, thb } from "../shared";
+import AlertFeedGuide from "./AlertFeedGuide";
 import { ALERT_KIND_TONE, parseTermLines } from "./alertUi";
 
 const KIND_HINT: Record<AlertKind, string> = {
@@ -168,6 +169,7 @@ export default function AlertTermsPanel({ projectId, page, running, onScan, onRe
   return (
     <Panel title={`คำที่ติดตาม (${alerts.length}/${MAX_ALERTS_PER_PROJECT})`}>
       <div className="grid grid-cols-1 gap-4">
+        <AlertFeedGuide defaultOpen={!alerts.some((a) => a.feedUrl)} />
         <div className="grid grid-cols-1 gap-3">
           <Field label="ประเภทของคำ" hint={KIND_HINT[kind]}>
             <Segmented<AlertKind>
@@ -185,10 +187,8 @@ export default function AlertTermsPanel({ projectId, page, running, onScan, onRe
             htmlFor="sd-alert-feed"
             hint={
               <>
-                รอบวันทำงานอ่านจากลิงก์นี้ คำที่ไม่มีลิงก์จะไม่ถูกเช็คอัตโนมัติ วิธีสร้าง: เปิด{" "}
-                <a href={ALERTS_SITE} target="_blank" rel="noopener noreferrer" className="text-brand-blue hover:underline">google.com/alerts</a>{" "}
-                พิมพ์คำ กด Show options เลือก Deliver to: RSS feed กด Create Alert แล้วคัดลอกลิงก์ของไอคอน RSS ที่ขึ้นต้นด้วย{" "}
-                <code className="[overflow-wrap:anywhere]">{ALERT_FEED_PREFIX}</code> มาวาง ใช้ได้เมื่อพิมพ์ 1 คำ หรือไม่พิมพ์คำเลย (จะใช้ชื่อจาก feed)
+                รอบวันทำงานอ่านจากลิงก์นี้ (ฟรี) คำที่ไม่มีลิงก์จะไม่ถูกเช็คอัตโนมัติ ดูวิธีสร้างลิงก์ทีละขั้นได้ที่กล่องด้านบน ลิงก์ต้องขึ้นต้นด้วย{" "}
+                <code className="[overflow-wrap:anywhere]">{ALERT_FEED_PREFIX}</code> ใช้ได้เมื่อพิมพ์ 1 คำ หรือไม่พิมพ์คำเลย (จะใช้ชื่อจาก feed)
                 ถ้าเพิ่มหลายคำ ใส่ลิงก์ทีหลังได้ที่แต่ละคำ
               </>
             }
@@ -324,7 +324,11 @@ export default function AlertTermsPanel({ projectId, page, running, onScan, onRe
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600">
                     <span>{a.lastCheckedAt ? `เช็คล่าสุด ${fmtDateTime(a.lastCheckedAt)}` : "ยังไม่เคยเช็ค"}</span>
                     <span>ใหม่ {a.lastNewCount} / ทั้งหมด {a.itemCount} รายการ</span>
-                    {a.costUsd > 0 ? <span>ค่าใช้จ่ายรวม {thb(a.costUsd)}</span> : null}
+                    {a.costUsd > 0 ? (
+                      <span title="ค่าค้น Google ผ่าน DataForSEO ตอนเพิ่มคำครั้งแรกและทุกครั้งที่กด Scan การอ่านลิงก์ RSS ทุกวันทำงานไม่มีค่าใช้จ่าย">
+                        ค่า Scan รวม {thb(a.costUsd)} (เฉพาะตอนเพิ่มคำและกด Scan · อ่าน RSS รายวันฟรี)
+                      </span>
+                    ) : null}
                     {!a.active ? <span className="text-gray-500">ปิดอยู่</span> : null}
                   </div>
                   {feedEdit?.id === a.id ? (

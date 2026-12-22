@@ -10,6 +10,7 @@ import AlertItemsPanel from "./AlertItemsPanel";
 import AlertSettingsPanel from "./AlertSettingsPanel";
 import AlertTermsPanel from "./AlertTermsPanel";
 import { SD_API, BackLink, ConfirmDialog, LoadError, LoadingBlock, api, errMsg, thb, useApiData } from "../shared";
+import { usePaidJobs } from "../usePaidJobs";
 
 const POLL_MS = 4000;
 /** Key in the running set for "check every term". */
@@ -26,9 +27,14 @@ export default function AlertsClient({ id }: { id: string }) {
   const [pollMs, setPollMs] = useState<number | undefined>(undefined);
   const { data, error, storageMissing, notFound, loading, reload } = useApiData<AlertsPage>(`${SD_API}/projects/${id}/alerts`, pollMs);
 
-  // Reload every 4 s only while the server says some term is being checked.
+  // Reading comments and writing replies for the pages that were sent to Seeding: the same paid jobs as the Seeding page.
+  const jobs = usePaidJobs({ projectId: id, onSettled: () => void reload() });
+
+  // Reload every 4 s only while the server says some term is being checked, or a job of a Seeding post is running.
   const anyChecking = data?.alerts.some((a) => a.checking) ?? false;
-  useEffect(() => setPollMs(anyChecking ? POLL_MS : undefined), [anyChecking]);
+  const anyJob = data?.posts.some((p) => p.commentStatus === "running" || p.replyStatus === "running" || p.imageStatus === "running") ?? false;
+  const polling = anyChecking || anyJob;
+  useEffect(() => setPollMs(polling ? POLL_MS : undefined), [polling]);
 
   const mounted = useRef(true);
   useEffect(() => {
@@ -144,7 +150,18 @@ export default function AlertsClient({ id }: { id: string }) {
               }}
               onChanged={() => void reload()}
             />
-            <AlertItemsPanel items={data.items} itemTotal={data.itemTotal} />
+            <AlertItemsPanel
+              projectId={id}
+              items={data.items}
+              itemTotal={data.itemTotal}
+              posts={data.posts}
+              project={data.seeding}
+              archived={data.project.archived}
+              apifyReady={data.apifyReady}
+              aiReady={data.aiReady}
+              jobs={jobs}
+              onChanged={() => void reload()}
+            />
           </div>
           <ConfirmDialog
             open={confirmOpen}
