@@ -217,6 +217,27 @@ async function main() {
     assert.deepEqual(gemView?.sources.map((x) => [x.domain, x.answers, x.rate]).sort(), [['rival.com', 1, 1], ['vendor.com', 1, 1]], 'per platform: websites that platform cited, rate over its own answers')
     ok('Cited / Found but not cited: citations table (status, sort, per platform), source status on the report, per-platform views')
 
+    // Prompt page, "Cited websites" table: one view for every platform, then one per platform that answered
+    const dF = (await q.buildPromptDetail(A, filters, p1.id, false))!
+    const views = dF.citedViews!
+    assert.deepEqual(views.map((v) => v.provider), [null, ...dF.byProvider.map((p) => p.provider)])
+    const allView = views[0]
+    assert.deepEqual(allView.rows.filter((r) => r.citations > 0).map((r) => r.domain), dF.citedDomains.map((r) => r.domain), 'cited rows keep the order of citedDomains')
+    assert.deepEqual(brief(allView.rows.filter((r) => r.citations === 0)), ['readonly.com:0:1'], 'a website that was only read gets a row of its own after the cited ones')
+    assert.equal(allView.rows[allView.rows.length - 1].domain, 'readonly.com')
+    const foundOfDomain = (v: typeof allView, domain: string) => v.rows.find((r) => r.domain === domain)?.foundOnly
+    assert.deepEqual([foundOfDomain(allView, 'vendor.com'), foundOfDomain(allView, 'rival.com'), foundOfDomain(allView, 'acme.com')], [1, 1, 0])
+    assert.deepEqual(allView.found, { withFound: 1, providers: ['openai'] })
+    const gptView = views.find((v) => v.provider === 'openai')!
+    assert.deepEqual(brief(gptView.rows).sort(), ['acme.com:1:0', 'readonly.com:0:1', 'rival.com:0:1', 'vendor.com:0:1'], 'one platform: cited by others but only read by this one = Found but not cited here')
+    assert.equal(gptView.rows.find((r) => r.domain === 'vendor.com')?.vendor?.price, 1500, 'a found-only row keeps the backlink flag')
+    const gemPrompt = views.find((v) => v.provider === 'gemini')!
+    assert.deepEqual([brief(gemPrompt.rows).sort(), gemPrompt.found], [['rival.com:1:0', 'vendor.com:1:0'], { withFound: 0, providers: [] }], 'one platform: only its own citations, no found data')
+    const dFv = (await q.buildPromptDetail(A, filters, p1.id, true))!
+    for (const v of dFv.citedViews!) assert.ok(v.rows.every((r) => r.vendor !== null || r.isOwnPbn), 'vendorOnly applies to every view')
+    assert.deepEqual(dFv.citedViews!.find((v) => v.provider === 'openai')!.rows.map((r) => r.domain), ['vendor.com'])
+    ok('prompt detail: Cited websites views per platform with Found but not cited')
+
     // prompt list, null rate last both ways
     for (const sort of ['mention_rate_asc', 'mention_rate_desc']) {
       const l = await q.buildPromptList(A, filters, { sort })

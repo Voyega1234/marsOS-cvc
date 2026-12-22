@@ -21,6 +21,7 @@ import { detectPromptLanguage } from "@/lib/brand-radar/language";
 import { ColumnHelp } from "./ColumnHelp";
 import type { ColumnHelpKey } from "./column-help";
 import { ProviderLogo } from "./ProviderLogo";
+import { RADAR_LOADING_CLASS } from "./PlatformDock";
 import { ANSWER_ZONE_LEGEND, api, clearRadarCache, domainHref, fmtNum, fmtPct, fmtZoneShare, postJson, providerShort, radarCacheGeneration, radarCacheGet, radarCacheSet } from "./shared";
 
 export const SELECT_CLS = "h-9 rounded-full border border-gray-200 bg-white px-3 text-xs";
@@ -67,7 +68,8 @@ export function useApiData<T>(url: string, refreshKey: number, swr = false) {
 
 /** Loading / error-with-retry box; returns null when there is nothing to show instead of the data */
 export function LoadState({ loading, error, onRetry, clientView }: { loading: boolean; error: string; onRetry: () => void; clientView?: boolean }) {
-  if (loading) return <EmptyState icon={<Loader2 className="h-5 w-5 animate-spin" />} title="กำลังโหลด..." />;
+  // the class has no style: it marks a section that is loading (see useHoldHeightWhileLoading)
+  if (loading) return <EmptyState className={RADAR_LOADING_CLASS} icon={<Loader2 className="h-5 w-5 animate-spin" />} title="กำลังโหลด..." />;
   if (error) {
     if (clientView) console.error("brand-radar load:", error);
     return (

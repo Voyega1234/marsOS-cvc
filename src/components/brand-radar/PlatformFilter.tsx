@@ -5,6 +5,7 @@
  * (PlatformPicker.tsx is a different thing: the Settings chooser of which platforms a brand scans.)
  * It only reports the choice; the caller owns the value (the report-wide platform filter).
  */
+import type { Ref } from "react";
 import { PROVIDER_KEYS, type ProviderKey } from "@/lib/brand-radar/types";
 import { ProviderLogo } from "./ProviderLogo";
 import { providerShort } from "./shared";
@@ -26,7 +27,7 @@ export function platformChoices(providers: readonly ProviderKey[] | null | undef
   return PROVIDER_KEYS.filter((k) => wanted.has(k));
 }
 
-export function PlatformFilter({ value, onChange, providers, label = "เลือก AI platform", className }: {
+export function PlatformFilter({ value, onChange, providers, label = "เลือก AI platform", className, orientation = "row", rootRef }: {
   value: PlatformChoice;
   onChange: (next: PlatformChoice) => void;
   /** platforms the brand scans; empty or missing = every platform */
@@ -34,11 +35,23 @@ export function PlatformFilter({ value, onChange, providers, label = "เลื�
   /** read by screen readers */
   label?: string;
   className?: string;
+  /** "column" stacks the buttons (the dock on the right edge); every button then has the same width */
+  orientation?: "row" | "column";
+  /** the group element, for a caller that watches whether the filter is in view */
+  rootRef?: Ref<HTMLDivElement>;
 }) {
   const list = platformChoices(providers, value);
+  const column = orientation === "column";
+  const size = column ? "w-10 px-0" : "";
   return (
-    <div role="group" aria-label={label} className={`flex max-w-full items-center gap-1 overflow-x-auto ${className ?? ""}`}>
-      <button type="button" aria-pressed={value === "all"} onClick={() => onChange("all")} className={`${BTN} px-3 ${value === "all" ? ON : OFF}`}>
+    <div
+      ref={rootRef}
+      role="group"
+      aria-label={label}
+      aria-orientation={column ? "vertical" : undefined}
+      className={`flex items-center gap-1 ${column ? "flex-col overflow-y-auto" : "max-w-full overflow-x-auto"} ${className ?? ""}`}
+    >
+      <button type="button" aria-pressed={value === "all"} onClick={() => onChange("all")} className={`${BTN} ${column ? `${size} text-[11px]` : "px-3"} ${value === "all" ? ON : OFF}`}>
         ทุก AI
       </button>
       {list.map((k) => {
@@ -53,7 +66,7 @@ export function PlatformFilter({ value, onChange, providers, label = "เลื�
             title={on ? `${name} (กดอีกครั้งเพื่อดูทุก AI)` : name}
             // pressing the chosen platform again goes back to every platform
             onClick={() => onChange(on ? "all" : k)}
-            className={`${BTN} ${on ? ON : OFF}`}
+            className={`${BTN} ${size} ${on ? ON : OFF}`}
           >
             <ProviderLogo provider={k} size={18} title={name} />
           </button>

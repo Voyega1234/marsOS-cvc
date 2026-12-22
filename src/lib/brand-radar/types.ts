@@ -996,9 +996,25 @@ export interface PromptDetailDTO {
   byProvider: Array<{ provider: ProviderKey; label: string; responses: number; brandMentions: number; mentionRate: number | null; brandRecommended: number; ownedCited: number }>
   /** one point per run, oldest first */
   trend: Array<{ runId: string; date: string; responses: number; brandMentionRate: number | null; topCompetitorRate: number | null }>
+  /** websites the answers cite (no Found but not cited figures); kept as it was for callers that only want cited websites */
   citedDomains: CitedDomainRow[]
+  /**
+   * The "Cited websites" table: the first view is every platform inside the report filters, then one view per platform
+   * that answered, in the fixed platform order. Each view is counted again from that platform's answers only.
+   */
+  citedViews?: PromptCitedView[]
   /** newest first, capped */
   history: ResponseDTO[]
+}
+
+/** One platform's (or every platform's) rows for the Prompt page "Cited websites" table */
+export interface PromptCitedView {
+  /** null = every platform */
+  provider: ProviderKey | null
+  /** cited websites first with `foundOnly` filled in, then websites that were only found (0 citations) */
+  rows: CitedDomainRow[]
+  /** answers in this view that carry found pages, and the platforms they came from */
+  found: { withFound: number; providers: ProviderKey[] }
 }
 
 // ── Runs ─────────────────────────────────────────────────────────────────────

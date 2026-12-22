@@ -8,7 +8,7 @@ import { prisma } from '@/lib/prisma'
 import { PBN_PREFS_MARK, readPbnSites } from '@/lib/upload-article/pbn'
 import {
   citationGapDomains, citedDomains, competitorByTopic, competitorDomains, competitorTrend, computeKpis,
-  byIntent, byProvider, entityShares, headToHead, promptEntityTrend, promptStatsMap,
+  byIntent, byProvider, entityShares, filterDataset, headToHead, promptEntityTrend, promptStatsMap,
   topicProviderHeat, citedPages, diffPeriods, mentionSplit, promptRunChanges, promptRunChangeDetails, scanProgress,
   type CitationRow, type Dataset, type MentionRow, type PromptLite, type RespRow, type RunLite,
 } from './metrics'
@@ -36,7 +36,7 @@ import {
   type AnswerFeedDTO, type AnswerFeedItem, type AnswerKind, type AnswerKindCounts, type AnswerMentionFilter, CITATION_SORTS, CITATION_STATUSES, type CitationComparison, type CitationOwner, type CitationsDTO, type CitationSort, type CitationStatus, type CitationView, type CitedDomainRow, type CollectionMethod, type CompetitorDTO,
   type CompetitorInsightsDTO, type Confidence, type JourneyStage, type OpportunityDTO, type OpportunityListRes,
   type OpportunityStatus, type OpportunityType, type OtherEntity, type OverviewDTO, type Priority, type ProfileDTO, type ProjectOptDTO,
-  type PromptDTO, type PromptDetailDTO, type PromptIntent, type PromptListDTO, type PromptRowDTO, type PromptSource,
+  type PromptCitedView, type PromptDTO, type PromptDetailDTO, type PromptIntent, type PromptListDTO, type PromptRowDTO, type PromptSource,
   type PromptStats, type PromptStatus, type ProviderKey, type RadarFilters, type ResponseDTO, type ResponseViewerDTO, type RunDTO, type RunStatus,
   type Schedule, type TaskStatus,
 } from './types'
@@ -872,6 +872,39 @@ export async function buildPromptDetail(ctx: RadarCtx, filters: RadarFilters, pr
   let cited = applyFlags(citedDomains(ds), flags)
   if (vendorOnly && !ctx.clientView) cited = cited.filter((d) => d.vendor !== null || d.isOwnPbn)
 
+  // The "Cited websites" table of the Prompt page: every platform first, then one view per platform that answered, so the
+  // table can switch platform without another request. Same rules as the Citations tab: a cited website gains its
+  // Found but not cited number, a website that was only found gets a row of its own with 0 citations after the cited ones.
+  const [stored, ownerOf] = await Promise.all([
+    ds.responses.length > 0 ? loadDatasetInsights(base, ds) : Promise.resolve<StoredInsights>({ available: true, rows: [] }),
+    foundOwnerResolver(base, ds, !!ctx.clientView),
+  ])
+  const foundOf = foundSourcesByAnswer(stored)
+  const citedView = (sub: Dataset, provider: ProviderKey | null): PromptCitedView => {
+    const found = foundOnlyDomains(sub, foundOf)
+    const foundBy = new Map(found.rows.map((f) => [f.domain, f]))
+    const citedRows = applyFlags(citedDomains(sub), flags).map((r): CitedDomainRow => ({ ...r, foundOnly: foundBy.get(r.domain)?.answers ?? 0 }))
+    const citedSet = new Set(citedRows.map((r) => r.domain))
+    const foundOnlyRows = applyFlags(found.rows.filter((f) => !citedSet.has(f.domain)).map((f): CitedDomainRow => {
+      const o = ownerOf(f.domain, f.ownerType)
+      return {
+        domain: f.domain, ownerType: o.ownerType, competitorId: o.competitorId, competitorName: o.competitorName,
+        citations: 0, responses: 0, prompts: 0, urls: f.urls, providers: [], lastSeenAt: f.lastSeenAt,
+        vendor: null, isOwnPbn: false, foundOnly: f.answers,
+      }
+    }), flags)
+    const rows = [...citedRows, ...foundOnlyRows]
+    return {
+      provider,
+      rows: vendorOnly && !ctx.clientView ? rows.filter((d) => d.vendor !== null || d.isOwnPbn) : rows,
+      found: { withFound: found.withFound, providers: found.providers },
+    }
+  }
+  const citedViews: PromptCitedView[] = [
+    citedView(ds, null),
+    ...byProv.map((p) => citedView(filterDataset(ds, (r) => r.provider === p.provider), p.provider)),
+  ]
+
   const history = await toResponseDTOs(base, hist, flags, !!ctx.clientView, new Set(ds.competitors.map((c) => c.id)))
 
   return {
@@ -881,6 +914,7 @@ export async function buildPromptDetail(ctx: RadarCtx, filters: RadarFilters, pr
     byProvider: byProv,
     trend: promptEntityTrend(ds, runs),
     citedDomains: cited,
+    citedViews,
     history,
   }
 }

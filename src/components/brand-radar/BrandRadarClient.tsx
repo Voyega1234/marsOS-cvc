@@ -19,6 +19,7 @@ import { PlatformChooser } from "./PlatformPicker";
 import { BrandList } from "./BrandList";
 import BrandNameSuggestions from "./BrandNameSuggestions";
 import FilterBar from "./FilterBar";
+import { useHoldHeightWhileLoading } from "./PlatformDock";
 import RunPanel from "./RunPanel";
 import OverviewTab from "./OverviewTab";
 import AnswersTab from "./AnswersTab";
@@ -288,6 +289,9 @@ export default function BrandRadarClient({ userRole, initialProjects }: { userRo
     if (patch.provider !== undefined) setProvider(patch.provider);
   }, [setFrom, setTo, setCountry, setLanguage, setProvider]);
 
+  // the report keeps its height while it reloads for another AI platform (see PlatformDock)
+  const hold = useHoldHeightWhileLoading(filters.provider);
+
   const options = useMemo(
     // only brands that have Brand Radar set up (a saved profile); the open one stays so the picker can show its name
     () => projects.filter((p) => p.hasProfile || p.id === activeProjectId).map((p) => ({
@@ -459,7 +463,7 @@ export default function BrandRadarClient({ userRole, initialProjects }: { userRo
         />
       )}
 
-      {onSettings ? null : <FilterBar filters={filters} onChange={onFilterChange} onRefresh={() => setRefreshKey((k) => k + 1)} providers={profile?.providers} />}
+      {onSettings ? null : <FilterBar filters={filters} onChange={onFilterChange} onRefresh={() => setRefreshKey((k) => k + 1)} providers={profile?.providers} busy={hold.busy} />}
 
       {clientView && profileLoaded && !profile && (
         <div className="mb-4 rounded-2xl border border-gray-200 bg-white/70 p-3 text-sm text-gray-600">ยังไม่มีข้อมูลรายงานสำหรับแบรนด์นี้</div>
@@ -479,6 +483,8 @@ export default function BrandRadarClient({ userRole, initialProjects }: { userRo
         </div>
       )}
 
+      {/* this area keeps its height while the report reloads for another AI platform, so the reader stays where they are */}
+      <div ref={hold.ref}>
       {activeTab === "overview" && <OverviewTab {...tabProps} brands={projects.map((p) => ({ id: p.id, name: p.clientName || p.name, logo: p.logo, favicon: p.favicon }))} onSwitchBrand={(id) => setProjectId(id)} />}
       {activeTab === "responses" && <AnswersTab {...tabProps} />}
       {!clientView && activeTab === "prompts" && <PromptsTab {...tabProps} />}
@@ -496,6 +502,7 @@ export default function BrandRadarClient({ userRole, initialProjects }: { userRo
         </section>
       )}
       {!clientView && activeTab === "settings" && <SettingsTab {...tabProps} onDeleted={onDeleted} />}
+      </div>
       {clientView ? null : newDialog}
     </div>
   );

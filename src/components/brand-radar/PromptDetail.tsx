@@ -7,8 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AreaChart, BarChart, Chip, EmptyState, KpiTile, Panel } from "@/components/ds";
 import {
-  PROMPT_INTENT_LABEL, PROMPT_SOURCE_LABEL, type PromptDetailDTO, type RadarFilters, type ResponseDTO,
+  PROMPT_INTENT_LABEL, PROMPT_SOURCE_LABEL, type PromptCitedView, type PromptDetailDTO, type RadarFilters, type ResponseDTO,
 } from "@/lib/brand-radar/types";
+import { PlatformFilter, type PlatformChoice } from "./PlatformFilter";
 import { ProviderLogo } from "./ProviderLogo";
 import { fmtDateTime, fmtNum, fmtPct, fmtRange, isSmallSample, methodLabel, providerShort, radarQuery } from "./shared";
 import { CitedDomainsTable, EntityTable, LoadState, exportCitedCsv, useApiData } from "./PromptDialogs";
@@ -89,6 +90,8 @@ export default function PromptDetail({ projectId, filters, promptId, refreshKey,
   const url = `/api/brand-radar/prompts/${encodeURIComponent(promptId)}/detail?${radarQuery(projectId, filters)}`;
   const { data, loading, error, reload } = useApiData<PromptDetailDTO>(url, refreshKey, true);
   const [buyableOnly, setBuyableOnly] = useState(false);
+  // AI platform of the "Cited websites" table only; the rest of the page follows the report-wide filter
+  const [citedPlatform, setCitedPlatform] = useState<PlatformChoice>("all");
   const [viewing, setViewing] = useState<ViewerTarget | null>(null);
   // the prompt is not in this brand (deleted, or an old link from another brand): back to the list
   const notFound = error === "Prompt not found";
@@ -117,10 +120,24 @@ export default function PromptDetail({ projectId, filters, promptId, refreshKey,
 
   const { prompt } = data;
   const brand = data.entities.find((e) => e.entityType === "brand");
-  const domains = buyableOnly && !clientView ? data.citedDomains.filter((d) => d.vendor) : data.citedDomains;
+  // "Cited websites" table: every platform first, one view per platform that answered. A response from before the views
+  // existed (cached) falls back to the cited list without Found but not cited.
+  const citedViews: PromptCitedView[] = data.citedViews ?? [];
+  const citedPlatforms = citedViews.flatMap((v) => (v.provider ? [v.provider] : []));
+  const citedView = citedViews.find((v) => v.provider === citedPlatform) ?? citedViews[0] ?? null;
+  // the platform kept in state may have no answers under the report filters in use: the table then shows every platform
+  const citedPick: PlatformChoice = citedView?.provider ?? "all";
+  const citedRows = citedView ? citedView.rows : data.citedDomains;
+  const citedFound = citedView?.found;
+  const domains = buyableOnly && !clientView ? citedRows.filter((d) => d.vendor) : citedRows;
+  const citedNote = !citedFound ? ""
+    : citedFound.withFound > 0
+      ? `Found but not cited = AI เปิดอ่านเว็บนี้แต่ไม่ได้อ้างอิง ตัวเลขมาจาก ${citedFound.providers.map(providerShort).join(", ")} ${fmtNum(citedFound.withFound)} คำตอบ`
+      : "Found but not cited = AI เปิดอ่านเว็บนี้แต่ไม่ได้อ้างอิง มุมมองนี้ยังไม่มีคำตอบที่บอกว่า AI อ่านหน้าไหนบ้าง คอลัมน์จึงว่าง";
 
   function exportDomains() {
-    exportCitedCsv(`brand-radar-cited-websites-${promptId}.csv`, data!.citedDomains.filter((d) => d.ownerType !== "own"), clientView);
+    const suffix = citedPick === "all" ? "" : `-${citedPick}`;
+    exportCitedCsv(`brand-radar-cited-websites-${promptId}${suffix}.csv`, citedRows.filter((d) => d.ownerType !== "own"), clientView, !!citedFound);
   }
 
   return (
@@ -233,25 +250,35 @@ export default function PromptDetail({ projectId, filters, promptId, refreshKey,
 
           <Panel
             title="Cited websites"
-            subtitle="เว็บไซต์ที่ AI ใส่ลิงก์อ้างอิงเมื่อตอบ Prompt นี้ — เว็บจะอยู่ในตารางนี้ก็ต่อเมื่อคำตอบของ AI มีลิงก์ไปหาเว็บนั้นจริง ๆ"
+            subtitle={citedFound
+              ? "เว็บไซต์ที่ AI ใส่ลิงก์อ้างอิงเมื่อตอบ Prompt นี้ ต่อด้วยเว็บที่ AI เปิดอ่านแต่ยังไม่ได้อ้างอิง (Citations เป็น 0)"
+              : "เว็บไซต์ที่ AI ใส่ลิงก์อ้างอิงเมื่อตอบ Prompt นี้ — เว็บจะอยู่ในตารางนี้ก็ต่อเมื่อคำตอบของ AI มีลิงก์ไปหาเว็บนั้นจริง ๆ"}
             actions={
               <>
+                {citedPlatforms.length >= 2 ? (
+                  <PlatformFilter value={citedPick} onChange={setCitedPlatform} providers={citedPlatforms} label="เลือก AI platform ของตาราง Cited websites" />
+                ) : null}
                 {clientView ? null : (
                   <label className="flex items-center gap-1.5 text-xs">
                     <input type="checkbox" checked={buyableOnly} onChange={(e) => setBuyableOnly(e.target.checked)} />
                     เฉพาะเว็บที่ซื้อ backlink ได้
                   </label>
                 )}
-                <Button size="sm" variant="outline" onClick={exportDomains} disabled={data.citedDomains.length === 0}>
+                <Button size="sm" variant="outline" onClick={exportDomains} disabled={citedRows.length === 0}>
                   <Download className="mr-1.5 h-3.5 w-3.5" /> Export CSV
                 </Button>
               </>
             }
             padded={false}
           >
+            {/* one line of the same height whichever platform is chosen, so the table does not move when the platform changes */}
+            {citedNote ? <p className="truncate border-b border-gray-100 px-4 py-2 text-xs text-gray-600 md:px-5" title={citedNote}>{citedNote}</p> : null}
             {domains.length === 0 ? (
-              <EmptyState title={buyableOnly && !clientView ? "ไม่มีเว็บในคลัง Backlink ที่ถูกอ้างอิง" : "ยังไม่มีเว็บที่ถูกอ้างอิง"} description={buyableOnly ? "ปิดตัวกรองเพื่อดูเว็บทั้งหมด" : undefined} />
-            ) : <CitedDomainsTable rows={domains} clientView={clientView} />}
+              <EmptyState
+                title={buyableOnly && !clientView ? "ไม่มีเว็บในคลัง Backlink ในมุมมองนี้" : citedPick === "all" ? "ยังไม่มีเว็บที่ถูกอ้างอิง" : `ยังไม่มีเว็บที่ ${providerShort(citedPick)} อ้างอิง`}
+                description={buyableOnly && !clientView ? "ปิดตัวกรองเพื่อดูเว็บทั้งหมด" : undefined}
+              />
+            ) : <CitedDomainsTable rows={domains} clientView={clientView} found={citedFound ? { available: citedFound.withFound > 0 } : undefined} />}
           </Panel>
         </>
       )}

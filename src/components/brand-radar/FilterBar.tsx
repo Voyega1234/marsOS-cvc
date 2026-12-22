@@ -1,11 +1,13 @@
 "use client";
 
+import { useRef } from "react";
 import { RefreshCw, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { COUNTRIES, LANGUAGES, PROVIDER_KEYS, type ProviderKey, type RadarFilters } from "@/lib/brand-radar/types";
 import { fmtDate, providerShort } from "./shared";
 import { PlatformFilter } from "./PlatformFilter";
+import { PlatformDock } from "./PlatformDock";
 
 const fieldCls = "h-9 w-full rounded-xl border border-input bg-white/90 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 const labelCls = "mb-1 block text-xs font-medium text-gray-500";
@@ -41,14 +43,18 @@ const DEFAULT_DAYS = 90;
  * Report filters. The page keeps one slim line (the range in use, the AI platform picker, the filters that are on, refresh);
  * every other control lives in a panel that drops down from the "ตัวกรอง" button on the right.
  * The AI platform picker is always in view: every platform first, one press narrows the whole report to one platform.
+ * When this line is scrolled out of view the same picker shows as a vertical dock on the right edge (PlatformDock).
  */
-export default function FilterBar({ filters, onChange, onRefresh, providers }: {
+export default function FilterBar({ filters, onChange, onRefresh, providers, busy }: {
   filters: RadarFilters;
   onChange: (patch: Partial<RadarFilters>) => void;
   onRefresh: () => void;
   /** platforms the selected brand scans (the picker offers these); missing = every platform */
   providers?: readonly ProviderKey[] | null;
+  /** the report is reloading after an AI platform change (shown on the dock) */
+  busy?: boolean;
 }) {
+  const platformRow = useRef<HTMLDivElement>(null);
   const ranges = [
     { label: "วันนี้", range: daysAgo(1) },
     { label: "7 วัน", range: daysAgo(7) },
@@ -91,7 +97,9 @@ export default function FilterBar({ filters, onChange, onRefresh, providers }: {
         onChange={(provider) => onChange({ provider })}
         providers={providers}
         label="เลือก AI platform ของทั้งรายงาน"
+        rootRef={platformRow}
       />
+      <PlatformDock anchorRef={platformRow} value={filters.provider} onChange={(provider) => onChange({ provider })} providers={providers} busy={busy} />
       {chips.map((c) => (
         <span key={c.key} className="inline-flex items-center gap-1 rounded-full bg-brand-mist px-2.5 py-1 text-xs text-brand-navy">
           {c.text}
