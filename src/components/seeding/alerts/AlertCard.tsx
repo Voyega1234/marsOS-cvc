@@ -6,15 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ds";
 import { cn } from "@/lib/utils";
 import { ALERT_KIND_LABEL, ALERT_SOURCE_LABEL, type AlertItemDTO } from "@/lib/seeding/alerts/types";
-import { PLATFORMS, PLATFORM_LABEL, canReadComments, type Platform, type PostDTO } from "@/lib/seeding/types";
+import { alertPlatform, type AlertPriority } from "@/lib/seeding/alerts/view";
+import { PLATFORM_LABEL, canReadComments, type Platform, type PostDTO } from "@/lib/seeding/types";
 import { isSafeHttpUrl, replyText, youtubeThumb } from "../filters";
 import { PLATFORM_BG } from "../platformStyle";
 import { SD_API, fmtDate } from "../shared";
 import { ALERT_KIND_TONE } from "./alertUi";
-
-function platformOf(v: string): Platform {
-  return (PLATFORMS as readonly string[]).includes(v) ? (v as Platform) : "web";
-}
 
 function Running({ children }: { children: React.ReactNode }) {
   return (
@@ -50,9 +47,11 @@ function CardImage({ item, post, platform }: { item: AlertItemDTO; post: PostDTO
  * `post` is the Seeding post of the same page when the page was sent to Seeding; reading comments and asking for a
  * reply work on that post, so a page that is not in Seeding yet is sent there first (free) by the panel.
  */
-export default function AlertCard({ item, post, ticked, onTick, locked, aiReady, busyComments, busyReply, promoting, onPromote, onReadComments, onViewComments, onReply, onOpenDetail }: {
+export default function AlertCard({ item, post, priority, ticked, onTick, locked, aiReady, busyComments, busyReply, promoting, onPromote, onReadComments, onViewComments, onReply, onOpenDetail }: {
   item: AlertItemDTO;
   post: PostDTO | undefined;
+  /** How much the page deserves a look first, and why. */
+  priority: AlertPriority;
   ticked: boolean;
   onTick: (on: boolean) => void;
   /** The project is archived: nothing can be sent, read or written. */
@@ -68,7 +67,7 @@ export default function AlertCard({ item, post, ticked, onTick, locked, aiReady,
   onReply: () => void;
   onOpenDetail: () => void;
 }) {
-  const platform = platformOf(item.platform);
+  const platform = alertPlatform(item.platform);
   const safe = isSafeHttpUrl(item.url);
   const canRead = item.answerable && canReadComments(platform);
   const readingComments = busyComments || post?.commentStatus === "running";
@@ -105,6 +104,7 @@ export default function AlertCard({ item, post, ticked, onTick, locked, aiReady,
         {item.snippet ? <p className="line-clamp-3 break-words text-xs text-gray-600">{item.snippet}</p> : null}
 
         <div className="flex flex-wrap items-center gap-1">
+          <Chip tone="muted" title={priority.reasons.length > 0 ? priority.reasons.join(" · ") : "ยังไม่มีเหตุให้ดูก่อน"}>แนะนำ {priority.score}</Chip>
           <Chip tone={ALERT_KIND_TONE[item.kind]}>{ALERT_KIND_LABEL[item.kind]}</Chip>
           {item.brandHit ? <Chip tone="ok">เอ่ยถึงแบรนด์</Chip> : null}
           {inSeeding ? <Chip tone="info">อยู่ใน Seeding แล้ว</Chip> : null}

@@ -1144,8 +1144,8 @@
     "src/components/seeding",
     "src/lib/seeding"
    ],
-   "files": 123,
-   "tests": 24,
+   "files": 126,
+   "tests": 25,
    "pages": [
     "/seeding/[id]/alerts",
     "/seeding/[id]",
@@ -4134,6 +4134,7 @@
   "src/components/seeding/alerts/AlertCard.tsx": "seeding",
   "src/components/seeding/alerts/AlertFeedGuide.tsx": "seeding",
   "src/components/seeding/alerts/AlertItemsPanel.tsx": "seeding",
+  "src/components/seeding/alerts/AlertRow.tsx": "seeding",
   "src/components/seeding/alerts/AlertSettingsPanel.tsx": "seeding",
   "src/components/seeding/alerts/AlertTermsPanel.tsx": "seeding",
   "src/components/seeding/alerts/AlertsClient.tsx": "seeding",
@@ -4993,6 +4994,8 @@
   "src/lib/seeding/alerts/sources.ts": "seeding",
   "src/lib/seeding/alerts/store.ts": "seeding",
   "src/lib/seeding/alerts/types.ts": "seeding",
+  "src/lib/seeding/alerts/view.test.ts": "seeding",
+  "src/lib/seeding/alerts/view.ts": "seeding",
   "src/lib/seeding/apify.ts": "seeding",
   "src/lib/seeding/classify.test.ts": "seeding",
   "src/lib/seeding/classify.ts": "seeding",

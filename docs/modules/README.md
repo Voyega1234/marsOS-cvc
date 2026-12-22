@@ -20,7 +20,7 @@
 | [Backlink Management](backlink-management.md) | `/backlink-management` | 146 | `upload-article` |
 | [Compliance Checker](compliance.md) | `/compliance` | 61 | `ai-cost`, `content-engine`, `upload-article` |
 | [Brand Radar](brand-radar.md) | `/brand-radar` | 143 | `ai-cost`, `backlink-management`, `pbn-backlinks`, `upload-article` |
-| [Seeding](seeding.md) | `/seeding` | 123 | `ai-cost`, `brand-radar`, `local-seo`, `website-builder`, `website-monitor` |
+| [Seeding](seeding.md) | `/seeding` | 126 | `ai-cost`, `brand-radar`, `local-seo`, `website-builder`, `website-monitor` |
 | [LINE Tracking](line-tracking.md) | `/line-tracking` | 179 | ของกลางเท่านั้น |
 | [Keyword Research](keyword-research.md) | `/keyword-research` | 113 | `content-engine`, `seo-sme`, `upload-article` |
 | [Local SEO](local-seo.md) | `/local-seo` | 71 | `ai-cost`, `website-monitor` |

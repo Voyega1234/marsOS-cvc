@@ -10,14 +10,14 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 123 ไฟล์ (unit test 24 ไฟล์)
+รวม 126 ไฟล์ (unit test 25 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
 | `src/app/(app)/seeding` | 7 |
 | `src/app/api/seeding` | 21 |
-| `src/components/seeding` | 37 |
-| `src/lib/seeding` | 58 |
+| `src/components/seeding` | 38 |
+| `src/lib/seeding` | 60 |
 
 ## หน้า
 
@@ -133,15 +133,15 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 <details>
 <summary>Core: โครงหน้าและ UI (`core-shell`) — import 9 ไฟล์</summary>
 
-- `src/components/ds/index.ts` (ใช้ใน 21 ไฟล์)
+- `src/components/ds/index.ts` (ใช้ใน 22 ไฟล์)
 - `src/components/layout/PageLoading.tsx` (ใช้ใน 3 ไฟล์)
-- `src/components/ui/button.tsx` (ใช้ใน 21 ไฟล์)
+- `src/components/ui/button.tsx` (ใช้ใน 22 ไฟล์)
 - `src/components/ui/dialog.tsx` (ใช้ใน 4 ไฟล์)
 - `src/components/ui/input.tsx` (ใช้ใน 5 ไฟล์)
 - `src/components/ui/sheet.tsx` (ใช้ใน 1 ไฟล์)
 - `src/components/ui/switch.tsx` (ใช้ใน 2 ไฟล์)
 - `src/components/ui/textarea.tsx` (ใช้ใน 4 ไฟล์)
-- `src/lib/utils.ts` (ใช้ใน 12 ไฟล์)
+- `src/lib/utils.ts` (ใช้ใน 14 ไฟล์)
 
 </details>
 
@@ -212,7 +212,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 
 ## ทดสอบ
 
-unit test 24 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
+unit test 25 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```bash
 npx tsx --test $(node scripts/modules/build.mjs --tests seeding)

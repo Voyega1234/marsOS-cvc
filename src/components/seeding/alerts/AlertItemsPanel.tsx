@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ClipboardCopy, Download, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { EmptyState, Panel, Segmented } from "@/components/ds";
+import { Chip, EmptyState, Panel, Segmented } from "@/components/ds";
+import { cn } from "@/lib/utils";
 import { alertExportRows } from "@/lib/seeding/alerts/export";
 import {
   ALERT_KINDS,
@@ -15,20 +16,42 @@ import {
   type AlertPromoteResult,
   type AlertSource,
 } from "@/lib/seeding/alerts/types";
+import {
+  ALERT_SORTS,
+  ALERT_SORT_LABEL,
+  alertPlatformCounts,
+  alertPriority,
+  matchesPlatforms,
+  sortAlertItems,
+  type AlertSort,
+} from "@/lib/seeding/alerts/view";
 import { STATUS_CELL, rowsToCsv } from "@/lib/seeding/csv";
 import { rowsToHtmlTable, rowsToTsv } from "@/lib/seeding/sheet";
-import { WORK_STATUS_LABEL, canReadComments, type PostDTO, type ProjectDTO } from "@/lib/seeding/types";
+import { PLATFORMS, PLATFORM_LABEL, WORK_STATUS_LABEL, canReadComments, type Platform, type PostDTO, type ProjectDTO } from "@/lib/seeding/types";
 import AiJobDialog from "../AiJobDialog";
 import CommentsViewer from "../CommentsViewer";
+import HScroll from "../HScroll";
 import PostDetailDialog from "../PostDetailDialog";
 import ReadCommentsDialog from "../ReadCommentsDialog";
 import { SD_API, api, errMsg, fmtDate } from "../shared";
 import type { PaidJobs } from "../usePaidJobs";
 import AlertCard from "./AlertCard";
+import AlertRow, { ALERT_COLUMNS } from "./AlertRow";
 
 type KindFilter = "all" | AlertKind;
 type SourceFilter = "all" | AlertSource;
 type SeedingFilter = "all" | "in" | "out";
+type Layout = "card" | "table";
+
+const LAYOUT_OPTIONS: { value: Layout; label: string }[] = [
+  { value: "card", label: "Card" },
+  { value: "table", label: "ตาราง" },
+];
+
+const SORT_OPTIONS = ALERT_SORTS.map((s) => ({ value: s, label: ALERT_SORT_LABEL[s] }));
+
+/** Where the browser keeps the chosen layout, so the page opens the same way next time. */
+const LAYOUT_KEY = "mars.seeding.alerts.layout";
 
 const SOURCE_OPTIONS: { value: SourceFilter; label: string }[] = [
   { value: "all", label: "ทั้งหมด" },
@@ -43,7 +66,7 @@ const SEEDING_OPTIONS: { value: SeedingFilter; label: string }[] = [
   { value: "in", label: "อยู่ใน Seeding แล้ว" },
 ];
 
-/** Cards drawn at once. The page can hold a few hundred; the rest is one click away. */
+/** Cards or rows drawn at once. The page can hold a few hundred; the rest is one click away. */
 const PAGE = 60;
 
 function isToday(iso: string): boolean {
@@ -75,7 +98,29 @@ export default function AlertItemsPanel({ projectId, items, itemTotal, posts, pr
   const [onlyBrand, setOnlyBrand] = useState(false);
   const [onlyToday, setOnlyToday] = useState(false);
   const [q, setQ] = useState("");
+  // Platforms to show. Empty = every platform.
+  const [platforms, setPlatforms] = useState<ReadonlySet<Platform>>(new Set());
+  const [sort, setSort] = useState<AlertSort>("newest");
+  const [layout, setLayout] = useState<Layout>("card");
   const [limit, setLimit] = useState(PAGE);
+
+  // Read after the first draw: the server does not know what this browser chose.
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(LAYOUT_KEY) === "table") setLayout("table");
+    } catch {
+      // Storage is blocked: the page just opens as cards.
+    }
+  }, []);
+
+  function chooseLayout(next: Layout) {
+    setLayout(next);
+    try {
+      window.localStorage.setItem(LAYOUT_KEY, next);
+    } catch {
+      // Storage is blocked: the choice lasts until the page is closed.
+    }
+  }
 
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   // Item ids being sent to Seeding now.
@@ -104,26 +149,48 @@ export default function AlertItemsPanel({ projectId, items, itemTotal, posts, pr
   );
   const postOf = (i: AlertItemDTO): PostDTO | undefined => (i.postId ? postsById.get(i.postId) : undefined);
 
-  // Newest first, then cut into one group per day of first sight.
+  // Filtered, put in the chosen order, then (by date only) cut into one group per day of first sight.
   const view = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const shown = linked
+    const post = (i: AlertItemDTO) => (i.postId ? postsById.get(i.postId) : undefined);
+    // Everything but the platform choice, so each platform chip can say how many it holds.
+    const beforePlatform = linked
       .filter((i) => (kind === "all" || i.kind === kind) && (source === "all" || i.source === source))
-      .filter((i) => seeding === "all" || (seeding === "in") === !!(i.postId && postsById.has(i.postId)))
+      .filter((i) => seeding === "all" || (seeding === "in") === !!post(i))
       .filter((i) => !onlyBrand || i.brandHit)
       .filter((i) => !onlyToday || isToday(i.firstSeenAt))
-      .filter((i) => !needle || `${i.title} ${i.domain} ${i.term}`.toLowerCase().includes(needle))
-      .sort((a, b) => new Date(b.firstSeenAt).getTime() - new Date(a.firstSeenAt).getTime());
+      .filter((i) => !needle || `${i.title} ${i.domain} ${i.term}`.toLowerCase().includes(needle));
+    const counts = alertPlatformCounts(beforePlatform);
+    const shown = sortAlertItems(beforePlatform.filter((i) => matchesPlatforms(i, platforms)), sort, post);
     const drawn = shown.slice(0, limit);
-    const groups: { day: string; items: AlertItemDTO[] }[] = [];
-    for (const i of drawn) {
-      const day = fmtDate(i.firstSeenAt);
-      const last = groups[groups.length - 1];
-      if (last && last.day === day) last.items.push(i);
-      else groups.push({ day, items: [i] });
+    const groups: { day: string | null; items: AlertItemDTO[] }[] = [];
+    if (sort === "recommended") {
+      if (drawn.length > 0) groups.push({ day: null, items: drawn });
+    } else {
+      for (const i of drawn) {
+        const day = fmtDate(i.firstSeenAt);
+        const last = groups[groups.length - 1];
+        if (last && last.day === day) last.items.push(i);
+        else groups.push({ day, items: [i] });
+      }
     }
-    return { shown, drawn, groups };
-  }, [linked, postsById, kind, source, seeding, onlyBrand, onlyToday, q, limit]);
+    return { shown, drawn, groups, counts, total: beforePlatform.length };
+  }, [linked, postsById, kind, source, seeding, onlyBrand, onlyToday, q, platforms, sort, limit]);
+
+  // Platforms that hold something now, and the ones chosen even when the other filters left them empty.
+  const platformChips = PLATFORMS.filter((pl) => (view.counts.get(pl) ?? 0) > 0 || platforms.has(pl));
+  const socialOnly = PLATFORMS.filter((pl) => pl !== "web" && (view.counts.get(pl) ?? 0) > 0);
+  const hasWeb = (view.counts.get("web") ?? 0) > 0;
+  const socialActive = socialOnly.length > 0 && platforms.size === socialOnly.length && socialOnly.every((pl) => platforms.has(pl));
+
+  function togglePlatform(pl: Platform) {
+    setPlatforms((cur) => {
+      const next = new Set(cur);
+      if (next.has(pl)) next.delete(pl);
+      else next.add(pl);
+      return next;
+    });
+  }
 
   const tickedItems = useMemo(() => linked.filter((i) => ticked.has(i.id)), [linked, ticked]);
   const allTicked = view.drawn.length > 0 && view.drawn.every((i) => ticked.has(i.id));
@@ -276,6 +343,22 @@ export default function AlertItemsPanel({ projectId, items, itemTotal, posts, pr
               <Segmented<SourceFilter> ariaLabel="กรองตามแหล่ง" size="sm" value={source} onChange={setSource} options={SOURCE_OPTIONS} />
               <Segmented<SeedingFilter> ariaLabel="กรองตามการส่งเข้า Seeding" size="sm" value={seeding} onChange={setSeeding} options={SEEDING_OPTIONS} />
             </div>
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="กรองตามแพลตฟอร์ม">
+              <Chip active={platforms.size === 0} tone={platforms.size === 0 ? "info" : "muted"} onClick={() => setPlatforms(new Set())}>
+                ทุกแพลตฟอร์ม {view.total}
+              </Chip>
+              {hasWeb && socialOnly.length > 0 ? (
+                <Chip active={socialActive} tone={socialActive ? "info" : "muted"} onClick={() => setPlatforms(socialActive ? new Set() : new Set(socialOnly))}>
+                  ไม่เอาเว็บไซต์ทั่วไป
+                </Chip>
+              ) : null}
+              {platformChips.map((pl) => (
+                <Chip key={pl} active={platforms.has(pl)} tone={platforms.has(pl) ? "info" : "muted"} onClick={() => togglePlatform(pl)}>
+                  {PLATFORM_LABEL[pl]} {view.counts.get(pl) ?? 0}
+                </Chip>
+              ))}
+              <span className="text-xs text-gray-500">เลือกได้หลายแพลตฟอร์ม</span>
+            </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <label className="flex items-center gap-1.5 text-xs text-gray-600">
                 <input type="checkbox" className="h-4 w-4" checked={onlyBrand} onChange={(e) => setOnlyBrand(e.target.checked)} />
@@ -287,6 +370,21 @@ export default function AlertItemsPanel({ projectId, items, itemTotal, posts, pr
               </label>
             </div>
             <Input value={q} placeholder="ค้นหาจากหัวข้อ โดเมน หรือคำที่ติดตาม" aria-label="ค้นหารายการ" onChange={(e) => setQ(e.target.value)} />
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-gray-600">แสดงแบบ</span>
+                <Segmented<Layout> ariaLabel="รูปแบบการแสดง" size="sm" value={layout} onChange={chooseLayout} options={LAYOUT_OPTIONS} />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-gray-600">เรียง</span>
+                <Segmented<AlertSort> ariaLabel="เรียงลำดับ" size="sm" value={sort} onChange={setSort} options={SORT_OPTIONS} />
+              </div>
+              {sort === "recommended" ? (
+                <p className="basis-full text-xs text-gray-500">
+                  คะแนนแนะนำ 0–100 คิดจากข้อมูลที่มีอยู่แล้ว ไม่มีค่าใช้จ่าย: ตอบ comment ได้ 40 · เอ่ยถึงแบรนด์ 25 · มีชื่อคู่แข่ง 15 · คะแนน Seeding ของโพสต์ สูงสุด 20 คะแนนเท่ากันเรียงใหม่ไปเก่า
+                </p>
+              ) : null}
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1.5 text-xs text-gray-600">
                 <input type="checkbox" className="h-4 w-4" checked={allTicked} disabled={view.drawn.length === 0} onChange={tickAllDrawn} />
@@ -337,35 +435,76 @@ export default function AlertItemsPanel({ projectId, items, itemTotal, posts, pr
             <EmptyState title="ไม่มีรายการที่ตรงกับตัวกรอง" description="ลองเปลี่ยนหรือล้างตัวกรอง" />
           ) : (
             <>
-              {view.groups.map((g) => (
-                <section key={g.day} className="grid grid-cols-1 gap-2">
-                  <h3 className="text-xs font-semibold text-gray-500">{g.day} ({g.items.length})</h3>
-                  <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                    {g.items.map((i) => {
-                      const post = postOf(i);
-                      return (
-                        <AlertCard
-                          key={i.id}
-                          item={i}
-                          post={post}
-                          ticked={ticked.has(i.id)}
-                          onTick={(on) => tick(i.id, on)}
-                          locked={archived}
-                          aiReady={aiReady}
-                          busyComments={post ? jobs.busyComments.has(post.id) : false}
-                          busyReply={post ? jobs.busyReplies.has(post.id) : false}
-                          promoting={promoting.has(i.id)}
-                          onPromote={() => void sendToSeeding([i])}
-                          onReadComments={() => void openJob("comments", [i])}
-                          onViewComments={() => { if (post) setCommentsId(post.id); }}
-                          onReply={() => void openJob("reply", [i])}
-                          onOpenDetail={() => { if (post) setDetailId(post.id); }}
-                        />
-                      );
-                    })}
-                  </ul>
-                </section>
-              ))}
+              {layout === "table" ? (
+                <HScroll label="ตาราง Content ที่เจอ" className="max-h-[75vh] rounded-xl border border-gray-200">
+                  <table className="w-full min-w-[112rem] table-fixed text-left">
+                    <thead className="sticky top-0 z-10 bg-white">
+                      <tr className="text-xs text-gray-500">
+                        <th className="w-10 px-2 py-2">
+                          <input type="checkbox" aria-label="ติ๊กทั้งหมดที่เห็น" className="h-4 w-4" checked={allTicked} onChange={tickAllDrawn} />
+                        </th>
+                        {ALERT_COLUMNS.map((c) => <th key={c.label} className={cn("px-2 py-2 font-medium", c.width, c.align)}>{c.label}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {view.drawn.map((i) => {
+                        const post = postOf(i);
+                        return (
+                          <AlertRow
+                            key={i.id}
+                            item={i}
+                            post={post}
+                            priority={alertPriority(i, post)}
+                            ticked={ticked.has(i.id)}
+                            onTick={(on) => tick(i.id, on)}
+                            locked={archived}
+                            aiReady={aiReady}
+                            busyComments={post ? jobs.busyComments.has(post.id) : false}
+                            busyReply={post ? jobs.busyReplies.has(post.id) : false}
+                            promoting={promoting.has(i.id)}
+                            onPromote={() => void sendToSeeding([i])}
+                            onReadComments={() => void openJob("comments", [i])}
+                            onViewComments={() => { if (post) setCommentsId(post.id); }}
+                            onReply={() => void openJob("reply", [i])}
+                            onOpenDetail={() => { if (post) setDetailId(post.id); }}
+                          />
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </HScroll>
+              ) : (
+                view.groups.map((g) => (
+                  <section key={g.day ?? "all"} className="grid grid-cols-1 gap-2">
+                    {g.day ? <h3 className="text-xs font-semibold text-gray-500">{g.day} ({g.items.length})</h3> : null}
+                    <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                      {g.items.map((i) => {
+                        const post = postOf(i);
+                        return (
+                          <AlertCard
+                            key={i.id}
+                            item={i}
+                            post={post}
+                            priority={alertPriority(i, post)}
+                            ticked={ticked.has(i.id)}
+                            onTick={(on) => tick(i.id, on)}
+                            locked={archived}
+                            aiReady={aiReady}
+                            busyComments={post ? jobs.busyComments.has(post.id) : false}
+                            busyReply={post ? jobs.busyReplies.has(post.id) : false}
+                            promoting={promoting.has(i.id)}
+                            onPromote={() => void sendToSeeding([i])}
+                            onReadComments={() => void openJob("comments", [i])}
+                            onViewComments={() => { if (post) setCommentsId(post.id); }}
+                            onReply={() => void openJob("reply", [i])}
+                            onOpenDetail={() => { if (post) setDetailId(post.id); }}
+                          />
+                        );
+                      })}
+                    </ul>
+                  </section>
+                ))
+              )}
               {view.drawn.length < view.shown.length ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
                   <span>แสดง {view.drawn.length} จาก {view.shown.length} รายการ</span>
