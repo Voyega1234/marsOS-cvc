@@ -7,7 +7,7 @@
  */
 import { KEYWORD_CELL, exportRows, guardCell } from "../csv";
 import { PLATFORMS, type Platform, type PostDTO } from "../types";
-import { alertNote } from "./link";
+import { alertNote } from "./note";
 import type { AlertItemDTO } from "./types";
 
 function platformOf(v: string): Platform {

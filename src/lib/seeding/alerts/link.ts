@@ -7,10 +7,12 @@
 import { classifyUrl, commentHintOf, isGoogleGoto, type Classified } from "../classify";
 import { SdError } from "../util";
 import { ALERT_ITEMS_ON_PAGE } from "./types";
+import { alertNote, cut } from "./note";
+
+export { alertNote };
 
 const MAX_TITLE = 500;
 const MAX_DESCRIPTION = 2000;
-const MAX_NOTE_TERM = 120;
 
 /** Null when the link names no real page: not http(s), or a Google redirect that was never resolved. */
 export function classifyAlertUrl(url: string): Classified | null {
@@ -29,17 +31,6 @@ export interface AlertPostData {
   domain: string;
   commentHint: number | null;
   note: string;
-}
-
-function cut(v: string, max: number): string {
-  const chars = Array.from(v);
-  return chars.length > max ? chars.slice(0, max).join("") : v;
-}
-
-/** The note a post gets when it comes from Google Alerts, so the team sees in Seeding where it is from. */
-export function alertNote(term: string): string {
-  const t = cut(term.trim(), MAX_NOTE_TERM);
-  return t ? `จาก Google Alerts (คำ: ${t})` : "จาก Google Alerts";
 }
 
 /** The row to save in Seeding for one found page. Null when the page cannot be a post. */

@@ -1,12 +1,13 @@
 "use client";
 
 import type { ReactNode } from "react";
-import {
-  Bar, BarChart as RBarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis,
-} from "recharts";
+import dynamic from "next/dynamic";
 import { BarChart, DonutChart, Panel, chartColor } from "@/components/ds";
 import { TTFB_BANDS, type AuditSummary, type StatusCounts } from "@/lib/website-monitor/links/audit-types";
 import { fmtNum } from "./audit-shared";
+
+// recharts is loaded only when this chart is drawn; the box keeps its height meanwhile.
+const DepthBarChart = dynamic(() => import("./DepthBarChart"), { ssr: false });
 
 const STATUS_SERIES: { key: keyof StatusCounts; label: string; color: string }[] = [
   { key: "ok", label: "2XX ปกติ", color: chartColor(0) },
@@ -32,23 +33,7 @@ function DepthChart({ depth }: { depth: AuditSummary["depth"] }) {
   if (data.length === 0) return <p className="py-6 text-center text-sm text-gray-500">ยังไม่มีข้อมูล</p>;
   return (
     <div role="img" aria-label="HTTP status code แยกตามความลึกของลิงก์" className="h-[260px] w-full min-w-0">
-      <ResponsiveContainer width="100%" height="100%">
-        <RBarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 5" vertical={false} />
-          <XAxis dataKey="name" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} stroke="var(--chart-grid)" interval={0} />
-          <YAxis tick={{ fill: "var(--chart-axis)", fontSize: 11 }} stroke="var(--chart-grid)" allowDecimals={false} width={44} />
-          <Tooltip
-            cursor={{ fill: "var(--chart-track)" }}
-            contentStyle={{ background: "var(--chart-surface)", border: "1px solid var(--chart-grid)", borderRadius: 12, fontSize: 12, color: "var(--chart-ink)" }}
-            labelStyle={{ color: "var(--chart-ink)", fontWeight: 600 }}
-            labelFormatter={(l) => `ความลึก ${String(l)}`}
-          />
-          <Legend wrapperStyle={{ fontSize: 11, color: "var(--chart-axis)" }} />
-          {STATUS_SERIES.map((s) => (
-            <Bar key={s.key} dataKey={s.key} name={s.label} stackId="status" fill={s.color} />
-          ))}
-        </RBarChart>
-      </ResponsiveContainer>
+      <DepthBarChart data={data} series={STATUS_SERIES} />
     </div>
   );
 }

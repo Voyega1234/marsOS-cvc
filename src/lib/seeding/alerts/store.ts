@@ -155,13 +155,14 @@ async function loadProject(orgId: string, projectId: string) {
 export async function loadAlertsPage(orgId: string, projectId: string): Promise<AlertsPage> {
   const project = await loadProject(orgId, projectId);
   const base = { organizationId: orgId, projectId };
-  const [alerts, counts, settings, items, itemTotal, searches] = await Promise.all([
+  const [alerts, counts, settings, items, itemTotal, searches, slackReady] = await Promise.all([
     prisma.sdAlert.findMany({ where: base, orderBy: { createdAt: "asc" } }),
     prisma.sdAlertItem.groupBy({ by: ["alertId"], where: base, _count: { _all: true } }),
     prisma.sdAlertSetting.findUnique({ where: { projectId } }),
     prisma.sdAlertItem.findMany({ where: base, orderBy: { firstSeenAt: "desc" }, take: ALERT_ITEMS_ON_PAGE }),
     prisma.sdAlertItem.count({ where: base }),
     prisma.sdSearch.findMany({ where: base, orderBy: { createdAt: "desc" }, select: { keyword: true }, take: MAX_KEYWORD_ROWS }),
+    hasBotToken(orgId).catch(() => false),
   ]);
   const now = new Date();
   const countOf = new Map(counts.map((c) => [c.alertId, c._count._all]));
@@ -176,13 +177,6 @@ export async function loadAlertsPage(orgId: string, projectId: string): Promise<
     if (!k || seenKeywords.has(key)) continue;
     seenKeywords.add(key);
     keywords.push(k);
-  }
-
-  let slackReady = false;
-  try {
-    slackReady = await hasBotToken(orgId);
-  } catch {
-    slackReady = false;
   }
 
   // Which found page is which Seeding post: both sides use the post key of Seeding.

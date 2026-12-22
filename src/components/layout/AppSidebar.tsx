@@ -59,7 +59,6 @@ import DashboardNavigation from "./nav-main";
 import SidebarClients from "./SidebarClients";
 import { NotificationsPopover } from "./nav-notifications";
 import { TeamSwitcher } from "./team-switcher";
-import { CommandMenu } from "./CommandMenu";
 import { useState, useEffect } from "react";
 import { usePathname } from "next/navigation";
 
@@ -262,7 +261,6 @@ function SidebarInner() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (window.innerWidth >= 768 && window.innerWidth < 1024) setOpen(false); }, []);
   const { data: session } = useSession();
-  const [cmdOpen, setCmdOpen] = useState(false);
 
   const orgName  = "MarsOS";
   const orgPlan  = "Pro";
@@ -299,7 +297,6 @@ function SidebarInner() {
 
   return (
     <>
-      <CommandMenu open={cmdOpen} onOpenChange={setCmdOpen} />
       <Sidebar variant="floating" collapsible="icon">
         <SidebarHeader
           className={cn(

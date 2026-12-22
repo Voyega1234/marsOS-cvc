@@ -76,6 +76,22 @@ export interface FetchState<T> {
   reload: () => Promise<void>;
 }
 
+/** GET requests on their way, by url. Only requests still running are kept: an answer is never reused once it has arrived. */
+const inFlight = new Map<string, Promise<unknown>>();
+
+function trackedGet<T>(url: string): Promise<T> {
+  const p = api<T>(url);
+  inFlight.set(url, p);
+  const done = () => { if (inFlight.get(url) === p) inFlight.delete(url); };
+  p.then(done, done);
+  return p;
+}
+
+function sharedGet<T>(url: string): Promise<T> {
+  const running = inFlight.get(url) as Promise<T> | undefined;
+  return running ?? trackedGet<T>(url);
+}
+
 /**
  * Fetches a JSON url. Reloads when the url changes, and every refreshMs while the tab is visible.
  * Pass null to skip fetching.
@@ -88,11 +104,11 @@ export function useApiData<T>(url: string | null, refreshMs?: number): FetchStat
   const [loading, setLoading] = useState(url !== null);
   const seq = useRef(0);
 
-  const reload = useCallback(async () => {
+  const load = useCallback(async (shareInFlight: boolean) => {
     if (url === null) return;
     const mine = ++seq.current;
     try {
-      const d = await api<T>(url);
+      const d = await (shareInFlight ? sharedGet<T>(url) : trackedGet<T>(url));
       if (mine !== seq.current) return;
       setData(d);
       setError(null);
@@ -109,11 +125,14 @@ export function useApiData<T>(url: string | null, refreshMs?: number): FetchStat
     }
   }, [url]);
 
+  const reload = useCallback(() => load(false), [load]);
+
   useEffect(() => {
     if (url === null) { setLoading(false); return; }
     setLoading(true);
-    void reload();
-  }, [url, reload]);
+    // A first load joins a request for the same url that is already on its way (two cards of one page asking at once).
+    void load(true);
+  }, [url, load]);
 
   useEffect(() => {
     if (!refreshMs || url === null) return;

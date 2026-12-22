@@ -373,6 +373,14 @@ export default async function ChatInsightsPage({
   // One chat opened from a quote in the report. Anything that is not shaped like a LINE user id is ignored.
   const chatId = isChatId(sp.chat) ? sp.chat : null;
 
+  // The page's reads are keyed by the project id of the url, so they start together with the project lookup.
+  // A missing project still answers 404 first: the other reads are awaited only after that check.
+  const pageData = Promise.all([
+    loadChatDataForPage(projectId, range),
+    getSavedChatInsights(projectId),
+    acceptsUnverifiedLineEvents(projectId),
+  ]);
+  pageData.catch(() => {});
   const project = await prisma.ltProject.findUnique({
     where: { id: projectId },
     select: { name: true, currency: true, timezone: true },
@@ -421,11 +429,7 @@ export default async function ChatInsightsPage({
     </div>
   );
 
-  const [{ conversations, people, stats, capped, fromDay, toDay }, saved, unverifiedAccepted] = await Promise.all([
-    loadChatDataForPage(projectId, range),
-    getSavedChatInsights(projectId),
-    acceptsUnverifiedLineEvents(projectId),
-  ]);
+  const [{ conversations, people, stats, capped, fromDay, toDay }, saved, unverifiedAccepted] = await pageData;
   const outcome = Object.fromEntries(stats.byOutcome.map((o) => [o.outcome, o])) as Record<
     ChatOutcome,
     (typeof stats.byOutcome)[number]
