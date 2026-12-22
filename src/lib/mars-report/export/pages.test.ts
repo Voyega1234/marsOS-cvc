@@ -43,4 +43,11 @@ for (const m of Array.from(withCards.matchAll(/<img alt="" src="data:[^"]*" styl
   assert.ok(x >= 0 && y >= 0 && x + w <= 1112.5 && y + h <= 653.5 && w > 300, m[0]);
 }
 
+// The MarsOS logo: once on every page, top-right; left out when it could not be read, and only ever a picture inside the file
+const LOGO = "data:image/png;base64,AAAA";
+const logoed = pagesMarkup(fixtureReport("th"), {}, LOGO);
+assert.equal(logoed.split(`src="${LOGO}"`).length - 1, pages(logoed));
+assert.ok(!thai.includes(LOGO) && !thai.includes("data-logo"));
+assert.ok(!pagesMarkup(fixtureReport("th"), {}, "https://example.com/logo-x.png").includes("logo-x.png"));
+
 console.log("mars-report pages: ok");

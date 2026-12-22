@@ -41,9 +41,19 @@ export function tabName(name: string, used: Set<string>): string {
 const width = (s: string) => s.replace(/[ัิ-ฺ็-๎]/g, "").length;
 const lines = (s: string, chars: number) => s.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(width(l) / chars)), 0);
 
-function reportTab(wb: Workbook, ws: Worksheet, r: MarsReport, shots: Shots) {
+/** The MarsOS logo, px. It has a row of its own at the top, so it covers no text. */
+const LOGO_PX = 40;
+
+function reportTab(wb: Workbook, ws: Worksheet, r: MarsReport, shots: Shots, logo?: string | null) {
   ws.columns = WIDTHS.map((w) => ({ width: w }));
   let y = 1;
+  if (logo) {
+    ws.getRow(1).height = LOGO_PX * 0.75 + 8; // points
+    // top-right: the right edge of column D, less the logo (a column is about 7 px a character)
+    const lastCol = WIDTHS[WIDTHS.length - 1] * 7 + 5;
+    ws.addImage(wb.addImage({ base64: logo, extension: "png" }), { tl: { col: WIDTHS.length - 1 + (lastCol - LOGO_PX) / lastCol, row: 0.1 }, ext: { width: LOGO_PX, height: LOGO_PX }, editAs: "oneCell" });
+    y = 2;
+  }
   const put = (t: string, o: { size?: number; bold?: boolean; color?: string } = {}) => {
     const size = o.size ?? 11;
     ws.mergeCells(y, 1, y, 4);
@@ -118,13 +128,14 @@ function reportTab(wb: Workbook, ws: Worksheet, r: MarsReport, shots: Shots) {
   put(originLine(r), { size: 9, color: GREY });
 }
 
-export async function buildReportXlsx(r: MarsReport, shots: Shots): Promise<Blob> {
+/** `logo` is a data URL of the MarsOS logo, put in the top-right corner of the report tab */
+export async function buildReportXlsx(r: MarsReport, shots: Shots, logo?: string | null): Promise<Blob> {
   const mod = await import("exceljs");
   const ExcelJS = (mod as unknown as { default?: typeof mod }).default ?? mod;
   const wb = new ExcelJS.Workbook();
   wb.creator = "MarsOS";
   const used = new Set<string>();
-  reportTab(wb, wb.addWorksheet(tabName(labels(r)("รายงาน"), used), { views: [{ showGridLines: false }], pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } }), r, shots);
+  reportTab(wb, wb.addWorksheet(tabName(labels(r)("รายงาน"), used), { views: [{ showGridLines: false }], pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } }), r, shots, logo);
   for (const x of r.results) {
     for (const raw of x.tables) {
       if (!raw.rows.length) continue;

@@ -5,6 +5,7 @@
 import { SOURCES } from "../sources";
 import { compareLabel, labels, originLine, periodLabel, reportTitle, unverifiedLine, type Tr } from "../text";
 import type { BlockText, MarsReport, SourceId, SourceResult, Tone } from "../types";
+import { logoMarkup } from "./brand";
 import { clamp, esc, fmt } from "./charts";
 
 export const POSTER_W = 1240;
@@ -110,7 +111,8 @@ const H2 = "margin:0 0 14px;font-size:24px;line-height:1.5;font-weight:600;color
 
 export interface PosterChart { dataUrl: string; title: string; /** what the AI wrote about this card */ text?: BlockText }
 
-export function posterMarkup(r: MarsReport, charts: PosterChart[]): string {
+/** `logo` is a data URL of the MarsOS logo, put in the top-right corner */
+export function posterMarkup(r: MarsReport, charts: PosterChart[], logo?: string | null): string {
   const a = r.analysis;
   const tr = labels(r);
   const numbers = posterNumbers(r);
@@ -133,7 +135,8 @@ export function posterMarkup(r: MarsReport, charts: PosterChart[]): string {
     return `<div style="flex:1 1 0;min-height:0;display:flex;flex-direction:${beside ? "row" : "column"};gap:${beside ? 32 : 14}px">${picture}${words}</div>`;
   };
   return `<div data-poster style="box-sizing:border-box;width:${POSTER_W}px;height:${POSTER_H}px;display:flex;flex-direction:column;gap:34px;overflow:hidden;background:#FFFFFF;color:#1E293B">
-<header style="flex:none;box-sizing:border-box;padding:56px 64px 44px;background:#1E293B;color:#FFFFFF">
+<header style="position:relative;flex:none;box-sizing:border-box;padding:56px ${logo ? 160 : 64}px 44px 64px;background:#1E293B;color:#FFFFFF">
+  ${logoMarkup(logo, 72, "position:absolute;top:48px;right:64px", true)}
   <p style="margin:0;font-size:22px;line-height:1.5;font-weight:500;color:#BFDBFE">${esc(r.subject)}</p>
   <h1 style="margin:8px 0 0;font-size:44px;line-height:1.45;font-weight:700;color:#FFFFFF;${clamp(3)}">${esc(reportTitle(r))}</h1>
   <p style="margin:16px 0 0;font-size:19px;line-height:1.6;color:#E2E8F0">${esc(periodLabel(r))}  ${tr("เทียบกับ")} ${esc(compareLabel(r))}</p>

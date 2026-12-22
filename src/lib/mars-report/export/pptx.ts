@@ -41,18 +41,25 @@ type Page = ReturnType<Deck["addSlide"]>;
 /** One slide of the file. They are collected first and drawn after, so that "3 / 20" is the real number of slides. */
 interface Sheet { label: string; title: string; cont?: boolean; draw: (s: Page) => void }
 
-function frame(prs: Deck, r: MarsReport, o: Sheet, n: number, total: number): void {
+/** The MarsOS logo, top-right corner. Square picture. */
+const LOGO = 0.36;
+function logoAt(s: Page, logo: string | null | undefined, size = LOGO, y = 0.22) {
+  if (logo) s.addImage({ data: logo, x: W - MARGIN - size, y, w: size, h: size, altText: "MarsOS" });
+}
+
+function frame(prs: Deck, r: MarsReport, o: Sheet, n: number, total: number, logo?: string | null): void {
   const s = prs.addSlide();
   s.background = { color: "FFFFFF" };
-  s.addText(`${o.label}  ·  ${r.subject}`, { x: MARGIN, y: 0.25, w: W - 2 * MARGIN - 1.5, h: 0.3, margin: 0, fontFace: FONT, fontSize: 11, color: GREY });
+  s.addText(`${o.label}  ·  ${r.subject}`, { x: MARGIN, y: 0.25, w: W - 2 * MARGIN - 2, h: 0.3, margin: 0, fontFace: FONT, fontSize: 11, color: GREY });
   pageNumber(s, n, total);
+  logoAt(s, logo);
   s.addShape("line", { x: MARGIN, y: 0.6, w: W - 2 * MARGIN, h: 0, line: { color: LINE, width: 0.75 } });
   s.addText(o.cont ? `${o.title} ${labels(r)("(ต่อ)")}` : o.title, { x: MARGIN, y: 0.7, w: W - 2 * MARGIN, h: 0.6, margin: 0, fontFace: FONT, fontSize: 24, bold: true, color: NAVY, valign: "middle" });
   o.draw(s);
 }
 
 const pageNumber = (s: Page, n: number, total: number) =>
-  s.addText(`${n} / ${total}`, { x: W - MARGIN - 1.5, y: 0.25, w: 1.5, h: 0.3, margin: 0, align: "right", fontFace: FONT, fontSize: 11, color: GREY });
+  s.addText(`${n} / ${total}`, { x: W - MARGIN - LOGO - 1.65, y: 0.25, w: 1.5, h: 0.3, margin: 0, align: "right", fontFace: FONT, fontSize: 11, color: GREY });
 
 function pictures(s: Page, shots: Shot[], box: Box, alt: string) {
   placeRow(shots, box, 0.25, MOST).forEach((at, i) => s.addImage({ data: shots[i].dataUrl, ...at, altText: alt }));
@@ -122,7 +129,8 @@ function blockSheets(r: MarsReport, slide: Extract<Slide, { kind: "block" }>, sh
   return pages.map((draw, i) => ({ label, title, cont: i > 0, draw: (s) => { draw(s); if (i === 0) note(s); } }));
 }
 
-export async function buildReportPptx(r: MarsReport, shots: Shots): Promise<Blob> {
+/** `logo` is a data URL of the MarsOS logo, put in the top-right corner of every slide */
+export async function buildReportPptx(r: MarsReport, shots: Shots, logo?: string | null): Promise<Blob> {
   const mod = await import("pptxgenjs");
   const Pptx = (mod as unknown as { default?: typeof PptxGenJS }).default ?? (mod as unknown as typeof PptxGenJS);
   const prs = new Pptx();
@@ -138,6 +146,7 @@ export async function buildReportPptx(r: MarsReport, shots: Shots): Promise<Blob
   const cover = prs.addSlide();
   cover.background = { color: "FFFFFF" };
   cover.addShape("rect", { x: 0, y: 0, w: 0.25, h: H, fill: { color: BLUE }, line: { color: BLUE, width: 0 } });
+  logoAt(cover, logo, 0.8, 0.7);
   cover.addText(r.subject, { x: 1, y: 2.0, w: W - 2, h: 0.5, fontFace: FONT, fontSize: 18, bold: true, color: BLUE });
   cover.addText(reportTitle(r), { x: 1, y: 2.5, w: W - 2, h: 1.6, fontFace: FONT, fontSize: 34, bold: true, color: NAVY, valign: "top", fit: "shrink" });
   cover.addText(`${tr("ช่วงเวลา")}: ${periodLabel(r)}\n${tr("เทียบกับ")}: ${compareLabel(r)}\n${tr("สร้างเมื่อ")}: ${createdLabel(r)}`, { x: 1, y: 4.4, w: W - 2, h: 1.3, fontFace: FONT, fontSize: 14, color: GREY, valign: "top", paraSpaceAfter: 4 });
@@ -186,11 +195,12 @@ export async function buildReportPptx(r: MarsReport, shots: Shots): Promise<Blob
 
   const total = sheets.length + 2;
   pageNumber(cover, 1, total);
-  sheets.forEach((x, i) => frame(prs, r, x, i + 2, total));
+  sheets.forEach((x, i) => frame(prs, r, x, i + 2, total, logo));
 
   const warning = unverifiedLine(r);
   const last = prs.addSlide();
   last.background = { color: "FFFFFF" };
+  logoAt(last, logo);
   last.addText(`${warning ? `${warning}\n\n` : ""}${originLine(r)}`, { x: MARGIN, y: 2.5, w: W - 2 * MARGIN, h: 2.5, fontFace: FONT, fontSize: 12, color: warning ? "B45309" : GREY, valign: "top" });
 
   pageNumber(last, total, total);

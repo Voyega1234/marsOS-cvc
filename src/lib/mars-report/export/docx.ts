@@ -1,6 +1,6 @@
 /** Mars Report as a Word file (also what Google Docs is made from): the app's own screens as pictures, text and tables editable. */
 import {
-  AlignmentType, BorderStyle, Document, ExternalHyperlink, Footer, HeadingLevel, ImageRun, LevelFormat, Packer, PageNumber, PageOrientation,
+  AlignmentType, BorderStyle, Document, ExternalHyperlink, Footer, Header, HeadingLevel, ImageRun, LevelFormat, Packer, PageNumber, PageOrientation,
   Paragraph, ShadingType, Table, TableCell, TableRow, TextRun, VerticalAlign, WidthType,
 } from "docx";
 import { SOURCES } from "../sources";
@@ -81,7 +81,11 @@ function appendix(r: MarsReport, source: DataTable): (Paragraph | Table)[] {
   return [heading(t.title, 3), table(t.columns, rows), para(more, { color: GREY, size: 18, after: 200 })];
 }
 
-export async function buildReportDocx(r: MarsReport, shots: Shots): Promise<Blob> {
+/** The MarsOS logo in the page header, top-right. Small, so the header stays inside the top margin. */
+const LOGO_PX = 24;
+
+/** `logo` is the PNG of the MarsOS logo, put in the top-right corner of every page */
+export async function buildReportDocx(r: MarsReport, shots: Shots, logo?: Uint8Array | null): Promise<Blob> {
   const tr = labels(r);
   const out: (Paragraph | Table)[] = [
     para(r.subject, { color: "2563EB", bold: true, after: 40 }),
@@ -141,6 +145,7 @@ export async function buildReportDocx(r: MarsReport, shots: Shots): Promise<Blob
     },
     sections: [{
       properties: { page: { size: { width: 11906, height: 16838, orientation: PageOrientation.LANDSCAPE }, margin: { top: 720, bottom: 720, left: 720, right: 720, header: 360, footer: 360 } } },
+      headers: logo?.length ? { default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { before: 0, after: 0 }, children: [new ImageRun({ type: "png", data: logo, transformation: { width: LOGO_PX, height: LOGO_PX }, altText: { name: "MarsOS", title: "MarsOS", description: "MarsOS" } })] })] }) } : undefined,
       footers: { default: new Footer({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ children: [PageNumber.CURRENT, " / ", PageNumber.TOTAL_PAGES], size: 16, color: GREY })] })] }) },
       children: out,
     }],

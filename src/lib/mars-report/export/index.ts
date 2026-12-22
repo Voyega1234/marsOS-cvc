@@ -23,6 +23,9 @@ async function ready(article: HTMLElement): Promise<void> {
   }
 }
 
+/** The MarsOS logo for the top-right corner of the files; null leaves it out */
+const logoFile = () => import("./brand").then((m) => m.loadMarsLogo());
+
 async function standalone(article: HTMLElement, r: MarsReport): Promise<string> {
   await ready(article);
   return (await import("./standalone")).buildReportHtml(article, reportTitle(r), languageById(r.language).id);
@@ -34,29 +37,29 @@ async function shots(article: HTMLElement, r: MarsReport, o: ShotOptions): Promi
 }
 
 async function docxFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
-  const { DOC_SLICE, buildReportDocx } = await import("./docx");
-  return buildReportDocx(r, await shots(article, r, { maxSlice: DOC_SLICE, scale: 2, white: true }));
+  const [{ DOC_SLICE, buildReportDocx }, logo] = await Promise.all([import("./docx"), logoFile()]);
+  return buildReportDocx(r, await shots(article, r, { maxSlice: DOC_SLICE, scale: 2, white: true }), logo?.data);
 }
 
 async function xlsxFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
-  const { SHEET_SLICE, buildReportXlsx } = await import("./xlsx");
-  return buildReportXlsx(r, await shots(article, r, { maxSlice: SHEET_SLICE, scale: 1.5, white: true }));
+  const [{ SHEET_SLICE, buildReportXlsx }, logo] = await Promise.all([import("./xlsx"), logoFile()]);
+  return buildReportXlsx(r, await shots(article, r, { maxSlice: SHEET_SLICE, scale: 1.5, white: true }), logo?.dataUrl);
 }
 
 async function pptxFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
-  const { SLIDE_SHOT, buildReportPptx } = await import("./pptx");
-  return buildReportPptx(r, await shots(article, r, { maxSlice: SLIDE_SHOT, scale: 2, white: true }));
+  const [{ SLIDE_SHOT, buildReportPptx }, logo] = await Promise.all([import("./pptx"), logoFile()]);
+  return buildReportPptx(r, await shots(article, r, { maxSlice: SLIDE_SHOT, scale: 2, white: true }), logo?.dataUrl);
 }
 
 const jpegOf = (s: Shot): PdfPicture => ({ jpeg: new Uint8Array(s.data), pixelWidth: s.pixelWidth!, pixelHeight: s.pixelHeight!, width: s.width, height: s.height });
 
 /** The PDF has the frame of a printed report (cover, running head, page numbers); the cards on its pages are the ones of the screen. */
 async function pdfFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
-  const [{ takeElements }, { PAGE_H, PAGE_W, buildPdf }, { PDF_SHOT, pagesMarkup }, { buildReportHtml }] = await Promise.all([import("./snapshot"), import("./pdf"), import("./pages"), import("./standalone"), ready(article)]);
+  const [{ takeElements }, { PAGE_H, PAGE_W, buildPdf }, { PDF_SHOT, pagesMarkup }, { buildReportHtml }, logo] = await Promise.all([import("./snapshot"), import("./pdf"), import("./pages"), import("./standalone"), logoFile(), ready(article)]);
   const lang = languageById(r.language).id;
   const cards = await shots(article, r, { maxSlice: PDF_SHOT, scale: 2, white: true });
   const page = document.createElement("article");
-  page.innerHTML = pagesMarkup(r, cards);
+  page.innerHTML = pagesMarkup(r, cards, logo?.dataUrl);
   const sheets = (await takeElements(await buildReportHtml(page, reportTitle(r), lang), "[data-page]", { maxSlice: Infinity, scale: 2, jpeg: true, pad: 0 })).flat();
   if (!sheets.length) throw new Error("สร้างไฟล์ PDF ไม่สำเร็จ ลองใหม่อีกครั้ง");
   const pages = sheets.map((s) => [{ picture: jpegOf(s), x: 0, y: 0, w: PAGE_W, h: PAGE_H }]);
@@ -80,11 +83,11 @@ async function imagesFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
 }
 
 async function posterFile(article: HTMLElement, r: MarsReport): Promise<Blob> {
-  const [{ takeElements, takeShots }, { buildReportHtml }, { posterCharts, posterMarkup }, html] = await Promise.all([import("./snapshot"), import("./standalone"), import("./poster"), standalone(article, r)]);
+  const [{ takeElements, takeShots }, { buildReportHtml }, { posterCharts, posterMarkup }, html, logo] = await Promise.all([import("./snapshot"), import("./standalone"), import("./poster"), standalone(article, r), logoFile()]);
   const cards = await takeShots(html, { maxSlice: Infinity, scale: 2 });
   const charts = posterCharts(r, Object.keys(cards)).map((id) => ({ dataUrl: cards[id][0].dataUrl, title: labels(r)(blockById(id)!.title), text: r.analysis?.sections[blockById(id)!.source]?.blocks?.[id] }));
   const page = document.createElement("article");
-  page.innerHTML = posterMarkup(r, charts);
+  page.innerHTML = posterMarkup(r, charts, logo?.dataUrl);
   const [shot] = (await takeElements(await buildReportHtml(page, reportTitle(r), languageById(r.language).id), "[data-poster]", { maxSlice: Infinity, scale: 2, pad: 0 })).flat();
   if (!shot) throw new Error("สร้างโปสเตอร์ไม่สำเร็จ");
   return new Blob([shot.data], { type: "image/png" });

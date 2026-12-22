@@ -1,12 +1,14 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import NextImage from "next/image";
 import { memo, type ComponentType, type ReactNode } from "react";
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, ExternalLink, Eye, Minus } from "lucide-react";
 import { Chip, type ChipTone } from "@/components/ds";
 import { SOURCES } from "@/lib/mars-report/sources";
 import { OUTSIDE_NOTICE, compareLabel, createdLabel, labels, originLine, periodLabel, priorityLabel, reportTitle, sentence, sourceLabel, tableIn, unverifiedLine } from "@/lib/mars-report/text";
 import { localId } from "@/lib/mars-report/blocks";
+import { MARS_LOGO_SRC } from "@/lib/mars-report/export/brand";
 import { buildSlides, type Slide } from "@/lib/mars-report/slides";
 import type { AnalysisAction, DataTable, MarsReport, SourceId, Tone } from "@/lib/mars-report/types";
 import { cn } from "@/lib/utils";
@@ -72,6 +74,11 @@ function AppendixTable({ report, table: raw }: { report: MarsReport; table: Data
   );
 }
 
+/** The MarsOS logo, top-right of the report and of each slide: the logo alone, no name. Also in the HTML file and the pictures. */
+function MarsLogo({ size, className }: { size: number; className: string }) {
+  return <NextImage src={MARS_LOGO_SRC} alt="MarsOS" width={size} height={size} unoptimized className={cn("shrink-0 object-contain", className)} />;
+}
+
 /** One slide: a thin header, the title, then the write-up and the module's own card side by side (or stacked for wide cards). */
 function SlideFrame({ report, total, n, label, title, source, anchor, children }: { report: MarsReport; total: number; n: number; label: string; title: string; source?: SourceId; anchor?: string; children: ReactNode }) {
   return (
@@ -81,6 +88,7 @@ function SlideFrame({ report, total, n, label, title, source, anchor, children }
         <span className="font-medium text-gray-600">{label}</span>
         <span>· {report.subject}</span>
         <span className="ml-auto tabular-nums">{n} / {total}</span>
+        <MarsLogo size={24} className="ml-2 size-6" />
       </div>
       <h2 className="text-lg font-semibold text-brand-navy md:text-xl">{title}</h2>
       {children}
@@ -133,8 +141,13 @@ export const ReportView = memo(function ReportView({ report }: { report: MarsRep
   return (
     <article className="space-y-8">
       <header data-slide className="report-slide rounded-3xl border border-white/80 bg-white/70 p-5 shadow-sm backdrop-blur-xl md:p-8">
-        <p className="text-sm font-medium text-brand-blue">{report.subject}</p>
-        <h1 className="mt-1 max-w-3xl text-2xl font-semibold leading-snug text-brand-navy md:text-3xl">{reportTitle(report)}</h1>
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-brand-blue">{report.subject}</p>
+            <h1 className="mt-1 max-w-3xl text-2xl font-semibold leading-snug text-brand-navy md:text-3xl">{reportTitle(report)}</h1>
+          </div>
+          <MarsLogo size={48} className="size-10 md:size-12" />
+        </div>
         <dl className="mt-5 grid gap-x-8 gap-y-3 text-sm sm:grid-cols-3">
           <div><dt className="text-xs text-gray-500">{tr("ช่วงเวลา")}</dt><dd className="mt-0.5 font-medium text-brand-navy">{periodLabel(report)}</dd></div>
           <div><dt className="text-xs text-gray-500">{tr("เทียบกับ")}</dt><dd className="mt-0.5 font-medium text-brand-navy">{compareLabel(report)}</dd></div>

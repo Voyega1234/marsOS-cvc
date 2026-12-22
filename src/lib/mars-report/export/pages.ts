@@ -5,6 +5,7 @@
 import { buildSlides, type Slide } from "../slides";
 import { OUTSIDE_NOTICE, compareLabel, createdLabel, labels, originLine, periodLabel, priorityLabel, reportTitle, sentence, sourceLabel, unverifiedLine } from "../text";
 import type { MarsReport } from "../types";
+import { logoMarkup } from "./brand";
 import { C, KPI_H, clamp, esc, kpiRow } from "./charts";
 import { isBeside, pairs, placeRow, spread, textLines, type Box } from "./layout";
 import { posterNumbers } from "./poster";
@@ -36,10 +37,11 @@ const p = (text: string, style: string) => `<p style="margin:0;${style}">${esc(t
 
 interface Sheet { label: string; title: string; sub?: string; body: string; /** the title is one short line */ low?: boolean }
 
-function cover(r: MarsReport): string {
+function cover(r: MarsReport, logo?: string | null): string {
   const tr = labels(r);
   const cell = (label: string, value: string) => `<div style="min-width:0"><p style="margin:0;font-size:15px;line-height:1.6;color:#94A3B8">${esc(label)}</p><p style="margin:4px 0 0;font-size:18px;line-height:1.55;color:#FFFFFF;${clamp(3)}">${esc(value)}</p></div>`;
   return `<section data-page style="position:relative;width:${SHEET_W}px;height:${SHEET_H}px;overflow:hidden;background:${C.navy};color:#FFFFFF;box-sizing:border-box;padding:88px ${SIDE + 24}px 72px">
+    ${logoMarkup(logo, 72, `position:absolute;top:60px;right:${SIDE + 24}px`, true)}
     <div style="width:72px;height:6px;border-radius:3px;background:${C.blue}"></div>
     ${p(r.subject, `margin-top:44px;font-size:24px;line-height:1.5;color:#CBD5E1;${clamp(1)}`)}
     <h1 style="margin:10px 0 0;font-size:56px;line-height:1.35;font-weight:700;color:#FFFFFF;max-width:980px;${clamp(3)}">${esc(r.analysis?.title || reportTitle(r))}</h1>
@@ -49,10 +51,10 @@ function cover(r: MarsReport): string {
     </div></section>`;
 }
 
-function sheet(r: MarsReport, s: Sheet, n: number, total: number): string {
+function sheet(r: MarsReport, s: Sheet, n: number, total: number, logo?: string | null): string {
   const head = s.low ? LOW_HEAD_H : HEAD_H;
   return `<section data-page style="position:relative;width:${SHEET_W}px;height:${SHEET_H}px;overflow:hidden;background:#FFFFFF;color:${C.body};box-sizing:border-box">
-    <div style="position:absolute;left:${SIDE}px;right:${SIDE}px;top:34px;height:40px;border-bottom:1px solid ${C.line};display:flex;justify-content:space-between;gap:32px;font-size:15px;line-height:1.6"><span style="font-weight:600;color:${C.blue};white-space:nowrap">${esc(s.label)}</span><span style="color:${C.muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(`${r.subject}  |  ${periodLabel(r)}`)}</span></div>
+    <div style="position:absolute;left:${SIDE}px;right:${SIDE}px;top:30px;height:44px;border-bottom:1px solid ${C.line};display:flex;align-items:center;gap:32px;font-size:15px;line-height:1.6"><span style="font-weight:600;color:${C.blue};white-space:nowrap">${esc(s.label)}</span><span style="margin-left:auto;min-width:0;color:${C.muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(`${r.subject}  |  ${periodLabel(r)}`)}</span>${logoMarkup(logo, 32, "flex:none;margin-left:-12px")}</div>
     <div style="position:absolute;left:${SIDE}px;right:${SIDE}px;top:86px;height:${head - 86}px;overflow:hidden">
       ${s.sub ? p(s.sub, `font-size:16px;line-height:1.5;color:${C.muted};${clamp(1)}`) : ""}
       <h2 style="margin:0;font-size:27px;line-height:1.42;font-weight:700;color:${C.ink};${clamp(2)}">${esc(s.title)}</h2>
@@ -169,7 +171,8 @@ function about(r: MarsReport): Sheet {
 }
 
 /** Markup of the whole document; each page is one `[data-page]` */
-export function pagesMarkup(r: MarsReport, shots: Shots = {}): string {
+/** `logo` is a data URL of the MarsOS logo, put in the top-right corner of every page */
+export function pagesMarkup(r: MarsReport, shots: Shots = {}, logo?: string | null): string {
   const tr = labels(r);
   const sheets: Sheet[] = [];
   const many = (n: number, i: number) => (n > 1 && i > 0 ? ` ${tr("(ต่อ)")}` : "");
@@ -183,5 +186,5 @@ export function pagesMarkup(r: MarsReport, shots: Shots = {}): string {
     else if (s.kind === "actions") spread(s.items, PER_PAGE.actions).forEach((part, i, all) => sheets.push({ label: tr("สรุป"), title: tr("สิ่งที่ควรทำต่อ") + many(all.length, i), low: true, body: actions(r, part, all.slice(0, i).flat().length) }));
   }
   sheets.push(about(r));
-  return cover(r) + sheets.map((s, i) => sheet(r, s, i + 2, sheets.length + 1)).join("");
+  return cover(r, logo) + sheets.map((s, i) => sheet(r, s, i + 2, sheets.length + 1, logo)).join("");
 }

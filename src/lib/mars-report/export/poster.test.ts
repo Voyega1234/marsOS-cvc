@@ -36,4 +36,7 @@ assert.ok(!html.includes("ประเด็นสำคัญ")); // no analysi
 const beside = posterMarkup(r, [{ dataUrl: "data:,", title: "T", text: { headline: "คลิก <ลดลง>", points: ["ก", "ข", "ค"] } }, { dataUrl: "data:,", title: "U" }]);
 assert.ok(beside.includes("คลิก &lt;ลดลง&gt;") && beside.includes(">ข<") && !beside.includes(">ค<"));
 assert.equal(beside.match(/<figure/g)!.length, 2);
+// The MarsOS logo, top-right, once; none when it could not be read
+assert.equal(posterMarkup(r, [], "data:image/png;base64,AAAA").split("data:image/png;base64,AAAA").length, 2);
+assert.ok(!html.includes("data-logo"));
 console.log("mars-report poster: ok");
