@@ -9,6 +9,7 @@ import { approveBudgetCheck } from "@/lib/backlink-management/budget-merge";
 import { inSheetRequestIds, readTrackerSheet } from "@/lib/backlink-management/budget-read-server";
 import { listAllProjects } from "@/lib/backlink-management/projects";
 import { isHttpUrl, resolveAction } from "@/lib/backlink-management/workflow";
+import { ensureHttpUrl } from "@/lib/backlink-management/domain";
 import { LINK_TYPES, isApprover, statusLabel } from "@/lib/backlink-management/types";
 import { deleteRequestAttachments } from "@/lib/backlink-management/attachments-server";
 import { cleanVendorDomain } from "@/lib/backlink-management/quota-request";
@@ -73,7 +74,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     // ───────── เปลี่ยนสถานะ ─────────
     if (typeof b.action === "string") {
       const reason = typeof b.reason === "string" ? b.reason.trim() : "";
-      const liveUrl = typeof b.liveUrl === "string" ? b.liveUrl.trim() : "";
+      // URL ที่พิมพ์โดยไม่มี https:// เติมให้ก่อนตรวจ; ที่ไม่ใช่ที่อยู่เว็บคงค่าเดิมไว้ให้ resolveAction ปฏิเสธ
+      const liveUrl = typeof b.liveUrl === "string" ? ensureHttpUrl(b.liveUrl) || b.liveUrl.trim() : "";
       const res = resolveAction(b.action, cur, ctx.role, { reason, liveUrl });
       if (!res.ok) return NextResponse.json({ error: res.error }, { status: 400 });
       const to = res.toStatus;
@@ -216,7 +218,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       data.targetUrl = String(b.targetUrl).trim();
     }
     if (b.liveUrl !== undefined) {
-      const v = String(b.liveUrl ?? "").trim();
+      const typed = String(b.liveUrl ?? "").trim();
+      const v = ensureHttpUrl(typed) || typed;
       if (v && !isHttpUrl(v)) return NextResponse.json({ error: "URL ที่ลิงก์อยู่ไม่ถูกต้อง" }, { status: 400 });
       data.liveUrl = v;
     }

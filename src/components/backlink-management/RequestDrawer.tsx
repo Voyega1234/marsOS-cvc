@@ -12,6 +12,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Chip } from "@/components/ds";
 import { CHECK_LABEL, CHECK_TONE, STATUS_LABEL, STATUS_TONE, type BlmStatus, type CheckStatus } from "@/lib/backlink-management/types";
 import { ACTION_LABEL, allowedActions, type BlmAction } from "@/lib/backlink-management/workflow";
+import { ensureHttpUrl } from "@/lib/backlink-management/domain";
 import { api, fmtDate, fmtDateTime, money, type BlmRow } from "./shared";
 import { RequestAttachments } from "./RequestAttachments";
 import { OverwriteCancelled, quotaWrite, useOverwriteConfirm } from "./QuotaOverwriteConfirm";
@@ -243,7 +244,10 @@ export default function RequestDrawer({ id, onClose, role, userId, onChanged, on
         <DialogContent>
           <DialogHeader><DialogTitle>บันทึกว่าเผยแพร่แล้ว</DialogTitle><DialogDescription>ใส่ URL ของหน้าที่ลิงก์อยู่จริง และราคาที่จ่ายจริง</DialogDescription></DialogHeader>
           <div className="grid gap-3">
-            <div><Label>URL ที่ลิงก์อยู่</Label><Input value={liveUrl} onChange={(e) => setLiveUrl(e.target.value)} placeholder="https://" /></div>
+            <div>
+              <Label>URL ที่ลิงก์อยู่</Label><Input value={liveUrl} onChange={(e) => setLiveUrl(e.target.value)} placeholder="https://" />
+              {liveUrl.trim() && !ensureHttpUrl(liveUrl) ? <p className="mt-1 text-xs text-red-600 dark:text-red-400">URL นี้ยังไม่ถูกต้อง ใส่ที่อยู่หน้าเว็บ เช่น example.com/page</p> : null}
+            </div>
             <div><Label>ราคาจริง (บาท)</Label><Input type="number" min={0} value={actualPrice} onChange={(e) => setActualPrice(e.target.value)} /></div>
             <div>
               <Label>Comment (ไม่บังคับ)</Label>
@@ -253,7 +257,7 @@ export default function RequestDrawer({ id, onClose, role, userId, onChanged, on
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setPublishOpen(false)}>ยกเลิก</Button>
-            <Button disabled={busy || !/^https?:\/\//i.test(liveUrl.trim())} onClick={() => act("publish", { liveUrl: liveUrl.trim(), actualPrice: actualPrice === "" ? undefined : Number(actualPrice), comment: publishComment.trim() || undefined })}>Mark complete</Button>
+            <Button disabled={busy || !ensureHttpUrl(liveUrl)} onClick={() => act("publish", { liveUrl: ensureHttpUrl(liveUrl), actualPrice: actualPrice === "" ? undefined : Number(actualPrice), comment: publishComment.trim() || undefined })}>Mark complete</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

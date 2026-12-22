@@ -26,3 +26,17 @@ export function safeHttpUrl(v: unknown, max = 1000): string {
     return "";
   }
 }
+
+/**
+ * URL ที่คนพิมพ์เอง: มี http/https อยู่แล้วคืนตามที่พิมพ์; ไม่มี scheme แต่ขึ้นต้นด้วยโดเมนจริง (เช่น example.com/page)
+ * เติม https:// ให้; scheme อื่นหรือข้อความที่ไม่ใช่ที่อยู่เว็บคืน ""
+ */
+export function ensureHttpUrl(v: unknown, max = 1000): string {
+  if (typeof v !== "string") return "";
+  const s = v.trim();
+  if (!s || /\s/.test(s)) return "";
+  if (/^https?:\/\//i.test(s)) return safeHttpUrl(s, max);
+  if (s.includes("://")) return "";
+  const bare = s.replace(/^\/\//, "");
+  return looksLikeDomain(normalizeDomain(bare)) ? safeHttpUrl(`https://${bare}`, max) : "";
+}
