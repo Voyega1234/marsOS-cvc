@@ -1,5 +1,7 @@
 # Plans SEO Pipeline
 
+> This file describes the first version of the system. For the current structure read [ARCHITECTURE.md](ARCHITECTURE.md) and the module map in [docs/modules/README.md](docs/modules/README.md).
+
 An AI-powered SEO article production platform for content teams. Manage projects, keywords, and articles through a 16-stage pipeline from research to publication.
 
 ## Features
