@@ -450,7 +450,7 @@
     "website-monitor"
    ],
    "usedBy": [],
-   "filesPulledFromOtherModules": 230
+   "filesPulledFromOtherModules": 233
   },
   {
    "slug": "upload-article",
@@ -725,12 +725,15 @@
     "src/components/backlink-management",
     "src/lib/backlink-management"
    ],
-   "files": 146,
-   "tests": 26,
+   "files": 155,
+   "tests": 27,
    "pages": [
     "/backlink-management"
    ],
    "api": [
+    "/api/backlink-management/asana/me",
+    "/api/backlink-management/asana/oauth/callback",
+    "/api/backlink-management/asana/oauth/start",
     "/api/backlink-management/asana/projects",
     "/api/backlink-management/asana",
     "/api/backlink-management/asana/webhook/[token]",
@@ -772,6 +775,8 @@
    ],
    "crons": [],
    "sql": [
+    "scripts/sql/add-blm-asana-user-token.sql",
+    "scripts/sql/add-blm-attachment-category.sql",
     "scripts/sql/add-blm-attachment-table.sql",
     "scripts/sql/add-blm-compliance-tables.sql",
     "scripts/sql/add-blm-project-logo-table.sql",
@@ -783,6 +788,7 @@
    "prismaModels": [
     "BlmAsanaConfig",
     "BlmAsanaSavedProject",
+    "BlmAsanaUserToken",
     "BlmAttachment",
     "BlmAttachmentBlob",
     "BlmBudget",
@@ -805,12 +811,17 @@
    ],
    "env": [
     "ASANA_ACCESS_TOKEN",
+    "ASANA_OAUTH_CLIENT_ID",
+    "ASANA_OAUTH_CLIENT_SECRET",
+    "ASANA_OAUTH_REDIRECT_URI",
+    "ASANA_OAUTH_SCOPES",
     "BLM_BUDGET_SHEET_WRITE",
     "DATABASE_URL",
     "MARS_PUBLIC_URL",
     "NODE_ENV",
     "VERCEL_ENV",
-    "VERCEL_PROJECT_PRODUCTION_URL"
+    "VERCEL_PROJECT_PRODUCTION_URL",
+    "WP_ENCRYPTION_KEY"
    ],
    "envViaOtherCode": [
     "GCP_AUDIENCE",
@@ -831,8 +842,7 @@
     "GOOGLE_SA_KEY_PATH",
     "NEXT_PUBLIC_SUPABASE_ANON_KEY",
     "NEXT_PUBLIC_SUPABASE_URL",
-    "VERCEL",
-    "WP_ENCRYPTION_KEY"
+    "VERCEL"
    ],
    "packages": [
     "@prisma/client",
@@ -982,7 +992,7 @@
     "src/components/brand-radar",
     "src/lib/brand-radar"
    ],
-   "files": 143,
+   "files": 144,
    "tests": 25,
    "pages": [
     "/brand-radar"
@@ -1110,6 +1120,7 @@
     "lucide-react",
     "next",
     "react",
+    "react-dom",
     "sonner"
    ],
    "dependsOn": [
@@ -1144,8 +1155,8 @@
     "src/components/seeding",
     "src/lib/seeding"
    ],
-   "files": 126,
-   "tests": 25,
+   "files": 137,
+   "tests": 26,
    "pages": [
     "/seeding/[id]/alerts",
     "/seeding/[id]",
@@ -1154,6 +1165,8 @@
    "api": [
     "/api/seeding/alerts/[alertId]",
     "/api/seeding/alerts/cron",
+    "/api/seeding/drafts/[draftId]/image",
+    "/api/seeding/drafts/[draftId]",
     "/api/seeding/images/[id]",
     "/api/seeding/posts/[postId]/image",
     "/api/seeding/posts/[postId]/reply",
@@ -1164,6 +1177,7 @@
     "/api/seeding/projects/[id]/alerts/send",
     "/api/seeding/projects/[id]/alerts/settings",
     "/api/seeding/projects/[id]/comments",
+    "/api/seeding/projects/[id]/drafts",
     "/api/seeding/projects/[id]/export",
     "/api/seeding/projects/[id]/logo",
     "/api/seeding/projects/[id]/posts",
@@ -1182,6 +1196,7 @@
    ],
    "sql": [
     "scripts/sql/add-seeding-alerts-tables.sql",
+    "scripts/sql/add-seeding-lemon8-tables.sql",
     "scripts/sql/add-seeding-tables.sql"
    ],
    "prismaModels": [
@@ -1189,6 +1204,7 @@
     "SdAlertItem",
     "SdAlertSetting",
     "SdComment",
+    "SdDraft",
     "SdImage",
     "SdPost",
     "SdProject",
@@ -1218,6 +1234,7 @@
     "WP_ENCRYPTION_KEY"
    ],
    "packages": [
+    "@prisma/client",
     "lucide-react",
     "next",
     "node-html-parser",
@@ -1265,7 +1282,7 @@
     "src/components/line-tracking",
     "src/lib/line-tracking"
    ],
-   "files": 179,
+   "files": 182,
    "tests": 25,
    "pages": [
     "/line-tracking/guide",
@@ -1598,7 +1615,7 @@
     "src/components/website-monitor",
     "src/lib/website-monitor"
    ],
-   "files": 158,
+   "files": 159,
    "tests": 31,
    "pages": [
     "/website-monitor/[id]/links",
@@ -3239,6 +3256,7 @@
   "src/app/(app)/line-tracking/layout.tsx": "line-tracking",
   "src/app/(app)/line-tracking/looker-guide/page.tsx": "line-tracking",
   "src/app/(app)/line-tracking/page.tsx": "line-tracking",
+  "src/app/(app)/line-tracking/projects/[projectId]/chat-insights/loading.tsx": "line-tracking",
   "src/app/(app)/line-tracking/projects/[projectId]/chat-insights/page.tsx": "line-tracking",
   "src/app/(app)/line-tracking/projects/[projectId]/conversions/page.tsx": "line-tracking",
   "src/app/(app)/line-tracking/projects/[projectId]/funnel/loading.tsx": "line-tracking",
@@ -3376,6 +3394,9 @@
   "src/app/api/articles/by-title/route.ts": "seo-sme",
   "src/app/api/articles/published/route.ts": "seo-sme",
   "src/app/api/articles/route.ts": "seo-sme",
+  "src/app/api/backlink-management/asana/me/route.ts": "backlink-management",
+  "src/app/api/backlink-management/asana/oauth/callback/route.ts": "backlink-management",
+  "src/app/api/backlink-management/asana/oauth/start/route.ts": "backlink-management",
   "src/app/api/backlink-management/asana/projects/route.ts": "backlink-management",
   "src/app/api/backlink-management/asana/route.ts": "backlink-management",
   "src/app/api/backlink-management/asana/webhook/[token]/route.ts": "backlink-management",
@@ -3591,6 +3612,8 @@
   "src/app/api/scheduler/route.ts": "seo-sme",
   "src/app/api/seeding/alerts/[alertId]/route.ts": "seeding",
   "src/app/api/seeding/alerts/cron/route.ts": "seeding",
+  "src/app/api/seeding/drafts/[draftId]/image/route.ts": "seeding",
+  "src/app/api/seeding/drafts/[draftId]/route.ts": "seeding",
   "src/app/api/seeding/images/[id]/route.ts": "seeding",
   "src/app/api/seeding/posts/[postId]/image/route.ts": "seeding",
   "src/app/api/seeding/posts/[postId]/reply/route.ts": "seeding",
@@ -3601,6 +3624,7 @@
   "src/app/api/seeding/projects/[id]/alerts/send/route.ts": "seeding",
   "src/app/api/seeding/projects/[id]/alerts/settings/route.ts": "seeding",
   "src/app/api/seeding/projects/[id]/comments/route.ts": "seeding",
+  "src/app/api/seeding/projects/[id]/drafts/route.ts": "seeding",
   "src/app/api/seeding/projects/[id]/export/route.ts": "seeding",
   "src/app/api/seeding/projects/[id]/logo/route.ts": "seeding",
   "src/app/api/seeding/projects/[id]/posts/route.ts": "seeding",
@@ -3855,6 +3879,7 @@
   "src/components/auth/LoginShell.tsx": "core-auth",
   "src/components/backlink-management/AsanaDialog.tsx": "backlink-management",
   "src/components/backlink-management/AsanaProjectSelect.tsx": "backlink-management",
+  "src/components/backlink-management/AsanaUserConnect.tsx": "backlink-management",
   "src/components/backlink-management/BacklinkManagementClient.tsx": "backlink-management",
   "src/components/backlink-management/BudgetTab.tsx": "backlink-management",
   "src/components/backlink-management/BudgetTrackerPanel.tsx": "backlink-management",
@@ -3897,6 +3922,7 @@
   "src/components/brand-radar/InsightSections.tsx": "brand-radar",
   "src/components/brand-radar/OpportunitiesTab.tsx": "brand-radar",
   "src/components/brand-radar/OverviewTab.tsx": "brand-radar",
+  "src/components/brand-radar/PlatformDock.tsx": "brand-radar",
   "src/components/brand-radar/PlatformFilter.tsx": "brand-radar",
   "src/components/brand-radar/PlatformPicker.tsx": "brand-radar",
   "src/components/brand-radar/PromptDetail.tsx": "brand-radar",
@@ -3996,6 +4022,7 @@
   "src/components/line-tracking/DeleteProjectCard.tsx": "line-tracking",
   "src/components/line-tracking/DuplicateProjectButton.tsx": "line-tracking",
   "src/components/line-tracking/EmbedTestButton.tsx": "line-tracking",
+  "src/components/line-tracking/LazyDonutChart.tsx": "line-tracking",
   "src/components/line-tracking/LeadEdit.tsx": "line-tracking",
   "src/components/line-tracking/LeadStatusSelect.tsx": "line-tracking",
   "src/components/line-tracking/LookerAccountField.tsx": "line-tracking",
@@ -4013,6 +4040,7 @@
   "src/components/line-tracking/StatusFilter.tsx": "line-tracking",
   "src/components/line-tracking/StatusImportManager.tsx": "line-tracking",
   "src/components/line-tracking/TopScrollbar.tsx": "line-tracking",
+  "src/components/line-tracking/chart-legend.tsx": "line-tracking",
   "src/components/line-tracking/ui.tsx": "line-tracking",
   "src/components/local-seo/AddLocationDialog.tsx": "local-seo",
   "src/components/local-seo/AnalysisPanel.tsx": "local-seo",
@@ -4112,11 +4140,15 @@
   "src/components/seeding/AiJobDialog.tsx": "seeding",
   "src/components/seeding/BulkBar.tsx": "seeding",
   "src/components/seeding/CommentsViewer.tsx": "seeding",
+  "src/components/seeding/DraftDetailDialog.tsx": "seeding",
+  "src/components/seeding/DraftRow.tsx": "seeding",
   "src/components/seeding/HScroll.tsx": "seeding",
   "src/components/seeding/ImageDrawing.tsx": "seeding",
   "src/components/seeding/ImageStylePicker.tsx": "seeding",
   "src/components/seeding/KeywordForm.tsx": "seeding",
   "src/components/seeding/KeywordList.tsx": "seeding",
+  "src/components/seeding/Lemon8Panel.tsx": "seeding",
+  "src/components/seeding/Lemon8SetupFields.tsx": "seeding",
   "src/components/seeding/MentionBlock.tsx": "seeding",
   "src/components/seeding/PostBoard.tsx": "seeding",
   "src/components/seeding/PostCard.tsx": "seeding",
@@ -4146,6 +4178,7 @@
   "src/components/seeding/logoFit.ts": "seeding",
   "src/components/seeding/platformStyle.ts": "seeding",
   "src/components/seeding/shared.tsx": "seeding",
+  "src/components/seeding/useLemon8.ts": "seeding",
   "src/components/seeding/usePaidJobs.ts": "seeding",
   "src/components/seo-report/SEOReportClient.tsx": "other-pages",
   "src/components/settings/SettingsClient.tsx": "settings",
@@ -4447,6 +4480,7 @@
   "src/components/website-monitor/audit/AuditCharts.tsx": "website-monitor",
   "src/components/website-monitor/audit/AuditSkeleton.tsx": "website-monitor",
   "src/components/website-monitor/audit/BrokenLinksList.tsx": "website-monitor",
+  "src/components/website-monitor/audit/DepthBarChart.tsx": "website-monitor",
   "src/components/website-monitor/audit/HealthSection.tsx": "website-monitor",
   "src/components/website-monitor/audit/IndexabilitySection.tsx": "website-monitor",
   "src/components/website-monitor/audit/IssueDetail.tsx": "website-monitor",
@@ -4500,12 +4534,16 @@
   "src/lib/auth.ts": "core-auth",
   "src/lib/backlink-management/affordable.test.ts": "backlink-management",
   "src/lib/backlink-management/affordable.ts": "backlink-management",
+  "src/lib/backlink-management/asana-actor.itest.ts": "backlink-management",
+  "src/lib/backlink-management/asana-actor.ts": "backlink-management",
   "src/lib/backlink-management/asana-apply.test.ts": "backlink-management",
   "src/lib/backlink-management/asana-apply.ts": "backlink-management",
   "src/lib/backlink-management/asana-link.test.ts": "backlink-management",
   "src/lib/backlink-management/asana-link.ts": "backlink-management",
   "src/lib/backlink-management/asana-notes.test.ts": "backlink-management",
   "src/lib/backlink-management/asana-notes.ts": "backlink-management",
+  "src/lib/backlink-management/asana-oauth.test.ts": "backlink-management",
+  "src/lib/backlink-management/asana-oauth.ts": "backlink-management",
   "src/lib/backlink-management/asana-section.test.ts": "backlink-management",
   "src/lib/backlink-management/asana-section.ts": "backlink-management",
   "src/lib/backlink-management/asana-sync.itest.ts": "backlink-management",
@@ -4532,6 +4570,7 @@
   "src/lib/backlink-management/expense-log-write.itest.ts": "backlink-management",
   "src/lib/backlink-management/expense-log-write.test.ts": "backlink-management",
   "src/lib/backlink-management/expense-log-write.ts": "backlink-management",
+  "src/lib/backlink-management/google-link-title.ts": "backlink-management",
   "src/lib/backlink-management/link-check.test.ts": "backlink-management",
   "src/lib/backlink-management/link-check.ts": "backlink-management",
   "src/lib/backlink-management/project-logos-server.ts": "backlink-management",
@@ -4985,6 +5024,7 @@
   "src/lib/seeding/alerts/items.ts": "seeding",
   "src/lib/seeding/alerts/link.test.ts": "seeding",
   "src/lib/seeding/alerts/link.ts": "seeding",
+  "src/lib/seeding/alerts/note.ts": "seeding",
   "src/lib/seeding/alerts/promote.ts": "seeding",
   "src/lib/seeding/alerts/query.test.ts": "seeding",
   "src/lib/seeding/alerts/query.ts": "seeding",
@@ -5009,6 +5049,8 @@
   "src/lib/seeding/csv.ts": "seeding",
   "src/lib/seeding/image.test.ts": "seeding",
   "src/lib/seeding/image.ts": "seeding",
+  "src/lib/seeding/lemon8.test.ts": "seeding",
+  "src/lib/seeding/lemon8.ts": "seeding",
   "src/lib/seeding/links.test.ts": "seeding",
   "src/lib/seeding/links.ts": "seeding",
   "src/lib/seeding/logo-id.test.ts": "seeding",

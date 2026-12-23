@@ -14,13 +14,13 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 143 ไฟล์ (unit test 25 ไฟล์)
+รวม 144 ไฟล์ (unit test 25 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
 | `src/app/(app)/brand-radar` | 2 |
 | `src/app/api/brand-radar` | 37 |
-| `src/components/brand-radar` | 39 |
+| `src/components/brand-radar` | 40 |
 | `src/lib/brand-radar` | 65 |
 
 ## หน้า
@@ -100,7 +100,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (21)
 
 ### npm package
 
-ไฟล์ของ module นี้ import ตรง: `@prisma/client@^5.22.0`, `@radix-ui/react-tooltip@^1.2.8`, `googleapis@^173.0.0`, `lucide-react@^0.454.0`, `next@14.2.35`, `react@^18`, `sonner@^1.7.0`
+ไฟล์ของ module นี้ import ตรง: `@prisma/client@^5.22.0`, `@radix-ui/react-tooltip@^1.2.8`, `googleapis@^173.0.0`, `lucide-react@^0.454.0`, `next@14.2.35`, `react@^18`, `react-dom@^18`, `sonner@^1.7.0`
 
 <details>
 <summary>ผ่านโค้ดส่วนอื่นที่เรียกต่อ (11)</summary>
@@ -159,7 +159,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (21)
 - `src/components/ds/index.ts` (ใช้ใน 30 ไฟล์)
 - `src/components/layout/PageLoading.tsx` (ใช้ใน 1 ไฟล์)
 - `src/components/ui/button.tsx` (ใช้ใน 21 ไฟล์)
-- `src/components/ui/dialog.tsx` (ใช้ใน 2 ไฟล์)
+- `src/components/ui/dialog.tsx` (ใช้ใน 3 ไฟล์)
 - `src/components/ui/input.tsx` (ใช้ใน 1 ไฟล์)
 - `src/components/ui/popover.tsx` (ใช้ใน 1 ไฟล์)
 - `src/components/ui/select.tsx` (ใช้ใน 1 ไฟล์)

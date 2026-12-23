@@ -14,14 +14,14 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 146 ไฟล์ (unit test 26 ไฟล์)
+รวม 155 ไฟล์ (unit test 27 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
 | `src/app/(app)/backlink-management` | 2 |
-| `src/app/api/backlink-management` | 38 |
-| `src/components/backlink-management` | 26 |
-| `src/lib/backlink-management` | 80 |
+| `src/app/api/backlink-management` | 41 |
+| `src/components/backlink-management` | 27 |
+| `src/lib/backlink-management` | 85 |
 
 ## หน้า
 
@@ -30,10 +30,13 @@
 ## API
 
 <details>
-<summary>38 route</summary>
+<summary>41 route</summary>
 
 | URL | Method | ไฟล์ |
 | --- | --- | --- |
+| `/api/backlink-management/asana/me` | DELETE, GET | `src/app/api/backlink-management/asana/me/route.ts` |
+| `/api/backlink-management/asana/oauth/callback` | GET | `src/app/api/backlink-management/asana/oauth/callback/route.ts` |
+| `/api/backlink-management/asana/oauth/start` | GET | `src/app/api/backlink-management/asana/oauth/start/route.ts` |
 | `/api/backlink-management/asana/projects` | GET, POST | `src/app/api/backlink-management/asana/projects/route.ts` |
 | `/api/backlink-management/asana` | DELETE, GET, PUT | `src/app/api/backlink-management/asana/route.ts` |
 | `/api/backlink-management/asana/webhook/[token]` | POST | `src/app/api/backlink-management/asana/webhook/[token]/route.ts` |
@@ -81,6 +84,8 @@
 
 ไฟล์ SQL ที่สร้างตารางของ module นี้ (รันบนฐานข้อมูลจริงแล้ว ห้ามรันซ้ำโดยไม่ถามเจ้าของระบบ):
 
+- `scripts/sql/add-blm-asana-user-token.sql`: `plans_seo_pipeline.BlmAsanaUserToken`
+- `scripts/sql/add-blm-attachment-category.sql`
 - `scripts/sql/add-blm-attachment-table.sql`: `plans_seo_pipeline.BlmAttachment`, `plans_seo_pipeline.BlmAttachmentBlob`
 - `scripts/sql/add-blm-compliance-tables.sql`: `plans_seo_pipeline.BlmAsanaConfig`, `plans_seo_pipeline.BlmBudget`, `plans_seo_pipeline.BlmRequest`, `plans_seo_pipeline.BlmRequestEvent`, `plans_seo_pipeline.BlmVendorSite`, `plans_seo_pipeline.ComplianceAuditLog`, `plans_seo_pipeline.ComplianceCheck`, `plans_seo_pipeline.ComplianceRule`, `plans_seo_pipeline.ComplianceRuleVersion`
 - `scripts/sql/add-blm-project-logo-table.sql`: `plans_seo_pipeline.BlmProjectLogo`
@@ -89,13 +94,13 @@
 - `scripts/sql/add-blm-sheet-import-tables.sql`: `plans_seo_pipeline.BlmSheetImportConfig`, `plans_seo_pipeline.BlmSheetImportRow`
 - `scripts/sql/add-blm-vendor-detail-table.sql`: `plans_seo_pipeline.BlmVendorDetail`
 
-Prisma model ที่โค้ดของ module นี้เรียก (21): `BlmAsanaConfig`, `BlmAsanaSavedProject`, `BlmAttachment`, `BlmAttachmentBlob`, `BlmBudget`, `BlmProject`, `BlmProjectLogo`, `BlmQuotaPackage`, `BlmQuotaReservation`, `BlmRequest`, `BlmRequestAsana`, `BlmRequestEvent`, `BlmSheetConfig`, `BlmSheetImportConfig`, `BlmSheetImportRow`, `BlmSheetSource`, `BlmVendorDetail`, `BlmVendorSite`, `Organization`, `Project`, `User`
+Prisma model ที่โค้ดของ module นี้เรียก (22): `BlmAsanaConfig`, `BlmAsanaSavedProject`, `BlmAsanaUserToken`, `BlmAttachment`, `BlmAttachmentBlob`, `BlmBudget`, `BlmProject`, `BlmProjectLogo`, `BlmQuotaPackage`, `BlmQuotaReservation`, `BlmRequest`, `BlmRequestAsana`, `BlmRequestEvent`, `BlmSheetConfig`, `BlmSheetImportConfig`, `BlmSheetImportRow`, `BlmSheetSource`, `BlmVendorDetail`, `BlmVendorSite`, `Organization`, `Project`, `User`
 
 ### Environment variable
 
-อ่านในไฟล์ของ module นี้: `ASANA_ACCESS_TOKEN`, `BLM_BUDGET_SHEET_WRITE`, `DATABASE_URL`, `MARS_PUBLIC_URL`, `NODE_ENV`, `VERCEL_ENV`, `VERCEL_PROJECT_PRODUCTION_URL`
+อ่านในไฟล์ของ module นี้: `ASANA_ACCESS_TOKEN`, `ASANA_OAUTH_CLIENT_ID`, `ASANA_OAUTH_CLIENT_SECRET`, `ASANA_OAUTH_REDIRECT_URI`, `ASANA_OAUTH_SCOPES`, `BLM_BUDGET_SHEET_WRITE`, `DATABASE_URL`, `MARS_PUBLIC_URL`, `NODE_ENV`, `VERCEL_ENV`, `VERCEL_PROJECT_PRODUCTION_URL`, `WP_ENCRYPTION_KEY`
 
-อ่านในโค้ดส่วนอื่นที่ module นี้เรียกต่อ: `GCP_AUDIENCE`, `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_SERVICE_ACCOUNT_EMAIL`, `GCP_WORKLOAD_IDENTITY_POOL_ID`, `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID`, `GOOGLE_DATA_EMAIL`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OIDC_AUDIENCE`, `GOOGLE_OIDC_PROJECT_ID`, `GOOGLE_OIDC_PROJECT_NUMBER`, `GOOGLE_OIDC_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_OIDC_WORKLOAD_IDENTITY_POOL_ID`, `GOOGLE_OIDC_WORKLOAD_IDENTITY_POOL_PROVIDER_ID`, `GOOGLE_SA_KEY_PATH`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, `VERCEL`, `WP_ENCRYPTION_KEY`
+อ่านในโค้ดส่วนอื่นที่ module นี้เรียกต่อ: `GCP_AUDIENCE`, `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_SERVICE_ACCOUNT_EMAIL`, `GCP_WORKLOAD_IDENTITY_POOL_ID`, `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID`, `GOOGLE_DATA_EMAIL`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OIDC_AUDIENCE`, `GOOGLE_OIDC_PROJECT_ID`, `GOOGLE_OIDC_PROJECT_NUMBER`, `GOOGLE_OIDC_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_OIDC_WORKLOAD_IDENTITY_POOL_ID`, `GOOGLE_OIDC_WORKLOAD_IDENTITY_POOL_PROVIDER_ID`, `GOOGLE_SA_KEY_PATH`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, `VERCEL`
 
 ### npm package
 
@@ -122,15 +127,15 @@ Prisma model ที่โค้ดของ module นี้เรียก (21)
 <details>
 <summary>Core: ฐานข้อมูล (`core-data`) — import 2 ไฟล์</summary>
 
-- `src/lib/crypto.ts` (ใช้ใน 3 ไฟล์)
-- `src/lib/prisma.ts` (ใช้ใน 39 ไฟล์)
+- `src/lib/crypto.ts` (ใช้ใน 4 ไฟล์)
+- `src/lib/prisma.ts` (ใช้ใน 42 ไฟล์)
 
 </details>
 
 <details>
 <summary>Core: โครงหน้าและ UI (`core-shell`) — import 11 ไฟล์</summary>
 
-- `src/components/ds/index.ts` (ใช้ใน 18 ไฟล์)
+- `src/components/ds/index.ts` (ใช้ใน 19 ไฟล์)
 - `src/components/layout/PageLoading.tsx` (ใช้ใน 1 ไฟล์)
 - `src/components/ui/button.tsx` (ใช้ใน 19 ไฟล์)
 - `src/components/ui/dialog.tsx` (ใช้ใน 10 ไฟล์)
@@ -195,10 +200,10 @@ Prisma model ที่โค้ดของ module นี้เรียก (21)
 
 ## ทดสอบ
 
-unit test 26 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
+unit test 27 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```bash
 npx tsx --test $(node scripts/modules/build.mjs --tests backlink-management)
 ```
 
-มีไฟล์ `.itest.ts` 4 ไฟล์ที่ต้องต่อฐานข้อมูลในเครื่อง ไม่อยู่ในคำสั่งด้านบน
+มีไฟล์ `.itest.ts` 5 ไฟล์ที่ต้องต่อฐานข้อมูลในเครื่อง ไม่อยู่ในคำสั่งด้านบน

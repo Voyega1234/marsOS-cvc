@@ -15,11 +15,11 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 179 ไฟล์ (unit test 25 ไฟล์)
+รวม 182 ไฟล์ (unit test 25 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
-| `src/app/(app)/line-tracking` | 23 |
+| `src/app/(app)/line-tracking` | 24 |
 | `src/app/api/conversions` | 2 |
 | `src/app/api/liff` | 1 |
 | `src/app/api/line-tracking` | 3 |
@@ -31,7 +31,7 @@
 | `src/app/line` | 3 |
 | `src/app/s` | 1 |
 | `src/app/t` | 1 |
-| `src/components/line-tracking` | 36 |
+| `src/components/line-tracking` | 38 |
 | `src/lib/line-tracking` | 103 |
 
 ไฟล์ที่ไม่มีกฎใน registry และถูกจัดเข้ามาอัตโนมัติ เพราะมีแต่ module นี้ที่เรียกใช้:

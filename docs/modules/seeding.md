@@ -10,14 +10,14 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 126 ไฟล์ (unit test 25 ไฟล์)
+รวม 137 ไฟล์ (unit test 26 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
 | `src/app/(app)/seeding` | 7 |
-| `src/app/api/seeding` | 21 |
-| `src/components/seeding` | 38 |
-| `src/lib/seeding` | 60 |
+| `src/app/api/seeding` | 24 |
+| `src/components/seeding` | 43 |
+| `src/lib/seeding` | 63 |
 
 ## หน้า
 
@@ -28,12 +28,14 @@
 ## API
 
 <details>
-<summary>21 route</summary>
+<summary>24 route</summary>
 
 | URL | Method | ไฟล์ |
 | --- | --- | --- |
 | `/api/seeding/alerts/[alertId]` | DELETE, PATCH | `src/app/api/seeding/alerts/[alertId]/route.ts` |
 | `/api/seeding/alerts/cron` | GET | `src/app/api/seeding/alerts/cron/route.ts` |
+| `/api/seeding/drafts/[draftId]/image` | DELETE, PATCH, POST, PUT | `src/app/api/seeding/drafts/[draftId]/image/route.ts` |
+| `/api/seeding/drafts/[draftId]` | DELETE, PATCH | `src/app/api/seeding/drafts/[draftId]/route.ts` |
 | `/api/seeding/images/[id]` | GET | `src/app/api/seeding/images/[id]/route.ts` |
 | `/api/seeding/posts/[postId]/image` | DELETE, POST, PUT | `src/app/api/seeding/posts/[postId]/image/route.ts` |
 | `/api/seeding/posts/[postId]/reply` | POST | `src/app/api/seeding/posts/[postId]/reply/route.ts` |
@@ -44,6 +46,7 @@
 | `/api/seeding/projects/[id]/alerts/send` | POST | `src/app/api/seeding/projects/[id]/alerts/send/route.ts` |
 | `/api/seeding/projects/[id]/alerts/settings` | PUT | `src/app/api/seeding/projects/[id]/alerts/settings/route.ts` |
 | `/api/seeding/projects/[id]/comments` | POST | `src/app/api/seeding/projects/[id]/comments/route.ts` |
+| `/api/seeding/projects/[id]/drafts` | GET, POST | `src/app/api/seeding/projects/[id]/drafts/route.ts` |
 | `/api/seeding/projects/[id]/export` | GET | `src/app/api/seeding/projects/[id]/export/route.ts` |
 | `/api/seeding/projects/[id]/logo` | DELETE, POST | `src/app/api/seeding/projects/[id]/logo/route.ts` |
 | `/api/seeding/projects/[id]/posts` | PATCH | `src/app/api/seeding/projects/[id]/posts/route.ts` |
@@ -67,9 +70,10 @@
 ไฟล์ SQL ที่สร้างตารางของ module นี้ (รันบนฐานข้อมูลจริงแล้ว ห้ามรันซ้ำโดยไม่ถามเจ้าของระบบ):
 
 - `scripts/sql/add-seeding-alerts-tables.sql`: `plans_seo_pipeline.sd_alert_items`, `plans_seo_pipeline.sd_alert_settings`, `plans_seo_pipeline.sd_alerts`
+- `scripts/sql/add-seeding-lemon8-tables.sql`: `plans_seo_pipeline.sd_drafts`
 - `scripts/sql/add-seeding-tables.sql`: `plans_seo_pipeline.sd_comments`, `plans_seo_pipeline.sd_images`, `plans_seo_pipeline.sd_posts`, `plans_seo_pipeline.sd_projects`, `plans_seo_pipeline.sd_ranks`, `plans_seo_pipeline.sd_searches`
 
-Prisma model ที่โค้ดของ module นี้เรียก (9): `SdAlert`, `SdAlertItem`, `SdAlertSetting`, `SdComment`, `SdImage`, `SdPost`, `SdProject`, `SdRank`, `SdSearch`
+Prisma model ที่โค้ดของ module นี้เรียก (10): `SdAlert`, `SdAlertItem`, `SdAlertSetting`, `SdComment`, `SdDraft`, `SdImage`, `SdPost`, `SdProject`, `SdRank`, `SdSearch`
 
 ### Environment variable
 
@@ -79,12 +83,12 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 
 ### npm package
 
-ไฟล์ของ module นี้ import ตรง: `lucide-react@^0.454.0`, `next@14.2.35`, `node-html-parser@^9.0.4`, `react@^18`, `sharp@^0.35.2`, `sonner@^1.7.0`
+ไฟล์ของ module นี้ import ตรง: `@prisma/client@^5.22.0`, `lucide-react@^0.454.0`, `next@14.2.35`, `node-html-parser@^9.0.4`, `react@^18`, `sharp@^0.35.2`, `sonner@^1.7.0`
 
 <details>
-<summary>ผ่านโค้ดส่วนอื่นที่เรียกต่อ (9)</summary>
+<summary>ผ่านโค้ดส่วนอื่นที่เรียกต่อ (8)</summary>
 
-`@prisma/client@^5.22.0`, `@radix-ui/react-dialog@^1.1.15`, `@radix-ui/react-label@^2.1.0`, `@radix-ui/react-slot@^1.2.4`, `@radix-ui/react-switch@^1.1.0`, `@supabase/ssr@^0.12.4`, `class-variance-authority@^0.7.1`, `clsx@^2.1.1`, `tailwind-merge@^2.5.4`
+`@radix-ui/react-dialog@^1.1.15`, `@radix-ui/react-label@^2.1.0`, `@radix-ui/react-slot@^1.2.4`, `@radix-ui/react-switch@^1.1.0`, `@supabase/ssr@^0.12.4`, `class-variance-authority@^0.7.1`, `clsx@^2.1.1`, `tailwind-merge@^2.5.4`
 
 </details>
 
@@ -110,9 +114,9 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 <details>
 <summary>Core: AI (`core-ai`) — import 3 ไฟล์</summary>
 
-- `src/lib/logAIJob.ts` (ใช้ใน 5 ไฟล์)
-- `src/lib/openrouter.ts` (ใช้ใน 2 ไฟล์)
-- `src/lib/orClient.ts` (ใช้ใน 2 ไฟล์)
+- `src/lib/logAIJob.ts` (ใช้ใน 6 ไฟล์)
+- `src/lib/openrouter.ts` (ใช้ใน 3 ไฟล์)
+- `src/lib/orClient.ts` (ใช้ใน 3 ไฟล์)
 
 </details>
 
@@ -126,22 +130,22 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 <details>
 <summary>Core: ฐานข้อมูล (`core-data`) — import 1 ไฟล์</summary>
 
-- `src/lib/prisma.ts` (ใช้ใน 10 ไฟล์)
+- `src/lib/prisma.ts` (ใช้ใน 11 ไฟล์)
 
 </details>
 
 <details>
 <summary>Core: โครงหน้าและ UI (`core-shell`) — import 9 ไฟล์</summary>
 
-- `src/components/ds/index.ts` (ใช้ใน 22 ไฟล์)
+- `src/components/ds/index.ts` (ใช้ใน 25 ไฟล์)
 - `src/components/layout/PageLoading.tsx` (ใช้ใน 3 ไฟล์)
-- `src/components/ui/button.tsx` (ใช้ใน 22 ไฟล์)
-- `src/components/ui/dialog.tsx` (ใช้ใน 4 ไฟล์)
-- `src/components/ui/input.tsx` (ใช้ใน 5 ไฟล์)
+- `src/components/ui/button.tsx` (ใช้ใน 24 ไฟล์)
+- `src/components/ui/dialog.tsx` (ใช้ใน 6 ไฟล์)
+- `src/components/ui/input.tsx` (ใช้ใน 7 ไฟล์)
 - `src/components/ui/sheet.tsx` (ใช้ใน 1 ไฟล์)
 - `src/components/ui/switch.tsx` (ใช้ใน 2 ไฟล์)
-- `src/components/ui/textarea.tsx` (ใช้ใน 4 ไฟล์)
-- `src/lib/utils.ts` (ใช้ใน 14 ไฟล์)
+- `src/components/ui/textarea.tsx` (ใช้ใน 5 ไฟล์)
+- `src/lib/utils.ts` (ใช้ใน 18 ไฟล์)
 
 </details>
 
@@ -162,14 +166,14 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 <details>
 <summary>Shared: ไฟล์ร่วมอื่น ๆ (`shared-misc`) — import 1 ไฟล์</summary>
 
-- `src/lib/imageDownscale.ts` (ใช้ใน 2 ไฟล์)
+- `src/lib/imageDownscale.ts` (ใช้ใน 3 ไฟล์)
 
 </details>
 
 <details>
 <summary>Website Builder (`website-builder`) — import 1 ไฟล์</summary>
 
-- `src/lib/website-builder/humanizer.ts` (ใช้ใน 1 ไฟล์)
+- `src/lib/website-builder/humanizer.ts` (ใช้ใน 2 ไฟล์)
 
 </details>
 
@@ -212,7 +216,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 
 ## ทดสอบ
 
-unit test 25 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
+unit test 26 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```bash
 npx tsx --test $(node scripts/modules/build.mjs --tests seeding)

@@ -54,9 +54,9 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 ไฟล์ของ module นี้ import ตรง: `docx@9.5.1`, `exceljs@^4.4.0`, `lucide-react@^0.454.0`, `next@14.2.35`, `pptxgenjs@^4.0.1`, `react@^18`, `sonner@^1.7.0`, `typescript@^5`
 
 <details>
-<summary>ผ่านโค้ดส่วนอื่นที่เรียกต่อ (17)</summary>
+<summary>ผ่านโค้ดส่วนอื่นที่เรียกต่อ (18)</summary>
 
-`@prisma/client@^5.22.0`, `@radix-ui/react-dialog@^1.1.15`, `@radix-ui/react-dropdown-menu@^2.1.1`, `@radix-ui/react-label@^2.1.0`, `@radix-ui/react-popover@^1.1.15`, `@radix-ui/react-select@^2.1.1`, `@radix-ui/react-slot@^1.2.4`, `@radix-ui/react-tooltip@^1.2.8`, `@supabase/ssr@^0.12.4`, `@vercel/oidc@^3.8.0`, `class-variance-authority@^0.7.1`, `clsx@^2.1.1`, `google-auth-library@^10.9.0`, `googleapis@^173.0.0`, `node-html-parser@^9.0.4`, `recharts@^2.15.4`, `tailwind-merge@^2.5.4`
+`@prisma/client@^5.22.0`, `@radix-ui/react-dialog@^1.1.15`, `@radix-ui/react-dropdown-menu@^2.1.1`, `@radix-ui/react-label@^2.1.0`, `@radix-ui/react-popover@^1.1.15`, `@radix-ui/react-select@^2.1.1`, `@radix-ui/react-slot@^1.2.4`, `@radix-ui/react-tooltip@^1.2.8`, `@supabase/ssr@^0.12.4`, `@vercel/oidc@^3.8.0`, `class-variance-authority@^0.7.1`, `clsx@^2.1.1`, `google-auth-library@^10.9.0`, `googleapis@^173.0.0`, `node-html-parser@^9.0.4`, `react-dom@^18`, `recharts@^2.15.4`, `tailwind-merge@^2.5.4`
 
 </details>
 
@@ -213,7 +213,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 230 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 233 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
@@ -221,13 +221,13 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 | [AI Cost](ai-cost.md) | 1 |
 | [Shared: เครื่องมือบทความ](article-engine.md) | 7 |
 | [Backlink Management](backlink-management.md) | 11 |
-| [Brand Radar](brand-radar.md) | 38 |
+| [Brand Radar](brand-radar.md) | 40 |
 | [Content Engine](content-engine.md) | 7 |
 | [Core: AI](core-ai.md) | 4 |
 | [Core: Login และสิทธิ์](core-auth.md) | 7 |
 | [Core: ฐานข้อมูล](core-data.md) | 2 |
 | [Core: โครงหน้าและ UI](core-shell.md) | 23 |
-| [LINE Tracking](line-tracking.md) | 44 |
+| [LINE Tracking](line-tracking.md) | 45 |
 | [Local SEO](local-seo.md) | 16 |
 | [PBN Backlinks](pbn-backlinks.md) | 1 |
 | [Shared: ข้อมูล Google และ DataForSEO](seo-data.md) | 2 |
