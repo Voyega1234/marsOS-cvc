@@ -10,12 +10,17 @@ import {
   canReadComments,
   commentQuoteUsd,
   type Competitor,
+  type DraftDTO,
   type Platform,
   type PostDTO,
   type ReadablePlatform,
+  type SearchDTO,
 } from "@/lib/seeding/types";
 
 export type PostView = "answerable" | "selected" | "all";
+
+/** A board column, the skipped posts, or every status. */
+export type StageFilter = "all" | "found" | "reply" | "choose" | "ready" | "done" | "skip";
 
 export interface PostFilter {
   view: PostView;
@@ -24,6 +29,10 @@ export interface PostFilter {
   /** "all" = every platform. */
   platform: Platform | "all";
   query: string;
+  /** One scan day (see scanDays). Missing or null = every day. */
+  scan?: Pick<ScanDay, "searchIds" | "draftIds"> | null;
+  /** Missing = every status. Only the summary table sets it. */
+  stage?: StageFilter;
 }
 
 export function bestRank(p: PostDTO): number | null {
@@ -53,12 +62,25 @@ function matchesKeyword(p: PostDTO, keyword: string): boolean {
   return !keyword || p.ranks.some((r) => r.keyword === keyword);
 }
 
+function matchesScan(p: PostDTO, scan: PostFilter["scan"]): boolean {
+  return !scan || p.ranks.some((r) => scan.searchIds.has(r.searchId));
+}
+
+function matchesStage(p: PostDTO, stage: StageFilter | undefined): boolean {
+  if (!stage || stage === "all") return true;
+  if (stage === "skip") return p.answerable && p.workStatus === "skip";
+  return stageOf(p) === stage;
+}
+
+/** Every filter except the platform and the status, which the chips count on their own. */
+function matchesBase(p: PostDTO, f: PostFilter, q: string): boolean {
+  return matchesView(p, f.view) && matchesKeyword(p, f.keyword) && matchesScan(p, f.scan) && matchesQuery(p, q);
+}
+
 /** Keeps the order the server sent (answerable first, then score). */
 export function filterPosts(posts: PostDTO[], f: PostFilter): PostDTO[] {
   const q = f.query.trim().toLowerCase();
-  return posts.filter(
-    (p) => matchesView(p, f.view) && matchesKeyword(p, f.keyword) && (f.platform === "all" || p.platform === f.platform) && matchesQuery(p, q),
-  );
+  return posts.filter((p) => matchesBase(p, f, q) && (f.platform === "all" || p.platform === f.platform) && matchesStage(p, f.stage));
 }
 
 /** Post counts per platform under every filter except the platform one, so the chips show what a click would give. */
@@ -66,10 +88,130 @@ export function platformCounts(posts: PostDTO[], f: PostFilter): Map<Platform, n
   const q = f.query.trim().toLowerCase();
   const out = new Map<Platform, number>();
   for (const p of posts) {
-    if (!matchesView(p, f.view) || !matchesKeyword(p, f.keyword) || !matchesQuery(p, q)) continue;
+    if (!matchesBase(p, f, q) || !matchesStage(p, f.stage)) continue;
     out.set(p.platform, (out.get(p.platform) ?? 0) + 1);
   }
   return out;
+}
+
+/**
+ * The status group of a new Lemon8 post, on the same scale as the replies: "ready" (พร้อมโพสต์) sits with พร้อมตอบ and
+ * "done" (โพสต์แล้ว) with ตอบแล้ว. The AI has already written the text, so anything earlier waits for the team to choose.
+ */
+export function draftStage(d: Pick<DraftDTO, "workStatus">): Stage | null {
+  if (d.workStatus === "skip") return null;
+  if (d.workStatus === "done") return "done";
+  if (d.workStatus === "ready") return "ready";
+  return "choose";
+}
+
+function draftMatchesScan(d: DraftDTO, scan: PostFilter["scan"]): boolean {
+  return !scan || scan.draftIds.has(d.id);
+}
+
+function draftMatchesStage(d: DraftDTO, stage: StageFilter | undefined): boolean {
+  if (!stage || stage === "all") return true;
+  if (stage === "skip") return d.workStatus === "skip";
+  return draftStage(d) === stage;
+}
+
+function draftMatchesBase(d: DraftDTO, f: PostFilter, q: string): boolean {
+  if (f.platform !== "all" && f.platform !== "lemon8") return false;
+  return (
+    (f.view !== "selected" || d.selected) &&
+    (!f.keyword || d.keyword === f.keyword) &&
+    draftMatchesScan(d, f.scan) &&
+    (!q || [d.title, d.body, d.keyword, d.note ?? "", d.assignee ?? ""].some((t) => t.toLowerCase().includes(q)))
+  );
+}
+
+/** New Lemon8 posts under the same filter as the replies. They count as Lemon8, so another platform hides them. */
+export function filterDrafts(drafts: DraftDTO[], f: PostFilter): DraftDTO[] {
+  const q = f.query.trim().toLowerCase();
+  return drafts.filter((d) => draftMatchesBase(d, f, q) && draftMatchesStage(d, f.stage));
+}
+
+/** Rows per status under every filter except the status one, so the chips show what a click would give. */
+export function stageCounts(posts: PostDTO[], drafts: DraftDTO[], f: PostFilter): Record<StageFilter, number> {
+  const q = f.query.trim().toLowerCase();
+  const out: Record<StageFilter, number> = { all: 0, found: 0, reply: 0, choose: 0, ready: 0, done: 0, skip: 0 };
+  for (const p of posts) {
+    if (!matchesBase(p, f, q) || (f.platform !== "all" && p.platform !== f.platform)) continue;
+    out.all++;
+    const s = stageOf(p);
+    if (s) out[s]++;
+    else if (p.answerable) out.skip++;
+  }
+  for (const d of drafts) {
+    if (!draftMatchesBase(d, f, q)) continue;
+    out.all++;
+    out[draftStage(d) ?? "skip"]++;
+  }
+  return out;
+}
+
+/** The calendar day in Thailand of a timestamp, as YYYY-MM-DD. Thailand is UTC+7 all year. Empty when the text is not a date. */
+export function thaiDay(iso: string): string {
+  const t = new Date(iso).getTime();
+  return Number.isNaN(t) ? "" : new Date(t + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+const THAI_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+
+/** "2026-12-23" as "23 ธ.ค. 2569" (Buddhist year, as the rest of the page shows dates). */
+export function scanDayLabel(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  if (!y || !m || !d || !THAI_MONTHS[m - 1]) return day;
+  return `${d} ${THAI_MONTHS[m - 1]} ${y + 543}`;
+}
+
+export interface ScanDay {
+  /** YYYY-MM-DD in Thailand. */
+  day: string;
+  /** The keyword pulls started on that day that some post or Lemon8 post still points at. */
+  searchIds: Set<string>;
+  /** The new Lemon8 posts of that day. */
+  draftIds: Set<string>;
+  /** Answerable posts plus Lemon8 posts of that day. */
+  count: number;
+}
+
+/**
+ * The days the team pulled keywords on, newest first, for the "work only on the new round" filter.
+ * A post belongs to the day of the pull that last found it; a Lemon8 post to the day of the pull it was written from
+ * (or, when that pull was deleted, to the day it was written).
+ */
+export function scanDays(searches: Pick<SearchDTO, "id" | "createdAt">[], posts: PostDTO[], drafts: DraftDTO[]): ScanDay[] {
+  const dayOf = new Map<string, string>();
+  for (const s of searches) {
+    const day = thaiDay(s.createdAt);
+    if (day) dayOf.set(s.id, day);
+  }
+  const byDay = new Map<string, ScanDay>();
+  const at = (day: string) => {
+    let x = byDay.get(day);
+    if (!x) byDay.set(day, (x = { day, searchIds: new Set<string>(), draftIds: new Set<string>(), count: 0 }));
+    return x;
+  };
+  for (const p of posts) {
+    const days = new Set<string>();
+    for (const r of p.ranks) {
+      const day = dayOf.get(r.searchId);
+      if (!day) continue;
+      at(day).searchIds.add(r.searchId);
+      days.add(day);
+    }
+    if (p.answerable) days.forEach((day) => { at(day).count++; });
+  }
+  for (const d of drafts) {
+    // A post whose pull is gone (deleted keyword) falls back to the day it was written.
+    const day = (d.searchId ? dayOf.get(d.searchId) : undefined) || thaiDay(d.createdAt);
+    if (!day) continue;
+    const x = at(day);
+    x.draftIds.add(d.id);
+    x.count++;
+  }
+  return Array.from(byDay.values()).sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
 }
 
 export function viewCounts(posts: PostDTO[]): Record<PostView, number> {

@@ -5,7 +5,7 @@
  * The paid work starts only from the confirm button in the dialog; opening the panel never starts it.
  */
 import { useState } from "react";
-import { Loader2, Sparkles } from "lucide-react";
+import { CheckCircle2, Loader2, Sparkles } from "lucide-react";
 import { Chip, EmptyState, Panel } from "@/components/ds";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { DRAFT_STATUS_LABEL, type DraftDTO, type Lemon8Setup } from "@/lib/seeding/types";
 import Lemon8SetupFields, { lemon8MaxUsd, lemon8SetupValid } from "./Lemon8SetupFields";
 import { SD_API, thb } from "./shared";
-import type { Lemon8Jobs } from "./useLemon8";
+import type { DraftPatch, Lemon8Jobs } from "./useLemon8";
 
 type DoneSearch = { id: string; keyword: string; answerableCount: number };
 
@@ -25,18 +25,48 @@ function bodyPreview(body: string): string {
   return body.replace(/\s*\n\s*/g, " ").trim();
 }
 
-function DraftCard({ d, busyImage, onOpen }: { d: DraftDTO; busyImage: boolean; onOpen: (id: string) => void }) {
+/** The status of a card in one click. พร้อมโพสต์ puts the post in the same status group as พร้อมตอบ of the replies. */
+function StatusButtons({ d, onPatch }: { d: DraftDTO; onPatch: (id: string, p: DraftPatch) => void }) {
+  const set = (workStatus: DraftDTO["workStatus"]) => onPatch(d.id, { workStatus });
+  if (d.workStatus === "ready") {
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        <Button type="button" size="sm" className="flex-1" onClick={() => set("done")}>โพสต์แล้ว</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => set("todo")}>ยกเลิก</Button>
+      </div>
+    );
+  }
+  if (d.workStatus === "done") {
+    return <Button type="button" size="sm" variant="outline" className="w-full" onClick={() => set("ready")}>ย้อนกลับเป็นพร้อมโพสต์</Button>;
+  }
+  return (
+    <Button type="button" size="sm" variant={d.workStatus === "skip" ? "outline" : "default"} className="w-full" onClick={() => set("ready")}>
+      <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+      พร้อมโพสต์
+    </Button>
+  );
+}
+
+function DraftCard({ d, busyImage, onOpen, onPatch }: {
+  d: DraftDTO;
+  busyImage: boolean;
+  onOpen: (id: string) => void;
+  onPatch: (id: string, p: DraftPatch) => void;
+}) {
   const cover = d.imageIds[0];
   const running = busyImage || d.imageStatus === "running";
   const chosen = d.selected || d.workStatus === "ready" || d.workStatus === "done";
   return (
+    <div
+      className={cn(
+        "grid grid-cols-1 content-start gap-2 rounded-2xl border border-gray-200 bg-white/80 p-2 transition hover:shadow-md",
+        chosen && "ring-2 ring-emerald-400",
+      )}
+    >
     <button
       type="button"
       onClick={() => onOpen(d.id)}
-      className={cn(
-        "grid grid-cols-1 content-start gap-2 rounded-2xl border border-gray-200 bg-white/80 p-2 text-left transition hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        chosen && "ring-2 ring-emerald-400",
-      )}
+      className="grid grid-cols-1 content-start gap-2 rounded-xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl">
         {cover ? (
@@ -68,6 +98,8 @@ function DraftCard({ d, busyImage, onOpen }: { d: DraftDTO; busyImage: boolean; 
         </div>
       </div>
     </button>
+    <StatusButtons d={d} onPatch={onPatch} />
+    </div>
   );
 }
 
@@ -131,7 +163,7 @@ function WriteDialog({ doneSearches, setup, onSetupChange, onClose, onConfirm }:
   );
 }
 
-export default function Lemon8Panel({ lemon8, drafts, doneSearches, setup, onSetupChange, aiReady, onOpen }: {
+export default function Lemon8Panel({ lemon8, drafts, doneSearches, setup, onSetupChange, aiReady, onOpen, onPatch }: {
   lemon8: Lemon8Jobs;
   /** Drafts already filtered by the board's keyword/query filter. */
   drafts: DraftDTO[];
@@ -141,6 +173,7 @@ export default function Lemon8Panel({ lemon8, drafts, doneSearches, setup, onSet
   onSetupChange: (s: Lemon8Setup) => void;
   aiReady: boolean;
   onOpen: (draftId: string) => void;
+  onPatch: (draftId: string, p: DraftPatch) => void;
 }) {
   const [writing, setWriting] = useState(false);
   const noKeyword = doneSearches.length === 0;
@@ -156,7 +189,7 @@ export default function Lemon8Panel({ lemon8, drafts, doneSearches, setup, onSet
   return (
     <Panel
       title="โพสต์ใหม่ลง Lemon8"
-      subtitle="ตัวอย่างโพสต์ที่ AI เขียนจาก keyword ที่ดึงมา ไม่ซ้ำกัน กดการ์ดเพื่อแก้ข้อความ สร้างรูปใหม่ หรืออัปโหลดรูป"
+      subtitle="ตัวอย่างโพสต์ที่ AI เขียนจาก keyword ที่ดึงมา ไม่ซ้ำกัน กดการ์ดเพื่อแก้ข้อความ สร้างรูปใหม่ หรืออัปโหลดรูป ตรวจแล้วกด พร้อมโพสต์"
       actions={action}
     >
       {lemon8.storageMissing ? (
@@ -186,9 +219,9 @@ export default function Lemon8Panel({ lemon8, drafts, doneSearches, setup, onSet
           ) : (
             <>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                {drafts.map((d) => <DraftCard key={d.id} d={d} busyImage={lemon8.busyImages.has(d.id)} onOpen={onOpen} />)}
+                {drafts.map((d) => <DraftCard key={d.id} d={d} busyImage={lemon8.busyImages.has(d.id)} onOpen={onOpen} onPatch={onPatch} />)}
               </div>
-              <p className="text-xs text-gray-500">การ์ดเหล่านี้ขึ้นในตารางสรุปด้านล่างด้วย เป็นแถว โพสต์ใหม่ (Lemon8) แยกจากการตอบ comment</p>
+              <p className="text-xs text-gray-500">การ์ดเหล่านี้ขึ้นในตารางสรุปด้านล่างด้วย เป็นแถว โพสต์ใหม่ (Lemon8) แยกจากการตอบ comment โพสต์ที่กด พร้อมโพสต์ แล้วจะขึ้นในคอลัมน์ พร้อมตอบ ของบอร์ดด้วย</p>
             </>
           )}
         </div>

@@ -4,14 +4,16 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { REPLY_EST_USD, type PostDTO, type ProjectDTO } from "@/lib/seeding/types";
+import { Chip } from "@/components/ds";
+import { REPLY_EST_USD, type DraftDTO, type PostDTO, type ProjectDTO } from "@/lib/seeding/types";
 import AiJobDialog from "./AiJobDialog";
-import { STAGES, STAGE_LABEL, boardColumns, moveTo, nextBatch, planCommentRead, planReply, stageOf, type Stage } from "./filters";
+import { STAGES, STAGE_LABEL, boardColumns, draftStage, moveTo, nextBatch, planCommentRead, planReply, stageOf, type Stage } from "./filters";
 import HScroll from "./HScroll";
 import PostCard from "./PostCard";
 import type { PostPatch } from "./PostRow";
 import ReadCommentsDialog, { DEFAULT_READ_PER_POST } from "./ReadCommentsDialog";
-import { thb } from "./shared";
+import { SD_API, thb } from "./shared";
+import type { DraftPatch } from "./useLemon8";
 import type { PaidJobs } from "./usePaidJobs";
 
 const COLUMNS: { stage: Stage; dot: string; empty: string }[] = [
@@ -31,12 +33,63 @@ function failedLast(posts: PostDTO[], failed: (p: PostDTO) => boolean): PostDTO[
 }
 
 /**
+ * A new Lemon8 post the team marked พร้อมโพสต์ or โพสต์แล้ว. It sits in the same column as the replies of that status,
+ * but it is not dragged: its status is changed with the buttons here, in the Lemon8 panel or in the table.
+ */
+function DraftBoardCard({ d, stage, onOpen, onPatch }: {
+  d: DraftDTO;
+  stage: Stage;
+  onOpen: (id: string) => void;
+  onPatch: (id: string, p: DraftPatch) => void;
+}) {
+  const cover = d.imageIds[0];
+  return (
+    <li
+      className={cn(
+        "overflow-hidden rounded-2xl border border-l-4 border-l-lime-400",
+        stage === "ready" ? "border-emerald-400 bg-emerald-50 dark:border-emerald-400/50 dark:bg-emerald-500/10" : "border-input bg-white/80 dark:bg-white/5",
+      )}
+    >
+      <div className="grid grid-cols-1 gap-2 p-3">
+        <div className="flex items-start gap-2">
+          {cover ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={`${SD_API}/images/${cover}`} alt="" loading="lazy" className="h-16 w-12 shrink-0 rounded-md object-cover" />
+          ) : null}
+          <div className="grid min-w-0 grid-cols-1 gap-1">
+            <div><Chip tone="info">โพสต์ใหม่ (Lemon8)</Chip></div>
+            <button
+              type="button"
+              onClick={() => onOpen(d.id)}
+              className="line-clamp-2 rounded text-left text-sm font-medium text-brand-blue [overflow-wrap:anywhere] hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {d.title}
+            </button>
+            <div className="truncate text-xs text-gray-500">{d.keyword}</div>
+          </div>
+        </div>
+        {stage === "ready" ? (
+          <div className="flex flex-wrap gap-1.5">
+            <Button type="button" size="sm" className="flex-1" onClick={() => onPatch(d.id, { workStatus: "done" })}>โพสต์แล้ว</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => onPatch(d.id, { workStatus: "todo" })}>ยกเลิก</Button>
+          </div>
+        ) : (
+          <Button type="button" size="sm" variant="outline" onClick={() => onPatch(d.id, { workStatus: "ready" })}>ย้อนกลับเป็นพร้อมโพสต์</Button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/**
  * Posts as cards in five columns, left to right. A card can be dragged to another column, or moved with the list on it. The buttons here only open the existing dialogs; the paid work
  * starts from the confirm button inside them.
  */
-export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, onPatch, onOpen, onComments }: {
+export default function PostBoard({ posts, drafts, project, apifyReady, aiReady, jobs, onPatch, onOpen, onComments, onOpenDraft, onPatchDraft }: {
   /** Already filtered. Posts that are not on the board (not answerable, skipped) are ignored. */
   posts: PostDTO[];
+  /** New Lemon8 posts, already filtered. Only the ones marked พร้อมโพสต์ or โพสต์แล้ว are drawn. */
+  drafts: DraftDTO[];
   project: ProjectDTO;
   apifyReady: boolean;
   aiReady: boolean;
@@ -44,10 +97,16 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
   onPatch: (ids: string[], patch: PostPatch) => void;
   onOpen: (id: string) => void;
   onComments: (id: string) => void;
+  onOpenDraft: (id: string) => void;
+  onPatchDraft: (id: string, p: DraftPatch) => void;
 }) {
   const [dialog, setDialog] = useState<"comments" | "reply" | null>(null);
   const [shown, setShown] = useState(() => Object.fromEntries(STAGES.map((s) => [s, CARDS_PER_STEP])) as Record<Stage, number>);
   const cols = useMemo(() => boardColumns(posts), [posts]);
+  const draftCols = useMemo(() => ({
+    ready: drafts.filter((d) => draftStage(d) === "ready" && d.workStatus === "ready"),
+    done: drafts.filter((d) => draftStage(d) === "done"),
+  }), [drafts]);
   const hasLinks = project.links.length > 0;
 
   const [dragId, setDragId] = useState<string | null>(null);
@@ -103,6 +162,8 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
         {COLUMNS.map(({ stage, dot, empty }) => {
           const title = STAGE_LABEL[stage];
           const col = cols[stage];
+          const colDrafts = stage === "ready" ? draftCols.ready : stage === "done" ? draftCols.done : [];
+          const total = col.length + colDrafts.length;
           const top = col.reduce((m, p) => Math.max(m, p.score), 0);
           const visible = col.slice(0, shown[stage]);
           const reading = stage === "found" ? col.filter((p) => jobs.busyComments.has(p.id)).length : 0;
@@ -135,9 +196,12 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
                 <div className="flex items-center gap-2">
                   <span aria-hidden className={cn("h-2.5 w-2.5 rounded-full", dot)} />
                   <h3 className="min-w-0 flex-1 text-sm font-semibold text-brand-navy">{title}</h3>
-                  <span className="text-sm tabular-nums text-gray-600">{col.length}</span>
+                  <span className="text-sm tabular-nums text-gray-600">{total}</span>
                 </div>
-                <p className="mt-0.5 text-xs text-gray-500">{col.length > 0 ? `คะแนนสูงสุด ${top}` : "ยังไม่มีโพสต์"}</p>
+                <p className="mt-0.5 text-xs text-gray-500">
+                  {col.length > 0 ? `คะแนนสูงสุด ${top}` : colDrafts.length > 0 ? "" : "ยังไม่มีโพสต์"}
+                  {colDrafts.length > 0 ? `${col.length > 0 ? " · " : ""}โพสต์ใหม่ Lemon8 ${colDrafts.length}` : ""}
+                </p>
               </header>
 
               {stage === "found" && col.length > 0 ? (
@@ -178,11 +242,12 @@ export default function PostBoard({ posts, project, apifyReady, aiReady, jobs, o
                 <p className="text-xs text-gray-500">กดคัดลอกแล้ววางคำตอบในโพสต์เอง ระบบไม่โพสต์แทน</p>
               ) : null}
 
-              {col.length === 0 ? (
+              {total === 0 ? (
                 <p className="py-4 text-center text-xs text-gray-500">{empty}</p>
               ) : (
                 // Each column scrolls on its own, so the summary table below the board stays within reach.
                 <ul className="max-h-[44rem] space-y-2 overflow-y-auto">
+                  {colDrafts.map((d) => <DraftBoardCard key={d.id} d={d} stage={stage} onOpen={onOpenDraft} onPatch={onPatchDraft} />)}
                   {visible.map((p) => (
                     <PostCard
                       key={p.id}

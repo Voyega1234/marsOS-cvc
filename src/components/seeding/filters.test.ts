@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   boardColumns,
+  draftStage,
+  filterDrafts,
   filterPosts,
   initials,
   moveTo,
@@ -22,9 +24,13 @@ import {
   planImage,
   planReply,
   platformCounts,
+  scanDayLabel,
+  scanDays,
+  stageCounts,
+  thaiDay,
   viewCounts,
 } from "./filters";
-import type { PostDTO } from "@/lib/seeding/types";
+import type { DraftDTO, PostDTO } from "@/lib/seeding/types";
 import { makePost } from "@/lib/seeding/test-post";
 
 function post(over: Partial<PostDTO> & { id: string }): PostDTO {
@@ -231,4 +237,130 @@ test("reasonFor", () => {
   );
   const own = post({ id: "a", ranks: [{ searchId: "s", keyword: "k", rank: 2 }], commentReadAt: "2026-01-01", commenters: null, mentions: { competitors: [], own: comp("Me", 2) } });
   assert.equal(reasonFor(own), "อันดับ Google 2 · คนคุย 0 คน · มีคนพูดถึงเราแล้ว");
+});
+
+// --- Status filter of the summary table, new Lemon8 posts, scan days ---
+
+function draft(over: Partial<DraftDTO> & { id: string }): DraftDTO {
+  return {
+    projectId: "p",
+    searchId: "s1",
+    keyword: "k1",
+    title: `draft ${over.id}`,
+    titleOptions: [],
+    body: "body",
+    hashtags: [],
+    imagePlan: [],
+    imageIds: [],
+    imageStatus: "none",
+    imageError: null,
+    selected: false,
+    workStatus: "todo",
+    assignee: null,
+    note: null,
+    costUsd: 0,
+    createdAt: "2026-12-20T03:00:00Z",
+    ...over,
+  } as DraftDTO;
+}
+
+const rank = (searchId: string, keyword: string) => [{ searchId, keyword, rank: 1 }];
+// Thai time: s1 was pulled on 20 Dec, s2 on 23 Dec (22 Dec 18:00 UTC is already 23 Dec 01:00 in Thailand).
+const pulls = [
+  { id: "s1", createdAt: "2026-12-20T02:00:00Z" },
+  { id: "s2", createdAt: "2026-12-22T18:00:00Z" },
+];
+const found = post({ id: "f", answerable: true, ranks: rank("s1", "k1") });
+const ready = post({ id: "r", answerable: true, workStatus: "ready", ranks: rank("s2", "k2") });
+const skipped = post({ id: "x", answerable: true, workStatus: "skip", ranks: rank("s2", "k2") });
+const website = post({ id: "w", answerable: false, platform: "web", ranks: rank("s2", "k2") });
+const stagePosts = [found, ready, skipped, website];
+const base = { view: "all" as const, keyword: "", platform: "all" as const, query: "" };
+
+test("filterPosts keeps one work status when the table asks for it", () => {
+  assert.deepEqual(filterPosts(stagePosts, { ...base, stage: "ready" }).map((p) => p.id), ["r"]);
+  assert.deepEqual(filterPosts(stagePosts, { ...base, stage: "found" }).map((p) => p.id), ["f"]);
+  assert.deepEqual(filterPosts(stagePosts, { ...base, stage: "skip" }).map((p) => p.id), ["x"]);
+  assert.equal(filterPosts(stagePosts, { ...base, stage: "all" }).length, 4);
+  assert.equal(filterPosts(stagePosts, base).length, 4);
+});
+
+test("draftStage puts พร้อมโพสต์ with พร้อมตอบ and โพสต์แล้ว with ตอบแล้ว", () => {
+  assert.equal(draftStage({ workStatus: "todo" }), "choose");
+  assert.equal(draftStage({ workStatus: "doing" }), "choose");
+  assert.equal(draftStage({ workStatus: "ready" }), "ready");
+  assert.equal(draftStage({ workStatus: "done" }), "done");
+  assert.equal(draftStage({ workStatus: "skip" }), null);
+});
+
+test("filterDrafts follows the status, keyword, platform, tick and search filters", () => {
+  const ds = [
+    draft({ id: "d1" }),
+    draft({ id: "d2", workStatus: "ready", selected: true, keyword: "k2", searchId: "s2" }),
+    draft({ id: "d3", workStatus: "skip" }),
+  ];
+  assert.deepEqual(filterDrafts(ds, { ...base, stage: "ready" }).map((d) => d.id), ["d2"]);
+  assert.deepEqual(filterDrafts(ds, { ...base, stage: "choose" }).map((d) => d.id), ["d1"]);
+  assert.deepEqual(filterDrafts(ds, { ...base, stage: "skip" }).map((d) => d.id), ["d3"]);
+  assert.deepEqual(filterDrafts(ds, { ...base, stage: "found" }), []);
+  assert.deepEqual(filterDrafts(ds, { ...base, view: "selected" }).map((d) => d.id), ["d2"]);
+  assert.deepEqual(filterDrafts(ds, { ...base, keyword: "k2" }).map((d) => d.id), ["d2"]);
+  assert.equal(filterDrafts(ds, { ...base, platform: "lemon8" }).length, 3);
+  assert.deepEqual(filterDrafts(ds, { ...base, platform: "facebook" }), []);
+  assert.deepEqual(filterDrafts(ds, { ...base, query: "DRAFT D3" }).map((d) => d.id), ["d3"]);
+});
+
+test("stageCounts counts replies and new Lemon8 posts together, ignoring the status filter", () => {
+  const ds = [draft({ id: "d1" }), draft({ id: "d2", workStatus: "ready" }), draft({ id: "d3", workStatus: "skip" })];
+  const c = stageCounts(stagePosts, ds, { ...base, stage: "done" });
+  assert.deepEqual(c, { all: 7, found: 1, reply: 0, choose: 1, ready: 2, done: 0, skip: 2 });
+  // A platform other than Lemon8 drops the new posts.
+  assert.equal(stageCounts(stagePosts, ds, { ...base, platform: "web" }).all, 1);
+});
+
+test("thaiDay moves to the next day at 17:00 UTC", () => {
+  assert.equal(thaiDay("2026-12-22T16:59:59Z"), "2026-12-22");
+  assert.equal(thaiDay("2026-12-22T17:00:00Z"), "2026-12-23");
+  assert.equal(thaiDay("not a date"), "");
+});
+
+test("scanDayLabel shows the Buddhist year", () => {
+  assert.equal(scanDayLabel("2026-12-23"), "23 ธ.ค. 2569");
+  assert.equal(scanDayLabel("2026-01-05"), "5 ม.ค. 2569");
+  assert.equal(scanDayLabel("oops"), "oops");
+});
+
+test("scanDays lists the pull days newest first with their posts and new Lemon8 posts", () => {
+  const ds = [
+    draft({ id: "d1", searchId: "s1" }),
+    draft({ id: "d2", searchId: "s2" }),
+    // Its pull was deleted: it stays on the day it was written (23 Dec, Thai time).
+    draft({ id: "d3", searchId: null, createdAt: "2026-12-23T01:00:00Z" }),
+    draft({ id: "d4", searchId: "gone", createdAt: "2026-12-20T05:00:00Z" }),
+  ];
+  const days = scanDays(pulls, stagePosts, ds);
+  assert.deepEqual(days.map((d) => d.day), ["2026-12-23", "2026-12-20"]);
+  // 23 Dec: 2 answerable posts (the website result is not counted) + d2 + d3.
+  assert.equal(days[0].count, 4);
+  assert.deepEqual(Array.from(days[0].searchIds), ["s2"]);
+  assert.deepEqual(Array.from(days[0].draftIds).sort(), ["d2", "d3"]);
+  // 20 Dec: 1 post + d1 + d4.
+  assert.equal(days[1].count, 3);
+  assert.deepEqual(Array.from(days[1].draftIds).sort(), ["d1", "d4"]);
+});
+
+test("a scan day keeps only the posts and new Lemon8 posts of that round", () => {
+  const ds = [draft({ id: "d1", searchId: "s1" }), draft({ id: "d2", searchId: "s2" })];
+  const [newest, older] = scanDays(pulls, stagePosts, ds);
+  assert.deepEqual(filterPosts(stagePosts, { ...base, scan: newest }).map((p) => p.id), ["r", "x", "w"]);
+  assert.deepEqual(filterPosts(stagePosts, { ...base, scan: older }).map((p) => p.id), ["f"]);
+  assert.deepEqual(filterDrafts(ds, { ...base, scan: newest }).map((d) => d.id), ["d2"]);
+  assert.deepEqual(filterDrafts(ds, { ...base, scan: null }).map((d) => d.id), ["d1", "d2"]);
+  assert.equal(platformCounts(stagePosts, { ...base, scan: older }).get("web"), undefined);
+  assert.equal(stageCounts(stagePosts, ds, { ...base, scan: newest }).all, 4);
+});
+
+test("a pull that no post points at any more is not offered as a scan day", () => {
+  const days = scanDays([...pulls, { id: "s0", createdAt: "2026-12-01T03:00:00Z" }], stagePosts, []);
+  assert.deepEqual(days.map((d) => d.day), ["2026-12-23", "2026-12-20"]);
 });

@@ -11,7 +11,6 @@ import { READY_LABELS, STATUS_CELL } from "@/lib/seeding/csv";
 import {
   PLATFORMS,
   PLATFORM_LABEL,
-  type DraftDTO,
   type Lemon8Setup,
   type Platform,
   type PostDTO,
@@ -23,7 +22,20 @@ import BulkBar from "./BulkBar";
 import CommentsViewer from "./CommentsViewer";
 import DraftDetailDialog from "./DraftDetailDialog";
 import DraftRow from "./DraftRow";
-import { boardColumns, filterPosts, platformCounts, viewCounts, type PostView } from "./filters";
+import {
+  STAGES,
+  STAGE_LABEL,
+  boardColumns,
+  filterDrafts,
+  filterPosts,
+  platformCounts,
+  scanDayLabel,
+  scanDays,
+  stageCounts,
+  viewCounts,
+  type PostView,
+  type StageFilter,
+} from "./filters";
 import HScroll from "./HScroll";
 import Lemon8Panel from "./Lemon8Panel";
 import PostBoard from "./PostBoard";
@@ -58,14 +70,13 @@ function greenTable(rows: string[][]): string {
   return rowsToHtmlTable(rows, (row, i) => i > 0 && READY_LABELS.includes(row[STATUS_CELL]));
 }
 
-/** New Lemon8 posts under the board's filter. They count as Lemon8, so another platform hides them. */
-function filterDrafts(drafts: DraftDTO[], f: { view: PostView; keyword: string; platform: Platform | "all"; query: string }): DraftDTO[] {
-  if (f.platform !== "all" && f.platform !== "lemon8") return [];
-  const q = f.query.trim().toLowerCase();
-  return drafts.filter((d) =>
-    (f.view !== "selected" || d.selected) &&
-    (!f.keyword || d.keyword === f.keyword) &&
-    (!q || [d.title, d.body, d.keyword, d.note ?? "", d.assignee ?? ""].some((t) => t.toLowerCase().includes(q))));
+/** A status chip of the table names both kinds of work once the project has new Lemon8 posts. */
+function stageChipLabel(stage: StageFilter, withDrafts: boolean): string {
+  if (stage === "all") return "ทุกสถานะ";
+  if (stage === "skip") return "ข้าม";
+  if (withDrafts && stage === "ready") return `${STAGE_LABEL.ready} / พร้อมโพสต์`;
+  if (withDrafts && stage === "done") return `${STAGE_LABEL.done} / โพสต์แล้ว`;
+  return STAGE_LABEL[stage];
 }
 
 const EXPORTS = [
@@ -92,6 +103,10 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
   const [keyword, setKeyword] = useState("");
   const [platform, setPlatform] = useState<Platform | "all">("all");
   const [query, setQuery] = useState("");
+  /** The work status the summary table shows. The board always shows every status, one per column. */
+  const [stage, setStage] = useState<StageFilter>("all");
+  /** The scan day (YYYY-MM-DD, Thai time) the whole page shows. Empty = every day. */
+  const [scanDay, setScanDay] = useState("");
   const [limit, setLimit] = useState(PAGE);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [draftId, setDraftId] = useState<string | null>(null);
@@ -109,21 +124,32 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
   useEffect(() => {
     if (keyword && !keywords.includes(keyword)) setKeyword("");
   }, [keyword, keywords]);
-  useEffect(() => setLimit(PAGE), [view, keyword, platform, query]);
+  useEffect(() => setLimit(PAGE), [view, keyword, platform, query, stage, scanDay]);
 
-  const filter = useMemo(() => ({ view, keyword, platform, query }), [view, keyword, platform, query]);
+  const drafts = lemon8.drafts;
+  // Scan days come from the pulls that posts and new Lemon8 posts still point at, newest first.
+  const days = useMemo(() => scanDays(searches, posts, drafts), [searches, posts, drafts]);
+  const scan = useMemo(() => days.find((d) => d.day === scanDay) ?? null, [days, scanDay]);
+  // A day whose keywords were deleted or pulled again must not leave the page empty with no way to see why.
+  useEffect(() => {
+    if (scanDay && !days.some((d) => d.day === scanDay)) setScanDay("");
+  }, [scanDay, days]);
+
+  const baseFilter = useMemo(() => ({ view, keyword, platform, query, scan }), [view, keyword, platform, query, scan]);
+  const filter = useMemo(() => ({ ...baseFilter, stage }), [baseFilter, stage]);
   const filtered = useMemo(() => filterPosts(posts, filter), [posts, filter]);
   // The chips sit above the board, so they count answerable posts; the "all" table view also needs the "website" ones.
-  const chipFilter = useMemo(() => ({ view: view === "all" ? ("all" as const) : ("answerable" as const), keyword, platform, query }), [view, keyword, platform, query]);
+  const chipFilter = useMemo(() => ({ view: view === "all" ? ("all" as const) : ("answerable" as const), keyword, platform, query, scan }), [view, keyword, platform, query, scan]);
   const counts = useMemo(() => platformCounts(posts, chipFilter), [posts, chipFilter]);
-  const boardPosts = useMemo(() => filterPosts(posts, { view: "answerable", keyword, platform, query }), [posts, keyword, platform, query]);
+  const boardPosts = useMemo(() => filterPosts(posts, { view: "answerable", keyword, platform, query, scan }), [posts, keyword, platform, query, scan]);
   const skipped = useMemo(() => boardPosts.filter((p) => p.workStatus === "skip").length, [boardPosts]);
   const totals = useMemo(() => viewCounts(posts), [posts]);
   const shown = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
 
-  const drafts = lemon8.drafts;
-  const cardDrafts = useMemo(() => filterDrafts(drafts, { view: "all", keyword, platform, query }), [drafts, keyword, platform, query]);
+  const cardDrafts = useMemo(() => filterDrafts(drafts, { view: "all", keyword, platform, query, scan }), [drafts, keyword, platform, query, scan]);
   const tableDrafts = useMemo(() => filterDrafts(drafts, filter), [drafts, filter]);
+  const stageTotals = useMemo(() => stageCounts(posts, drafts, baseFilter), [posts, drafts, baseFilter]);
+  const stageChips: StageFilter[] = ["all", ...STAGES, ...(stageTotals.skip > 0 || stage === "skip" ? (["skip"] as const) : [])];
   const selectedDrafts = useMemo(() => drafts.filter((d) => d.selected).length, [drafts]);
   const doneSearches = useMemo(() => {
     // The newest finished pull of each keyword, which is the one posts are written from.
@@ -199,9 +225,18 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
                 <option value="">ทุก keyword</option>
                 {keywords.map((k) => <option key={k} value={k}>{k}</option>)}
               </select>
+              {days.length > 0 ? (
+                <select aria-label="วันที่ scan" value={scanDay} onChange={(e) => setScanDay(e.target.value)} className={cn(selectCls, "w-auto min-w-[10rem] max-w-full")}>
+                  <option value="">ทุกวันที่ scan</option>
+                  {days.map((d) => <option key={d.day} value={d.day}>scan {scanDayLabel(d.day)} ({d.count})</option>)}
+                </select>
+              ) : null}
               <SearchPill value={query} onChange={setQuery} placeholder="ค้นหาหัวข้อ เว็บ หมายเหตุ" className="w-full sm:w-64" />
             </div>
-            <p className="mb-2 text-xs text-gray-500">ตัวกรองด้านบนใช้กับทั้งบอร์ดและตารางสรุปด้านล่าง</p>
+            <p className="mb-2 text-xs text-gray-500">
+              ตัวกรองด้านบนใช้กับทั้งบอร์ด โพสต์ใหม่ Lemon8 และตารางสรุปด้านล่าง เลือกวันที่ scan เพื่อดูเฉพาะงานของรอบนั้น
+              {scan ? ` (กำลังดูรอบ ${scanDayLabel(scan.day)})` : ""}
+            </p>
 
             <div className="mb-3 flex flex-wrap gap-1.5">
               <Chip active={platform === "all"} tone={platform === "all" ? "info" : "muted"} onClick={() => setPlatform("all")}>ทุกแพลตฟอร์ม</Chip>
@@ -225,7 +260,19 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
             {totals.answerable === 0 ? (
               <p className="py-8 text-center text-sm text-gray-500">keyword นี้ไม่เจอโพสต์ที่ตอบ comment ได้ ลองคำที่คนใช้ถามกัน เช่น เติมคำว่า รีวิว หรือ pantip</p>
             ) : (
-              <PostBoard posts={boardPosts} project={project} apifyReady={apifyReady} aiReady={aiReady} jobs={jobs} onPatch={onPatch} onOpen={openDetail} onComments={boardComments} />
+              <PostBoard
+                posts={boardPosts}
+                drafts={cardDrafts}
+                project={project}
+                apifyReady={apifyReady}
+                aiReady={aiReady}
+                jobs={jobs}
+                onPatch={onPatch}
+                onOpen={openDetail}
+                onComments={boardComments}
+                onOpenDraft={setDraftId}
+                onPatchDraft={patchDraft}
+              />
             )}
             {skipped > 0 ? <p className="mt-2 text-xs text-gray-500">ข้ามไว้ {skipped} โพสต์ ดูได้ในตารางด้านล่าง</p> : null}
           </>
@@ -241,13 +288,14 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
           onSetupChange={onLemon8Setup}
           aiReady={aiReady}
           onOpen={setDraftId}
+          onPatch={patchDraft}
         />
       ) : null}
 
       {posts.length > 0 || drafts.length > 0 ? (
         <Panel
           title="สรุปโพสต์ที่แนะนำให้ไปตอบ"
-          subtitle="เรียงจากควรไปก่อน ข้อความตอบและลิงก์รูปจะขึ้นในไฟล์ส่งออกเฉพาะโพสต์ที่เลือกเป็นพร้อมตอบแล้ว"
+          subtitle="เรียงจากควรไปก่อน ข้อความตอบและลิงก์รูปจะขึ้นในไฟล์ส่งออกเฉพาะโพสต์ที่เลือกเป็นพร้อมตอบแล้ว ส่วนโพสต์ใหม่ Lemon8 ข้อความและรูปขึ้นทุกสถานะ ยกเว้นข้าม"
           actions={
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs text-gray-500">ส่งออก</span>
@@ -279,6 +327,14 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
                 { value: "all", label: "ทั้งหมด", count: totals.all + drafts.length },
               ]}
             />
+          </div>
+          <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="สถานะการทำงาน">
+            <span className="text-xs text-gray-500">สถานะ</span>
+            {stageChips.map((s) => (
+              <Chip key={s} active={stage === s} tone={stage === s ? "info" : "muted"} onClick={() => setStage(stage === s ? "all" : s)}>
+                {stageChipLabel(s, drafts.length > 0)} {stageTotals[s]}
+              </Chip>
+            ))}
           </div>
 
           <BulkBar
