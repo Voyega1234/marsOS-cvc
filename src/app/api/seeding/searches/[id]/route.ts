@@ -8,8 +8,7 @@ export async function DELETE(_req: Request, { params }: { params: { id: string }
   const ctx = await requireSd();
   if (!isCtx(ctx)) return ctx;
   try {
-    await deleteSearch(ctx.orgId, params.id);
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, ...(await deleteSearch(ctx.orgId, params.id)) });
   } catch (e) {
     return serverError(e);
   }

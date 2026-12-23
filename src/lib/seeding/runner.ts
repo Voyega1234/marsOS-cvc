@@ -85,7 +85,7 @@ export async function runSearch(
 
   const status: SearchStatus = error ? "failed" : "done";
   // startedAt is part of the condition: if this run was declared dead and retried, the newer run owns the row.
-  await prisma.sdSearch.updateMany({
+  const finished = await prisma.sdSearch.updateMany({
     where: { id: search.id, status: "running", startedAt: claimedAt },
     data: {
       status,
@@ -95,7 +95,37 @@ export async function runSearch(
       ...(error ? {} : { organicCount: hits.length, answerableCount: hits.filter((h) => h.answerable).length }),
     },
   });
+  if (!error && finished.count === 1) await dropOlderPulls(who.orgId, search);
   return { status, error };
+}
+
+/**
+ * A new pull of a keyword replaces the older ones of the same keyword and language, so the list keeps one row per
+ * keyword. The table already shows only the newest finished pull; posts stay as they are.
+ */
+async function dropOlderPulls(orgId: string, s: { id: string; projectId: string; keyword: string; language: string; createdAt: Date }): Promise<void> {
+  try {
+    const older = await prisma.sdSearch.findMany({
+      where: {
+        organizationId: orgId,
+        projectId: s.projectId,
+        language: s.language,
+        keyword: { equals: s.keyword, mode: "insensitive" },
+        id: { not: s.id },
+        status: { in: ["done", "failed"] },
+        createdAt: { lt: s.createdAt },
+      },
+      select: { id: true },
+    });
+    if (!older.length) return;
+    const ids = older.map((o) => o.id);
+    await prisma.$transaction([
+      prisma.sdRank.deleteMany({ where: { searchId: { in: ids } } }),
+      prisma.sdSearch.deleteMany({ where: { id: { in: ids }, organizationId: orgId, status: { in: ["done", "failed"] } } }),
+    ]);
+  } catch (e) {
+    console.error("[seeding] could not remove older pulls:", e instanceof Error ? e.message : e);
+  }
 }
 
 /**

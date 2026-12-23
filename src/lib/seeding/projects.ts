@@ -2,6 +2,7 @@
  * Seeding: reading and writing projects, searches and posts for the API routes.
  * Every query filters by organizationId; a project of another organisation or an archived one is 404.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { hasDfsCreds } from "@/lib/dfsClient";
 import { hasApify } from "./apify";
@@ -599,13 +600,82 @@ export async function createSearches(ctx: SdCtx, projectId: string, body: Record
   return { searches: rows.map((r) => toSearchDTO(r)), skipped };
 }
 
-/** Only a queued or failed search can be removed; its ranks go with it. Posts stay. */
-export async function deleteSearch(orgId: string, searchId: string): Promise<void> {
+/**
+ * A post nobody has worked on: not ticked, still "todo", no assignee, note, reply, image or read comments, and no job
+ * running. A post sent from Google Alerts carries a note, so it never matches.
+ */
+export const UNTOUCHED_POST = {
+  selected: false,
+  workStatus: "todo",
+  assignee: null,
+  note: null,
+  finalReply: null,
+  reply: { equals: Prisma.DbNull },
+  imageId: null,
+  commentReadAt: null,
+  commentStatus: { not: "running" },
+  replyStatus: { not: "running" },
+  imageStatus: { not: "running" },
+} satisfies Prisma.SdPostWhereInput;
+
+export interface DeleteSearchResult {
+  /** Pulls of the keyword that were removed (the clicked one and its older pulls). */
+  searches: number;
+  /** Posts that only this keyword found and nobody had worked on. */
+  removedPosts: number;
+  /** Posts that only this keyword found but that the team has worked on; they stay in the table. */
+  keptPosts: number;
+}
+
+/**
+ * A queued or failed pull goes alone; its posts stay.
+ * A finished keyword goes with every pull of it in the same language that is not running, and its ranks. The posts
+ * that no other keyword found leave the table too, except those the team has worked on.
+ */
+export async function deleteSearch(orgId: string, searchId: string): Promise<DeleteSearchResult> {
   const s = await prisma.sdSearch.findFirst({ where: { id: searchId, organizationId: orgId } });
   if (!s) throw new SdError("ไม่พบการค้นหานี้", 404);
-  if (s.status !== "queued" && s.status !== "failed") throw new SdError("ลบได้เฉพาะรายการที่รอคิวหรือไม่สำเร็จ", 409, "not_deletable");
-  await prisma.$transaction([
-    prisma.sdRank.deleteMany({ where: { searchId: s.id } }),
-    prisma.sdSearch.deleteMany({ where: { id: s.id, organizationId: orgId, status: { in: ["queued", "failed"] } } }),
+  if (s.status === "running") throw new SdError("keyword นี้กำลังดึงอยู่ รอให้เสร็จก่อนแล้วค่อยลบ", 409, "not_deletable");
+  if (s.status !== "done") {
+    await prisma.$transaction([
+      prisma.sdRank.deleteMany({ where: { searchId: s.id } }),
+      prisma.sdSearch.deleteMany({ where: { id: s.id, organizationId: orgId, status: { in: ["queued", "failed"] } } }),
+    ]);
+    return { searches: 1, removedPosts: 0, keptPosts: 0 };
+  }
+
+  const sameKeyword = { organizationId: orgId, projectId: s.projectId, language: s.language, keyword: { equals: s.keyword, mode: "insensitive" as const } };
+  if (await prisma.sdSearch.count({ where: { ...sameKeyword, status: "running" } })) {
+    throw new SdError("keyword นี้กำลังดึงใหม่อยู่ รอให้เสร็จก่อนแล้วค่อยลบ", 409, "not_deletable");
+  }
+  const pulls = await prisma.sdSearch.findMany({ where: { ...sameKeyword, status: { not: "running" } }, select: { id: true } });
+  const pullIds = pulls.map((p) => p.id);
+  const found = await prisma.sdRank.findMany({ where: { searchId: { in: pullIds } }, distinct: ["postId"], select: { postId: true } });
+  const elsewhere = found.length
+    ? await prisma.sdRank.findMany({
+        where: { projectId: s.projectId, postId: { in: found.map((f) => f.postId) }, searchId: { notIn: pullIds } },
+        distinct: ["postId"],
+        select: { postId: true },
+      })
+    : [];
+  const stays = new Set(elsewhere.map((e) => e.postId));
+  const onlyHere = found.map((f) => f.postId).filter((id) => !stays.has(id));
+  const postWhere = { id: { in: onlyHere }, organizationId: orgId, projectId: s.projectId };
+
+  // The "untouched" test is part of the delete itself, so a post someone starts working on meanwhile is kept.
+  const [, , removed] = await prisma.$transaction([
+    prisma.sdRank.deleteMany({ where: { searchId: { in: pullIds } } }),
+    prisma.sdSearch.deleteMany({ where: { id: { in: pullIds }, organizationId: orgId, status: { not: "running" } } }),
+    onlyHere.length ? prisma.sdPost.deleteMany({ where: { ...postWhere, ...UNTOUCHED_POST } }) : prisma.sdPost.deleteMany({ where: { id: { in: [] } } }),
   ]);
+  if (removed.count > 0) {
+    const left = await prisma.sdPost.findMany({ where: postWhere, select: { id: true } });
+    const leftSet = new Set(left.map((p) => p.id));
+    const gone = onlyHere.filter((id) => !leftSet.has(id));
+    await prisma.$transaction([
+      prisma.sdComment.deleteMany({ where: { organizationId: orgId, postId: { in: gone } } }),
+      prisma.sdImage.deleteMany({ where: { organizationId: orgId, postId: { in: gone } } }),
+    ]);
+  }
+  return { searches: pullIds.length, removedPosts: removed.count, keptPosts: onlyHere.length - removed.count };
 }

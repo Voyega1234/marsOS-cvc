@@ -68,7 +68,11 @@ export default function KeywordList({ projectId, searches, busyIds, providerRead
     if (!toDelete) return;
     setDeleting(true);
     try {
-      await api(`${SD_API}/searches/${toDelete.id}`, { method: "DELETE" });
+      const r = await api<{ removedPosts?: number; keptPosts?: number }>(`${SD_API}/searches/${toDelete.id}`, { method: "DELETE" });
+      if (toDelete.status === "done") {
+        const kept = r.keptPosts ? ` เก็บ ${r.keptPosts} โพสต์ที่มีงานแล้วไว้ในตาราง` : "";
+        toast.success(`ลบ "${toDelete.keyword}" แล้ว เอาโพสต์ออก ${r.removedPosts ?? 0} โพสต์${kept}`);
+      }
       setToDelete(null);
       onChanged();
     } catch (e) {
@@ -139,9 +143,9 @@ export default function KeywordList({ projectId, searches, busyIds, providerRead
                       เริ่มดึง
                     </Button>
                   ) : null}
-                  {s.needsRepull ? (
+                  {s.status === "done" ? (
                     <span className="flex items-center gap-2">
-                      <Button type="button" size="sm" variant="outline" disabled={busy || repulling || !providerReady} onClick={() => setToRepull([s])}>
+                      <Button type="button" size="sm" variant={s.needsRepull ? "outline" : "ghost"} disabled={busy || repulling || !providerReady} onClick={() => setToRepull([s])}>
                         <RotateCcw className="mr-1.5 h-4 w-4" />
                         ดึงใหม่
                       </Button>
@@ -154,8 +158,8 @@ export default function KeywordList({ projectId, searches, busyIds, providerRead
                       ลองใหม่
                     </Button>
                   ) : null}
-                  {s.status === "queued" || s.status === "failed" ? (
-                    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setToDelete(s)}>
+                  {s.status !== "running" ? (
+                    <Button type="button" size="sm" variant="ghost" disabled={busy || pulling} onClick={() => setToDelete(s)}>
                       <Trash2 className="mr-1.5 h-4 w-4" />
                       ลบ
                     </Button>
@@ -175,7 +179,13 @@ export default function KeywordList({ projectId, searches, busyIds, providerRead
         open={toDelete !== null}
         onOpenChange={(v) => { if (!v) setToDelete(null); }}
         title="ลบ keyword นี้"
-        description={toDelete ? `ลบ "${toDelete.keyword}" ออกจากรายการ (ยังไม่เคยดึงสำเร็จ)` : ""}
+        description={
+          !toDelete
+            ? ""
+            : toDelete.status === "done"
+              ? `ลบ "${toDelete.keyword}" พร้อมอันดับของคำนี้ โพสต์ที่มีแค่คำนี้เจอและยังไม่มีใครทำอะไร จะออกจากตารางด้วย ส่วนโพสต์ที่ติ๊กแล้ว มีสถานะ คำตอบ โน้ต รูป หรืออ่านคอมเมนต์แล้ว จะยังอยู่ ลบแล้วเอาคืนไม่ได้ ต้องดึงใหม่ (เสียเงินอีกรอบ)`
+              : `ลบ "${toDelete.keyword}" ออกจากรายการ (ยังไม่เคยดึงสำเร็จ)`
+        }
         confirmLabel="ลบ"
         busy={deleting}
         onConfirm={() => void remove()}
@@ -186,7 +196,7 @@ export default function KeywordList({ projectId, searches, busyIds, providerRead
         title="ดึง keyword ใหม่"
         description={
           toRepull
-            ? `ดึง ${toRepull.length === 1 ? `"${toRepull[0].keyword}"` : `${toRepull.length} คำ`} ใหม่ ไม่เกิน ${thb(maxCostUsd(toRepull.length))}`
+            ? `ดึง ${toRepull.length === 1 ? `"${toRepull[0].keyword}"` : `${toRepull.length} คำ`} ใหม่ ไม่เกิน ${thb(maxCostUsd(toRepull.length))} อันดับเดิมยังแสดงจนกว่ารอบใหม่จะเสร็จ แล้วรอบใหม่จะแทนที่ งานที่ทำกับโพสต์ไว้ยังอยู่ครบ`
             : ""
         }
         confirmLabel="ดึงใหม่"
