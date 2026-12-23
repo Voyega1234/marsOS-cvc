@@ -3,6 +3,7 @@
  * Never throws: a failed call comes back as { ok: false } with whatever was billed, so the caller can log it.
  */
 import { dfsBilledCost, dfsCostOfError, dfsPost } from "@/lib/dfsClient";
+import { dfsTaskError } from "../serp";
 import { ALERT_DEPTH, ALERT_NEWS_MAX_USD, ALERT_WEB_MAX_USD, ALERT_WINDOW_DAYS, type AlertSource } from "./types";
 
 /** A page as a source reports it, before it is de-duplicated and tagged. */
@@ -104,7 +105,7 @@ function failure(task: NonNullable<AlertResponse["tasks"]>[number] | undefined, 
   // 40102 = the search worked and Google has no result for it. Whatever is billed is still recorded.
   if (task?.status_code === 40102) return { ok: true, rows: [], costUsd: dfsBilledCost(resp, 0) };
   if (task?.status_code !== 20000) {
-    return { ok: false, error: task?.status_message || "DataForSEO ไม่ส่งผลลัพธ์กลับมา", costUsd: dfsBilledCost(resp, 0) };
+    return { ok: false, error: dfsTaskError(task), costUsd: dfsBilledCost(resp, 0) };
   }
   return null;
 }

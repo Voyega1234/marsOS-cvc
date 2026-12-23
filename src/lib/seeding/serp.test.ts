@@ -33,6 +33,22 @@ test("40102 (no results) is an empty success, billed as reported", () => {
   assert.deepEqual(readSerpResponse({ tasks: [{ status_code: 40102 }] }), { ok: true, items: [], costUsd: 0 });
 });
 
+test("Google's passing error 40101 reads as a plain Thai line that says to pull again", () => {
+  const r = readSerpResponse({ cost: 0, tasks: [{ status_code: 40101, status_message: "Internal SE Server Error." }] });
+  assert.equal(r.ok, false);
+  if (!r.ok) {
+    assert.match(r.error, /error ชั่วคราว/);
+    assert.match(r.error, /40101/);
+    assert.doesNotMatch(r.error, /Internal SE Server Error/);
+  }
+});
+
+test("a Live timeout 50401 says to pull again", () => {
+  const r = readSerpResponse({ tasks: [{ status_code: 50401, status_message: "Timeout" }] });
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(r.error, /ใช้เวลานานเกินไป/);
+});
+
 test("a task error fails with its message and the billed cost", () => {
   const r = readSerpResponse({ cost: 0.005, tasks: [{ status_code: 40501, status_message: "Invalid Field" }] });
   assert.deepEqual(r, { ok: false, error: "Invalid Field", costUsd: 0.005 });

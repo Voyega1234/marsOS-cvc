@@ -47,13 +47,25 @@ interface SerpResponse {
   }>;
 }
 
+/**
+ * Pure: the text a person sees when a DataForSEO task fails. Known passing faults get a plain Thai line that says
+ * what to do; anything else keeps DataForSEO's own message so it can be looked up.
+ */
+export function dfsTaskError(task: { status_code?: number; status_message?: string } | undefined): string {
+  // 40101: DataForSEO reached Google, Google answered with an error, and DataForSEO's own retries gave up.
+  if (task?.status_code === 40101) return "Google ตอบกลับเป็น error ชั่วคราว (DataForSEO 40101) ลองดึงใหม่อีกครั้งได้เลย ถ้ายังไม่ผ่านให้รอ 10–30 นาทีแล้วค่อยลอง";
+  // 50401: a Live task that went past DataForSEO's 120 s limit.
+  if (task?.status_code === 50401) return "DataForSEO ใช้เวลานานเกินไป (50401) ลองดึงใหม่อีกครั้งได้เลย";
+  return task?.status_message || "DataForSEO ไม่ส่งผลลัพธ์กลับมา";
+}
+
 /** Pure: reads the task inside a response. dfsPost only checks the top-level status, never the task's own. */
 export function readSerpResponse(resp: SerpResponse): SerpResult {
   const task = resp?.tasks?.[0];
   // 40102 = the search worked and Google has no result for it. Whatever is billed is still recorded.
   if (task?.status_code === 40102) return { ok: true, items: [], costUsd: dfsBilledCost(resp, 0) };
   if (task?.status_code !== 20000) {
-    return { ok: false, error: task?.status_message || "DataForSEO ไม่ส่งผลลัพธ์กลับมา", costUsd: dfsBilledCost(resp, 0) };
+    return { ok: false, error: dfsTaskError(task), costUsd: dfsBilledCost(resp, 0) };
   }
   const items = (task.result ?? []).flatMap((r) => r?.items ?? []).filter((i) => i?.type === "organic");
   return { ok: true, items, costUsd: dfsBilledCost(resp, SEARCH_MAX_USD) };
