@@ -98,7 +98,7 @@ export function AdminUsersClient({ users: initialUsers, projects, radarProjects:
   const [radarEditIds, setRadarEditIds] = useState<string[]>([]);
   const [radarSaving, setRadarSaving] = useState(false);
   const [createdInfo, setCreatedInfo] = useState<{
-    username: string; pw: string; isClient: boolean; loginReady: boolean; loginError?: string;
+    username: string; pw: string; isClient: boolean; loginReady: boolean; loginError?: string; googleEmail?: boolean;
   } | null>(null);
   const [showCreatedPw, setShowCreatedPw] = useState(false);
 
@@ -200,6 +200,14 @@ export function AdminUsersClient({ users: initialUsers, projects, radarProjects:
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim() || !password.trim()) return;
+    // Team member typed a full email: they sign in with Google using that address, so it is stored as is
+    // (no @mars.local). Only @convertcake.com passes the login rule for the team (src/lib/login-policy.ts).
+    const typed = name.trim().toLowerCase().replace(/\s+/g, "");
+    const teamEmail = role !== "CLIENT" && typed.includes("@");
+    if (teamEmail && !/^[a-z0-9._%+-]+@convertcake\.com$/.test(typed)) {
+      toast.error("คนในทีมต้องใช้อีเมล @convertcake.com เต็ม เช่น name@convertcake.com");
+      return;
+    }
     // ลูกค้า login ด้วย username + รหัสผ่านจริง — username ต้องกลายเป็นอีเมลที่ระบบ login รับได้
     if (role === "CLIENT") {
       if (!/^[a-z0-9._-]+$/.test(name.trim().toLowerCase().replace(/\s+/g, ""))) {
@@ -221,11 +229,11 @@ export function AdminUsersClient({ users: initialUsers, projects, radarProjects:
     try {
       // username@mars.local = อีเมลในระบบของบัญชีที่สร้างจากหน้านี้
       // ลูกค้า (CLIENT) พิมพ์แค่ username + รหัสผ่านที่หน้า login ของลูกค้า (/client-login) — ระบบเติม @mars.local ให้เอง
-      const fakeEmail = `${name.trim().toLowerCase().replace(/\s+/g, "")}@mars.local`;
+      const fakeEmail = teamEmail ? typed : `${typed}@mars.local`;
       const res = await fetch("/api/admin/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), email: fakeEmail, password, role, projectIds: role === "CLIENT" && !allowArticles ? [] : selectedProjects, brandRadarProjectIds: role === "CLIENT" && allowRadar ? selectedRadarProjects : [], orgId }),
+        body: JSON.stringify({ name: teamEmail ? emailLocalPart(typed) : name.trim(), email: fakeEmail, password, role, projectIds: role === "CLIENT" && !allowArticles ? [] : selectedProjects, brandRadarProjectIds: role === "CLIENT" && allowRadar ? selectedRadarProjects : [], orgId }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "เกิดข้อผิดพลาด");
@@ -234,7 +242,7 @@ export function AdminUsersClient({ users: initialUsers, projects, radarProjects:
       // loginReady มาจากเซิร์ฟเวอร์เฉพาะ CLIENT — false = สร้าง User แล้ว แต่บัญชี login ยังไม่พร้อม
       const loginReady = !isClient || data.loginReady !== false;
       const loginError = typeof data.loginError === "string" ? data.loginError : undefined;
-      setCreatedInfo({ username: name.trim(), pw: password, isClient, loginReady, loginError });
+      setCreatedInfo({ username: teamEmail ? typed : name.trim(), pw: password, isClient, loginReady, loginError, googleEmail: teamEmail });
       if (isClient && data.user && isPasswordClient(data.user)) {
         if (data.loginReady === false) {
           setLoginCheck(data.user.id, {
@@ -363,7 +371,9 @@ export function AdminUsersClient({ users: initialUsers, projects, radarProjects:
             <p className="text-xs font-semibold text-emerald-800">
               {createdInfo.isClient
                 ? "สร้าง User สำเร็จ — ส่งลิงก์เข้าสู่ระบบ + Username + รหัสผ่านนี้ให้ลูกค้า"
-                : "สร้าง User สำเร็จ — แจ้งข้อมูลนี้ให้ทีม"}
+                : createdInfo.googleEmail
+                  ? "สร้าง User สำเร็จ — ให้เจ้าของอีเมลนี้กด “เข้าสู่ระบบด้วย Google” ที่หน้า login"
+                  : "สร้าง User สำเร็จ — แจ้งข้อมูลนี้ให้ทีม"}
             </p>
             {createdInfo.isClient && !createdInfo.loginReady && (
               <p className="text-xs font-medium text-amber-700">
@@ -381,9 +391,10 @@ export function AdminUsersClient({ users: initialUsers, projects, radarProjects:
                 </>
               )}
               <div>
-                <span className="text-[10px] text-emerald-600 font-medium block">Username</span>
+                <span className="text-[10px] text-emerald-600 font-medium block">{createdInfo.googleEmail ? "อีเมล (Google)" : "Username"}</span>
                 <span className="text-sm font-mono font-bold text-brand-navy">{createdInfo.username}</span>
               </div>
+              {!createdInfo.googleEmail && (<>
               <div className="w-px h-8 bg-emerald-200" />
               <div>
                 <span className="text-[10px] text-emerald-600 font-medium block">รหัสผ่าน</span>
@@ -397,6 +408,7 @@ export function AdminUsersClient({ users: initialUsers, projects, radarProjects:
                   </button>
                 </div>
               </div>
+              </>)}
             </div>
           </div>
           <button onClick={() => setCreatedInfo(null)} className="text-emerald-400 hover:text-emerald-600 shrink-0">
@@ -416,16 +428,21 @@ export function AdminUsersClient({ users: initialUsers, projects, radarProjects:
           </div>
           <form onSubmit={handleCreate} className="space-y-4">
             <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Username (ใช้ login)</label>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Username หรืออีเมลทีม (ใช้ login)</label>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
-                placeholder="เช่น userseo, clientabc"
+                placeholder="เช่น name@convertcake.com หรือ clientabc"
                 required
                 autoFocus
               />
+              {role !== "CLIENT" && (
+                <p className="mt-1 text-[11px] text-gray-500">
+                  คนในทีม: ใส่อีเมล @convertcake.com เต็ม แล้วเข้าด้วย Google ที่หน้า login (รหัสผ่านด้านล่างไม่ได้ใช้ ใส่อะไรก็ได้ 6 ตัวขึ้นไป)
+                </p>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
