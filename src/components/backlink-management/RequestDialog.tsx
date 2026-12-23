@@ -10,7 +10,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { LINK_TYPES } from "@/lib/backlink-management/types";
 import { PRICE_TYPES } from "@/lib/backlink-management/vendor-detail";
-import { ACCEPT_ATTR, ALLOWED_LABEL, MAX_FILE_BYTES, MAX_FILES_PER_REQUEST, formatBytes, normalizeAttachmentLink } from "@/lib/backlink-management/attachments";
+import {
+  ACCEPT_ATTR, ALLOWED_LABEL, CATEGORY_LABELS, MAX_FILE_BYTES, MAX_FILES_PER_REQUEST, formatBytes, normalizeAttachmentLink,
+  type AttachmentCategory,
+} from "@/lib/backlink-management/attachments";
 import { VENDOR_RANK_LABEL, vendorRank } from "@/lib/backlink-management/vendor-rank";
 import { api, dateInput, selectCls, type BlmRow, type Meta, type Vendor } from "./shared";
 
@@ -19,7 +22,7 @@ const rankSuffix = (price: number) => { const r = vendorRank(price); return r ? 
 import SearchSelect from "./SearchSelect";
 import AsanaProjectSelect from "./AsanaProjectSelect";
 import type { AsanaStatus } from "./AsanaDialog";
-import { LINK_ERROR_TEXT, addAttachmentLink, checkAttachmentFile, uploadAttachment } from "./RequestAttachments";
+import { ATTACHMENT_BOXES, LINK_ERROR_TEXT, addAttachmentLink, checkAttachmentFile, uploadAttachment } from "./RequestAttachments";
 import type { QuotaPackageView, QuotaSheetLink } from "@/lib/backlink-management/quota-types";
 import { quotaNoteLine, quotaOptionsForProject, withQuotaNote, type QuotaRequestOption } from "@/lib/backlink-management/quota-request";
 import { OverwriteCancelled, quotaWarningToast, quotaWrite, useOverwriteConfirm } from "./QuotaOverwriteConfirm";
@@ -54,14 +57,17 @@ export default function RequestDialog({ open, onOpenChange, meta, edit, duplicat
   /** ผู้ใช้กดเลือกแหล่งเองแล้ว = ไม่สลับให้อัตโนมัติอีก */
   const sourceTouched = useRef(false);
   const [saving, setSaving] = useState(false);
-  const [staged, setStaged] = useState<File[]>([]);
-  const [stagedLinks, setStagedLinks] = useState<{ url: string; label: string }[]>([]);
-  const [linkText, setLinkText] = useState("");
+  const [staged, setStaged] = useState<{ file: File; category: AttachmentCategory }[]>([]);
+  const [stagedLinks, setStagedLinks] = useState<{ url: string; label: string; name: string; category: AttachmentCategory }[]>([]);
+  const [linkText, setLinkText] = useState<Record<AttachmentCategory, string>>({ article: "", image: "" });
+  const [linkName, setLinkName] = useState<Record<AttachmentCategory, string>>({ article: "", image: "" });
   const [asanaProjectGid, setAsanaProjectGid] = useState("");
   const dup = !edit ? duplicateFrom ?? null : null;
   const asanaOn = !!asana && asana.tokenSource !== "none";
   const [uploadingFiles, setUploadingFiles] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const articleFileRef = useRef<HTMLInputElement>(null);
+  const imageFileRef = useRef<HTMLInputElement>(null);
+  const fileRefs: Record<AttachmentCategory, React.RefObject<HTMLInputElement>> = { article: articleFileRef, image: imageFileRef };
   /** ราคาที่ระบบเติมให้ล่าสุด (จากเว็บที่เลือก หรือจากคำขอต้นฉบับตอนทำซ้ำ) — ถ้าผู้ใช้ยังไม่แก้ เปลี่ยนเว็บแล้วเปลี่ยนราคาตาม */
   const autoPrice = useRef("");
   const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }));
@@ -74,6 +80,9 @@ export default function RequestDialog({ open, onOpenChange, meta, edit, duplicat
 
   useEffect(() => {
     setStaged([]);
+    setStagedLinks([]);
+    setLinkText({ article: "", image: "" });
+    setLinkName({ article: "", image: "" });
     setAsanaProjectGid("");
     if (!open) return;
     api<{ vendors: Vendor[] }>("/api/backlink-management/vendors?status=ACTIVE").then((d) => setVendors(d.vendors)).catch(() => {});
@@ -255,9 +264,9 @@ export default function RequestDialog({ open, onOpenChange, meta, edit, duplicat
         const totalStaged = staged.length + stagedLinks.length;
         if (totalStaged > 0 && created?.request?.id) {
           setUploadingFiles(true);
-          for (const file of staged) {
+          for (const { file, category } of staged) {
             try {
-              const r = await uploadAttachment(created.request.id, file);
+              const r = await uploadAttachment(created.request.id, file, category);
               if (r.warning) toast.warning(r.warning);
             } catch (err) {
               missed++;
@@ -266,11 +275,11 @@ export default function RequestDialog({ open, onOpenChange, meta, edit, duplicat
           }
           for (const link of stagedLinks) {
             try {
-              const r = await addAttachmentLink(created.request.id, link.url);
+              const r = await addAttachmentLink(created.request.id, link.url, { category: link.category, name: link.name });
               if (r.warning) toast.warning(r.warning);
             } catch (err) {
               missed++;
-              toast.error(`${link.label}: ${err instanceof Error ? err.message : "แนบลิงก์ไม่สำเร็จ"}`);
+              toast.error(`${link.name || link.label}: ${err instanceof Error ? err.message : "แนบลิงก์ไม่สำเร็จ"}`);
             }
           }
           setUploadingFiles(false);
@@ -299,16 +308,17 @@ export default function RequestDialog({ open, onOpenChange, meta, edit, duplicat
     }
   }
 
-  function stageLink() {
-    const link = normalizeAttachmentLink(linkText);
+  function stageLink(category: AttachmentCategory) {
+    const link = normalizeAttachmentLink(linkText[category]);
     if (!link) return toast.error(LINK_ERROR_TEXT);
-    if (stagedLinks.some((x) => x.url === link.url)) { setLinkText(""); return; }
+    const clear = () => { setLinkText((p) => ({ ...p, [category]: "" })); setLinkName((p) => ({ ...p, [category]: "" })); };
+    if (stagedLinks.some((x) => x.url === link.url && x.category === category)) { clear(); return; }
     if (staged.length + stagedLinks.length >= MAX_FILES_PER_REQUEST) return toast.warning(`แนบได้สูงสุด ${MAX_FILES_PER_REQUEST} รายการ`);
-    setStagedLinks((p) => [...p, link]);
-    setLinkText("");
+    setStagedLinks((p) => [...p, { ...link, name: linkName[category].trim(), category }]);
+    clear();
   }
 
-  function stageFiles(e: React.ChangeEvent<HTMLInputElement>) {
+  function stageFiles(e: React.ChangeEvent<HTMLInputElement>, category: AttachmentCategory) {
     const picked = Array.from(e.target.files ?? []);
     e.target.value = "";
     // คำนวณนอก setState: ตัว updater ต้องไม่มี side effect (toast จะเด้งซ้ำใน StrictMode)
@@ -316,9 +326,9 @@ export default function RequestDialog({ open, onOpenChange, meta, edit, duplicat
     for (const file of picked) {
       const bad = checkAttachmentFile(file);
       if (bad) { toast.error(`${file.name}: ${bad}`); continue; }
-      if (next.some((x) => x.name === file.name && x.size === file.size)) continue;
-      if (next.length >= MAX_FILES_PER_REQUEST) { toast.warning(`แนบได้สูงสุด ${MAX_FILES_PER_REQUEST} ไฟล์`); break; }
-      next.push(file);
+      if (next.some((x) => x.file.name === file.name && x.file.size === file.size && x.category === category)) continue;
+      if (next.length + stagedLinks.length >= MAX_FILES_PER_REQUEST) { toast.warning(`แนบได้สูงสุด ${MAX_FILES_PER_REQUEST} รายการ`); break; }
+      next.push({ file, category });
     }
     setStaged(next);
   }
@@ -488,46 +498,61 @@ export default function RequestDialog({ open, onOpenChange, meta, edit, duplicat
           {!edit ? (
             <div>
               <Label>แนบไฟล์ (ไม่บังคับ)</Label>
-              <div className="mt-1">
-                <Button type="button" size="sm" variant="outline" disabled={saving || staged.length + stagedLinks.length >= MAX_FILES_PER_REQUEST} onClick={() => fileRef.current?.click()}>
-                  <Paperclip className="mr-1 h-4 w-4" /> เลือกไฟล์
-                </Button>
-                <input ref={fileRef} type="file" multiple accept={ACCEPT_ATTR} className="hidden" aria-label="เลือกไฟล์แนบ" onChange={stageFiles} />
-              </div>
-              <div className="mt-2 flex items-center gap-2">
-                <Input value={linkText} onChange={(e) => setLinkText(e.target.value)} placeholder="วางลิงก์ Google Drive / Google Docs" aria-label="ลิงก์ที่จะแนบ"
-                  disabled={saving} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); stageLink(); } }} />
-                <Button type="button" size="sm" variant="outline" disabled={saving || !linkText.trim()} onClick={stageLink}>
-                  <LinkIcon className="mr-1 h-4 w-4" /> แนบลิงก์
-                </Button>
-              </div>
-              <p className="mt-1 text-xs text-gray-400">{ALLOWED_LABEL} ไม่เกิน {formatBytes(MAX_FILE_BYTES)} ต่อไฟล์ หรือแนบลิงก์ Google Drive / Google Docs</p>
-              {staged.length + stagedLinks.length > 0 ? (
-                <ul className="mt-2 space-y-1">
-                  {staged.map((file) => (
-                    <li key={`${file.name}-${file.size}`} className="flex items-center gap-2 rounded-lg border border-gray-200 px-2 py-1 text-xs">
-                      <span className="min-w-0 flex-1 truncate" title={file.name}>{file.name}</span>
-                      <span className="shrink-0 text-gray-400">{formatBytes(file.size)}</span>
-                      <button type="button" aria-label={`เอา ${file.name} ออก`} title="เอาออก" disabled={saving}
-                        onClick={() => setStaged((p) => p.filter((x) => x !== file))}
-                        className="shrink-0 rounded p-1 text-gray-400 hover:text-red-600 disabled:opacity-50">
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                  {stagedLinks.map((link) => (
-                    <li key={link.url} className="flex items-center gap-2 rounded-lg border border-gray-200 px-2 py-1 text-xs">
-                      <LinkIcon className="h-3.5 w-3.5 shrink-0 text-gray-400" />
-                      <span className="min-w-0 flex-1 truncate" title={link.url}>{link.label} · {link.url}</span>
-                      <button type="button" aria-label={`เอาลิงก์ ${link.label} ออก`} title="เอาออก" disabled={saving}
-                        onClick={() => setStagedLinks((p) => p.filter((x) => x !== link))}
-                        className="shrink-0 rounded p-1 text-gray-400 hover:text-red-600 disabled:opacity-50">
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
+              <p className="mt-0.5 text-xs text-gray-400">{ALLOWED_LABEL} ไม่เกิน {formatBytes(MAX_FILE_BYTES)} ต่อไฟล์ หรือแนบลิงก์ Google Drive / Google Docs (ตั้งชื่อได้ ไม่ตั้ง = ใช้ชื่อเอกสาร ถ้าเปิดดูได้)</p>
+              {ATTACHMENT_BOXES.map((cat) => {
+                const files = staged.filter((x) => x.category === cat);
+                const links = stagedLinks.filter((x) => x.category === cat);
+                const full = staged.length + stagedLinks.length >= MAX_FILES_PER_REQUEST;
+                return (
+                  <section key={cat} className="mt-2 rounded-xl border border-gray-200 p-2.5" aria-label={CATEGORY_LABELS[cat]}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-medium text-brand-navy">{CATEGORY_LABELS[cat]}</span>
+                      <Button type="button" size="sm" variant="outline" disabled={saving || full} onClick={() => fileRefs[cat].current?.click()}>
+                        <Paperclip className="mr-1 h-4 w-4" /> เลือกไฟล์
+                      </Button>
+                      <input ref={fileRefs[cat]} type="file" multiple accept={ACCEPT_ATTR} className="hidden" aria-label={`เลือก${CATEGORY_LABELS[cat]}`}
+                        onChange={(e) => stageFiles(e, cat)} />
+                    </div>
+                    <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <Input value={linkText[cat]} onChange={(e) => setLinkText((p) => ({ ...p, [cat]: e.target.value }))}
+                        placeholder="วางลิงก์ Google Drive / Google Docs" aria-label={`ลิงก์${CATEGORY_LABELS[cat]}`}
+                        disabled={saving} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); stageLink(cat); } }} />
+                      <Input value={linkName[cat]} onChange={(e) => setLinkName((p) => ({ ...p, [cat]: e.target.value }))}
+                        placeholder="ชื่อไฟล์ (ไม่บังคับ)" aria-label={`ชื่อลิงก์${CATEGORY_LABELS[cat]}`} className="sm:max-w-[40%]"
+                        disabled={saving} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); stageLink(cat); } }} />
+                      <Button type="button" size="sm" variant="outline" disabled={saving || !linkText[cat].trim()} onClick={() => stageLink(cat)}>
+                        <LinkIcon className="mr-1 h-4 w-4" /> แนบลิงก์
+                      </Button>
+                    </div>
+                    {files.length + links.length > 0 ? (
+                      <ul className="mt-2 space-y-1">
+                        {files.map(({ file }) => (
+                          <li key={`${file.name}-${file.size}`} className="flex items-center gap-2 rounded-lg border border-gray-200 px-2 py-1 text-xs">
+                            <span className="min-w-0 flex-1 truncate" title={file.name}>{file.name}</span>
+                            <span className="shrink-0 text-gray-400">{formatBytes(file.size)}</span>
+                            <button type="button" aria-label={`เอา ${file.name} ออก`} title="เอาออก" disabled={saving}
+                              onClick={() => setStaged((p) => p.filter((x) => x.file !== file || x.category !== cat))}
+                              className="shrink-0 rounded p-1 text-gray-400 hover:text-red-600 disabled:opacity-50">
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </li>
+                        ))}
+                        {links.map((link) => (
+                          <li key={link.url} className="flex items-center gap-2 rounded-lg border border-gray-200 px-2 py-1 text-xs">
+                            <LinkIcon className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                            <span className="min-w-0 flex-1 truncate" title={link.url}>{link.name || link.label} · {link.url}</span>
+                            <button type="button" aria-label={`เอาลิงก์ ${link.name || link.label} ออก`} title="เอาออก" disabled={saving}
+                              onClick={() => setStagedLinks((p) => p.filter((x) => x !== link))}
+                              className="shrink-0 rounded p-1 text-gray-400 hover:text-red-600 disabled:opacity-50">
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </section>
+                );
+              })}
             </div>
           ) : null}
         </div>

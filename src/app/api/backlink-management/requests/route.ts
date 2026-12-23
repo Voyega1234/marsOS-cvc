@@ -236,7 +236,7 @@ export async function POST(req: NextRequest) {
       const stale = await refreshRequestQuota(ctx, plan, quotaDeps);
       quotaWarning = [plan.warning, quotaWarning, stale].filter(Boolean).join(" · ") || undefined;
     }
-    await ensureAsanaTask(ctx.orgId, row.id);
+    await ensureAsanaTask(ctx.orgId, row.id, ctx.userId);
     await markSheetDirty(ctx.orgId);
     return NextResponse.json({
       request: await enrichOne(ctx.orgId, row.id),

@@ -23,7 +23,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     // body เป็นทางเลือก (ผู้เรียกเดิมไม่ส่ง body) — อ่านไม่ได้/ไม่ใช่ JSON = ทำงานเหมือนเดิม
     const body = await req.json().catch(() => null) as { manual?: unknown } | null;
     const manual = !!body && typeof body === "object" && body.manual === true;
-    const sent = await pushPendingAttachments(ctx.orgId, ref.id, 45_000, undefined, { forceDescription: manual });
+    const sent = await pushPendingAttachments(ctx.orgId, ref.id, 45_000, undefined, { forceDescription: manual, actorId: ctx.userId });
     const fresh = await findRequestRef(ctx.orgId, ref.id);
     const { rows } = await listAttachments(ctx.orgId, ref.id, fresh?.asanaTaskGid ?? null, ctx);
     return NextResponse.json({

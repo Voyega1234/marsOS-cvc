@@ -3,7 +3,9 @@ import { prisma } from "@/lib/prisma";
 import {
   AsanaError, addComment, createTask, deleteTask, getTask, listProjectTasks, resolveToken, updateTask, type AsanaTask,
 } from "./asana";
+import { asActor, isPermissionError, resolveAuth } from "./asana-actor";
 import { decideAsanaApply } from "./asana-apply";
+import { requestNotesBlock } from "./asana-notes";
 import { findProject, isMissingTable } from "./projects";
 import { addEvent } from "./server";
 import { markSheetDirty } from "./sheet-sync";
@@ -23,14 +25,14 @@ function fmtDue(d: Date | null | undefined): string | null {
 export function buildTaskPayload(
   request: {
     id: string; targetUrl: string; anchorText: string; keyword: string; linkType: string;
-    quotedPrice: number; budgetPeriod: string; status: string;
+    quotedPrice: number; budgetPeriod: string; status: string; notes?: string | null;
   },
   project: { name: string },
   vendorDomain: string,
   appUrl: string,
 ): { name: string; notes: string } {
   const name = `[Backlink] ${project.name} → ${vendorDomain || "ยังไม่เลือกเว็บ"}`;
-  const notes = [
+  const details = [
     `หน้าลูกค้าที่ต้องการลิงก์: ${request.targetUrl}`,
     `Anchor: ${request.anchorText || "-"}`,
     `Keyword: ${request.keyword || "-"}`,
@@ -41,20 +43,27 @@ export function buildTaskPayload(
     `MarsOS id: ${request.id}`,
     appUrl ? `เปิดใน MarsOS: ${appUrl}` : "",
   ].filter(Boolean).join("\n");
-  return { name, notes };
+  // หมายเหตุของคำขอเป็นช่วงของเรา (มีหัว/ท้าย) เพื่อให้แก้หมายเหตุภายหลังแล้วเขียนทับช่วงเดิมได้
+  const block = requestNotesBlock(request.notes ?? "");
+  return { name, notes: block ? `${details}\n\n${block}` : details };
 }
 
 async function getConfig(orgId: string) {
   return prisma.blmAsanaConfig.findUnique({ where: { organizationId: orgId } });
 }
 
-export async function ensureAsanaTask(orgId: string, requestId: string): Promise<void> {
+/**
+ * สร้างงาน Asana ของคำขอ (ถ้ายังไม่มี) — สร้างด้วยบัญชี Asana ของผู้สร้างคำขอถ้าเชื่อมไว้ (Asana ขึ้นชื่อคนนั้นเป็นคน assign)
+ * actorId: คนที่กดในระบบ — ไม่ส่ง (รอบอัตโนมัติ) = ใช้ token กลาง ไม่สวมบัญชีของใครตอนไม่มีคนกด
+ */
+export async function ensureAsanaTask(orgId: string, requestId: string, actorId?: string | null): Promise<void> {
   try {
     const config = await getConfig(orgId);
-    const token = resolveToken(config);
-    if (!config || !token) return;
+    if (!config) return;
     const req = await prisma.blmRequest.findFirst({ where: { id: requestId, organizationId: orgId } });
     if (!req || req.asanaTaskGid) return;
+    const auth = await resolveAuth(orgId, actorId ?? null, config);
+    if (!auth) return;
     // โปรเจกต์ Asana ที่เลือกเฉพาะคำขอนี้ (ตารางอาจยังไม่ถูกสร้าง = ใช้ค่าเริ่มต้น)
     let target: { projectGid: string } | null = null;
     try {
@@ -72,9 +81,9 @@ export async function ensureAsanaTask(orgId: string, requestId: string): Promise
         assigneeEmail = u?.email ?? null;
       }
       const { name, notes } = buildTaskPayload(req, { name: project?.name ?? "-" }, req.vendorDomain, "");
-      const t = await createTask(token, {
+      const t = await asActor(auth, (token) => createTask(token, {
         projectGid, name, notes, assigneeEmail, dueOn: fmtDue(req.dueDate),
-      });
+      }));
       await prisma.blmRequest.update({
         where: { id: req.id },
         data: { asanaTaskGid: t.gid, asanaTaskUrl: t.permalink_url, asanaSyncedAt: new Date(), asanaSyncError: "" },
@@ -96,15 +105,23 @@ export type PushChangeResult =
   | { ok: true }
   | { ok: false; reason: "no_token" | "no_task" | "task_gone" | "error"; message: string };
 
-export async function pushRequestChange(orgId: string, requestId: string, note: string): Promise<PushChangeResult> {
+/**
+ * ส่งการเปลี่ยนแปลงของคำขอไป Asana — opts.actorId = คนที่ทำ (ใช้บัญชี Asana ของคนนั้นถ้าเชื่อมไว้)
+ * ไม่มี actorId (งานระบบ: ตรวจลิงก์, นำเข้าชีท) = token กลาง
+ */
+export async function pushRequestChange(
+  orgId: string, requestId: string, note: string, opts?: { actorId?: string | null },
+): Promise<PushChangeResult> {
   try {
     const config = await getConfig(orgId);
-    const token = resolveToken(config);
     const req = await prisma.blmRequest.findFirst({ where: { id: requestId, organizationId: orgId } });
     if (!req || !req.asanaTaskGid) return { ok: false, reason: "no_task", message: "คำขอนี้ไม่มีงานใน Asana" };
-    if (!config || !token) return { ok: false, reason: "no_token", message: "ยังไม่ได้เชื่อมต่อ Asana" };
+    const auth = await resolveAuth(orgId, opts?.actorId, config);
+    if (!auth) return { ok: false, reason: "no_token", message: "ยังไม่ได้เชื่อมต่อ Asana" };
+    const taskGid = req.asanaTaskGid;
     try {
-      const remote = await getTask(token, req.asanaTaskGid);
+      // อ่านด้วย token กลาง — token ผู้ใช้ที่มองไม่เห็นงานจะได้ 404 แล้วถูกเข้าใจว่างานถูกลบ
+      const remote = await getTask(auth.read, taskGid);
       if (!remote) {
         await prisma.blmRequest.update({
           where: { id: req.id },
@@ -133,21 +150,28 @@ export async function pushRequestChange(orgId: string, requestId: string, note: 
       }
       if (!!remote.completed !== shouldComplete && !humanCompleted) fields.completed = shouldComplete;
       if (Object.keys(fields).length > 0) {
-        try {
-          await updateTask(token, req.asanaTaskGid, fields);
-        } catch (e) {
-          if (fields.assignee) { // ผู้รับผิดชอบไม่อยู่ใน workspace — ลองใหม่โดยไม่ใส่
-            delete fields.assignee;
-            if (Object.keys(fields).length > 0) await updateTask(token, req.asanaTaskGid, fields);
-          } else throw e;
-        }
+        const lastToken = auth.write[auth.write.length - 1];
+        await asActor(auth, async (token) => {
+          try {
+            await updateTask(token, taskGid, fields);
+          } catch (e) {
+            // ไม่มีสิทธิ์ = ให้ asActor ลอง token ถัดไปด้วยข้อมูลครบชุดก่อน (token กลางอาจตั้งผู้รับผิดชอบได้)
+            // ตัดผู้รับผิดชอบทิ้งเฉพาะกับ token สุดท้าย
+            if (!fields.assignee) throw e;
+            if (isPermissionError(e) && (token !== lastToken || !/assignee/i.test((e as Error).message))) throw e;
+            // ผู้รับผิดชอบไม่อยู่ใน workspace — ลองใหม่โดยไม่ใส่
+            const rest = { ...fields };
+            delete rest.assignee;
+            if (Object.keys(rest).length > 0) await updateTask(token, taskGid, rest);
+          }
+        });
       }
       // จดสถานะเสร็จ/เปิดงานทันทีที่ Asana รับแล้ว — คอมเมนต์ที่ส่งไม่ผ่านต้องไม่ทำให้สถานะในระบบค้างผิด
       if ("completed" in fields) {
         await prisma.blmRequest.update({ where: { id: req.id }, data: { asanaCompleted: shouldComplete, asanaSyncedAt: new Date() } });
         await markSheetDirty(orgId);
       }
-      if (note) await addComment(token, req.asanaTaskGid, note);
+      if (note) await asActor(auth, (token) => addComment(token, taskGid, note));
       await prisma.blmRequest.update({ where: { id: req.id }, data: { asanaSyncedAt: new Date(), asanaSyncError: "" } });
       if (humanCompleted) await applyAsanaTask(orgId, remote);
       return { ok: true };

@@ -11,7 +11,7 @@ import { listAllProjects } from "@/lib/backlink-management/projects";
 import { isHttpUrl, resolveAction } from "@/lib/backlink-management/workflow";
 import { ensureHttpUrl } from "@/lib/backlink-management/domain";
 import { LINK_TYPES, isApprover, statusLabel } from "@/lib/backlink-management/types";
-import { deleteRequestAttachments } from "@/lib/backlink-management/attachments-server";
+import { deleteRequestAttachments, pushDescription } from "@/lib/backlink-management/attachments-server";
 import { cleanVendorDomain } from "@/lib/backlink-management/quota-request";
 import { googleSheetsPort } from "@/lib/backlink-management/quota-sheets-port";
 import {
@@ -179,7 +179,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         if (savedLiveUrl) asanaLines.push(`ลิงก์: ${savedLiveUrl}`);
         if (publishComment) asanaLines.push(`Comment: ${publishComment}`);
       }
-      const pushed = await pushRequestChange(ctx.orgId, cur.id, asanaLines.join("\n"));
+      const pushed = await pushRequestChange(ctx.orgId, cur.id, asanaLines.join("\n"), { actorId: ctx.userId });
       const warnings: string[] = [];
       // Mark complete ต้องไปถึง Asana (ปิดงาน + คอมเมนต์ลิงก์) — ไปไม่ถึงต้องบอกผู้ใช้ ไม่เงียบ
       if (b.action === "publish" && !pushed.ok && (cur.asanaTaskGid || pushed.reason !== "no_task")) {
@@ -280,18 +280,25 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       const u = data.assigneeId ? await prisma.user.findFirst({ where: { id: String(data.assigneeId), organizationId: ctx.orgId }, select: { name: true, email: true } }) : null;
       await addEvent({ organizationId: ctx.orgId, requestId: cur.id, type: "ASSIGN", note: u ? `มอบหมายให้ ${u.name ?? u.email}` : "ยกเลิกผู้รับผิดชอบ", actorId: ctx.userId });
     }
-    if ("dueDate" in data || assigneeChanged) await pushRequestChange(ctx.orgId, cur.id, "");
+    if ("dueDate" in data || assigneeChanged) await pushRequestChange(ctx.orgId, cur.id, "", { actorId: ctx.userId });
+    const warnings: string[] = [];
+    // หมายเหตุเปลี่ยน → เขียนช่อง "หมายเหตุจาก MarsOS" ใน description ของงาน Asana ใหม่ (ไม่ throw)
+    if (typeof data.notes === "string" && data.notes !== cur.notes && cur.asanaTaskGid) {
+      const d = await pushDescription(ctx.orgId, cur.id, ctx.userId);
+      if (!d.ok) warnings.push(`บันทึกหมายเหตุแล้ว แต่อัปเดต description ของงาน Asana ไม่สำเร็จ: ${d.message}`);
+    }
     // แก้ราคาของคำขอที่ปิดงานแล้ว → แก้ช่อง Cost ของแถวที่ MarsOS เขียนใน Expense Log (เฉพาะเมื่อชีทยังเป็นราคาเดิม)
-    let warning = "";
     if (EXPENSE_DONE_STATUSES.includes(cur.status)) {
       const oldCost = cur.actualPrice ?? cur.quotedPrice;
       const newQuoted = typeof data.quotedPrice === "number" ? data.quotedPrice : cur.quotedPrice;
       const newActual = "actualPrice" in data ? (data.actualPrice as number | null) : cur.actualPrice;
       const newCost = newActual ?? newQuoted;
       if (newCost !== oldCost) {
-        warning = (await updateExpenseLogCost({ orgId: ctx.orgId, requestId: cur.id, oldCost, newCost })).warning;
+        const w = (await updateExpenseLogCost({ orgId: ctx.orgId, requestId: cur.id, oldCost, newCost })).warning;
+        if (w) warnings.push(w);
       }
     }
+    const warning = warnings.join(" · ");
     await markSheetDirty(ctx.orgId);
     return NextResponse.json({ request: await enrichOne(ctx.orgId, cur.id), ...(warning ? { warning } : {}) });
   } catch (e) {

@@ -4,16 +4,30 @@
  * - เราเขียนเฉพาะช่วงที่ขึ้นต้นด้วย NOTES_START และจบด้วย NOTES_END ส่วนที่คนพิมพ์ไว้ก่อน/หลังช่วงนี้ต้องคงอยู่
  * - รวมซ้ำด้วยรายการเดิมต้องได้ผลลัพธ์เท่าเดิม (idempotent) — ช่วงของเราถูกตัดออกก่อนแล้วต่อท้ายใหม่เสมอ
  * - html_notes ของ Asana ไม่มี <br>/<p> ใช้ขึ้นบรรทัดด้วย \n ตรง ๆ
+ * - ช่วงหมายเหตุของคำขอ (REQ_NOTES_START..REQ_NOTES_END) อยู่ก่อนช่วงไฟล์แนบ หลักการเดียวกัน
  */
 
 export const NOTES_START = "ไฟล์แนบและลิงก์จาก MarsOS:";
 export const NOTES_END = "(จบรายการจาก MarsOS)";
+/** ช่วงหมายเหตุของคำขอ (ช่องหมายเหตุใน MarsOS) — อยู่ก่อนช่วงไฟล์แนบเสมอ */
+export const REQ_NOTES_START = "หมายเหตุจาก MarsOS:";
+export const REQ_NOTES_END = "(จบหมายเหตุจาก MarsOS)";
+
+/** กลุ่มไฟล์แนบ: ไฟล์บทความ / ไฟล์รูป — ไม่มีรายการไหนมีกลุ่ม = เขียนเป็นรายการเดียวแบบเดิม */
+export type NotesGroup = "article" | "image";
+export const GROUP_HEADINGS: Record<NotesGroup, string> = {
+  article: "ไฟล์บทความ:",
+  image: "ไฟล์รูป:",
+};
+const GROUP_ORDER: NotesGroup[] = ["article", "image"];
+const HEADING_LINES = new Set(Object.values(GROUP_HEADINGS));
 
 export interface NotesItem {
   kind: "link" | "image" | "file";
   name: string;
   url?: string;
   asanaGid?: string;
+  group?: NotesGroup;
 }
 
 const FILE_SUFFIX = " (ไฟล์แนบในงาน)";
@@ -29,10 +43,10 @@ export function escapeXml(s: string): string {
     .replace(/'/g, "&apos;");
 }
 
-/** บรรทัดที่เราเขียนเองในช่วงของเรา: รายการ ("- ...") หรือรูปที่ฝัง (<img data-asana-gid>) */
+/** บรรทัดที่เราเขียนเองในช่วงของเรา: รายการ ("- ..."), หัวกลุ่ม หรือรูปที่ฝัง (<img data-asana-gid>) */
 function isItemLine(line: string): boolean {
   const t = line.trim();
-  return t.startsWith("- ") || /^<img\b[^>]*\bdata-asana-gid=/i.test(t);
+  return t.startsWith("- ") || HEADING_LINES.has(t) || /^<img\b[^>]*\bdata-asana-gid=/i.test(t);
 }
 
 /**
@@ -69,6 +83,32 @@ export function stripSection(text: string): string {
   return out;
 }
 
+/**
+ * ตัดช่วงหมายเหตุของเราออก พร้อมบรรทัดว่างก่อนหน้า
+ * - มี REQ_NOTES_END: ตัดตั้งแต่หัวถึงบรรทัดปิด
+ * - ไม่มี REQ_NOTES_END (มีคนลบบรรทัดปิด): ตัดแค่บรรทัดหัว แยกไม่ได้ว่าบรรทัดไหนเป็นของเรา จึงไม่แตะข้อความที่เหลือ
+ */
+export function stripNotesSection(text: string): string {
+  let out = text;
+  for (let guard = 0; guard < 20; guard++) {
+    const start = out.indexOf(REQ_NOTES_START);
+    if (start === -1) return out;
+    const afterStart = start + REQ_NOTES_START.length;
+    const end = out.indexOf(REQ_NOTES_END, afterStart);
+    const endIdx = end === -1 ? afterStart : end + REQ_NOTES_END.length;
+    const before = out.slice(0, start).replace(/\s+$/, "");
+    out = before + out.slice(endIdx);
+  }
+  return out;
+}
+
+/** หมายเหตุที่จะเขียน — ตัดข้อความหัว/ท้ายช่วงของเราที่อาจถูกพิมพ์มาในหมายเหตุ (กันช่วงซ้อนกัน) */
+export function cleanRequestNotes(notes: string): string {
+  let s = String(notes ?? "").replace(/\r\n?/g, "\n");
+  for (const m of [REQ_NOTES_START, REQ_NOTES_END, NOTES_START, NOTES_END]) s = s.split(m).join("");
+  return s.replace(/^\s+|\s+$/g, "");
+}
+
 /** ชื่อในบรรทัดเดียว — ยุบช่องว่าง/ขึ้นบรรทัดทั้งหมดเป็นช่องว่างเดียว */
 function oneLine(s: string): string {
   return String(s ?? "").replace(/\s+/g, " ").trim();
@@ -103,17 +143,49 @@ function htmlLine(item: NotesItem, images: boolean): string {
   return `- ${name}${FILE_SUFFIX}`;
 }
 
-function appendSection(base: string, lines: string[]): string {
+function appendBlock(base: string, block: string): string {
   const trimmed = base.replace(/\s+$/, "");
-  const section = [NOTES_START, ...lines, NOTES_END].join("\n");
-  return trimmed ? `${trimmed}\n\n${section}` : section;
+  return trimmed ? `${trimmed}\n\n${block}` : block;
+}
+
+/** บรรทัดรายการ — ถ้ามีรายการใดมีกลุ่ม แบ่งตามกลุ่มพร้อมหัวกลุ่ม (เฉพาะกลุ่มที่มีรายการ) */
+function itemLines(items: NotesItem[], line: (i: NotesItem) => string): string[] {
+  if (!items.some((i) => i.group)) return items.map(line);
+  const out: string[] = [];
+  for (const g of GROUP_ORDER) {
+    const inGroup = items.filter((i) => (i.group ?? "article") === g);
+    if (inGroup.length === 0) continue;
+    out.push(GROUP_HEADINGS[g], ...inGroup.map(line));
+  }
+  return out;
+}
+
+/**
+ * ประกอบ description: ข้อความของคน → ช่วงหมายเหตุ → ช่วงไฟล์แนบ
+ * requestNotes = undefined: ไม่แตะช่วงหมายเหตุเดิม (ผู้เรียกไม่รู้หมายเหตุ)
+ */
+function compose(
+  text: string,
+  items: NotesItem[],
+  line: (i: NotesItem) => string,
+  requestNotes: string | undefined,
+  escape: (s: string) => string,
+): string {
+  let base = stripSection(text);
+  if (requestNotes !== undefined) {
+    base = stripNotesSection(base);
+    const notes = cleanRequestNotes(requestNotes);
+    if (notes) base = appendBlock(base, [REQ_NOTES_START, escape(notes), REQ_NOTES_END].join("\n"));
+  }
+  if (items.length === 0) return base.replace(/\s+$/, "");
+  return appendBlock(base, [NOTES_START, ...itemLines(items, line), NOTES_END].join("\n"));
 }
 
 /** ข้อความล้วน (notes) */
-export function mergePlainNotes(notes: string, items: NotesItem[]): string {
-  const base = stripSection(notes ?? "");
-  if (items.length === 0) return base;
-  return appendSection(base, items.map(plainLine));
+export function mergePlainNotes(notes: string, items: NotesItem[], requestNotes?: string): string {
+  const base = notes ?? "";
+  if (items.length === 0 && requestNotes === undefined) return stripSection(base);
+  return compose(base, items, plainLine, requestNotes, (x) => x);
 }
 
 /** เนื้อในของ <body> (ไม่มี wrapper = ใช้ทั้งสตริงเป็นเนื้อใน) */
@@ -124,14 +196,29 @@ function innerBody(htmlNotes: string): string {
 }
 
 /** html_notes ของ Asana — คืนสตริงที่ห่อด้วย <body> เดียวเสมอ */
-export function mergeHtmlNotes(htmlNotes: string, items: NotesItem[], opts?: { images?: boolean }): string {
+export function mergeHtmlNotes(
+  htmlNotes: string,
+  items: NotesItem[],
+  opts?: { images?: boolean; requestNotes?: string },
+): string {
   const images = opts?.images !== false;
-  const base = stripSection(innerBody(htmlNotes)).replace(/\s+$/, "");
-  if (items.length === 0) return `<body>${base}</body>`;
-  return `<body>${appendSection(base, items.map((i) => htmlLine(i, images)))}</body>`;
+  const body = compose(innerBody(htmlNotes), items, (i) => htmlLine(i, images), opts?.requestNotes, escapeXml);
+  return `<body>${body}</body>`;
 }
 
 /** description มีรูปแบบที่คนจัดไว้ (แท็ก) นอกช่วงของเราหรือไม่ — ถ้ามีห้ามเขียนทับด้วยข้อความล้วน */
 export function hasRichMarkup(htmlNotes: string): boolean {
-  return /<[a-z][^>]*>/i.test(stripSection(innerBody(htmlNotes)));
+  return /<[a-z][^>]*>/i.test(stripNotesSection(stripSection(innerBody(htmlNotes))));
+}
+
+/** มีช่วงใดช่วงหนึ่งของเราใน description แล้วหรือยัง */
+export function hasOurSections(text: string): boolean {
+  const s = String(text ?? "");
+  return s.includes(NOTES_START) || s.includes(REQ_NOTES_START);
+}
+
+/** ช่วงหมายเหตุสำหรับ description ตอนสร้างงาน (ข้อความล้วน) — ไม่มีหมายเหตุ = "" */
+export function requestNotesBlock(requestNotes: string): string {
+  const notes = cleanRequestNotes(requestNotes);
+  return notes ? [REQ_NOTES_START, notes, REQ_NOTES_END].join("\n") : "";
 }

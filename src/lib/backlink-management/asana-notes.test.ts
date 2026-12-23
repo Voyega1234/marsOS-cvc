@@ -1,6 +1,7 @@
 /** Run: npx tsx src/lib/backlink-management/asana-notes.test.ts */
 import {
-  NOTES_END, NOTES_START, escapeXml, hasRichMarkup, mergeHtmlNotes, mergePlainNotes, stripSection,
+  GROUP_HEADINGS, NOTES_END, NOTES_START, REQ_NOTES_END, REQ_NOTES_START, cleanRequestNotes, escapeXml,
+  hasOurSections, hasRichMarkup, mergeHtmlNotes, mergePlainNotes, requestNotesBlock, stripNotesSection, stripSection,
   type NotesItem,
 } from "./asana-notes";
 
@@ -179,6 +180,63 @@ const FILE: NotesItem = { kind: "file", name: "brief.pdf", asanaGid: "999" };
   assert(hasRichMarkup(ours) === false, "our own section does not count");
   const rich = mergeHtmlNotes("<body>plain <em>x</em></body>", [LINK]);
   assert(hasRichMarkup(rich) === true, "human markup outside our section counts");
+}
+
+// ---- request notes section (หมายเหตุ)
+{
+  const plain = mergePlainNotes("งานจากคน", [LINK], "บรรทัด 1\nบรรทัด 2");
+  assert(plain === `งานจากคน\n\n${REQ_NOTES_START}\nบรรทัด 1\nบรรทัด 2\n${REQ_NOTES_END}\n\n${NOTES_START}\n- แผนงาน: ${LINK.url}\n${NOTES_END}`,
+    "plain: notes section before attachments section");
+  assert(mergePlainNotes(plain, [LINK], "บรรทัด 1\nบรรทัด 2") === plain, "plain notes idempotent");
+  const changed = mergePlainNotes(plain, [LINK], "ใหม่");
+  assert(changed.includes(`${REQ_NOTES_START}\nใหม่\n${REQ_NOTES_END}`) && !changed.includes("บรรทัด 1"), "plain notes replaced");
+  assert(changed.startsWith("งานจากคน\n\n"), "human text kept");
+  const cleared = mergePlainNotes(plain, [LINK], "");
+  assert(!cleared.includes(REQ_NOTES_START) && cleared.includes(NOTES_START), "empty notes removes notes section only");
+  assert(mergePlainNotes(plain, [], "") === "งานจากคน", "no notes, no items -> human text only");
+  const kept = mergePlainNotes(plain, [LINK, FILE]);
+  assert(kept.includes(`${REQ_NOTES_START}\nบรรทัด 1`) && kept.includes("brief.pdf"), "requestNotes undefined keeps notes section");
+  assert(kept.indexOf(REQ_NOTES_START) < kept.indexOf(NOTES_START), "notes stays before attachments");
+  assert(mergePlainNotes("", [], "x") === `${REQ_NOTES_START}\nx\n${REQ_NOTES_END}`, "notes only on empty description");
+
+  const html = mergeHtmlNotes("<body>hi</body>", [LINK], { requestNotes: "a < b & c\nสอง" });
+  assert(html.includes(`${REQ_NOTES_START}\na &lt; b &amp; c\nสอง\n${REQ_NOTES_END}`), "html notes escaped, newlines kept");
+  assert(mergeHtmlNotes(html, [LINK], { requestNotes: "a < b & c\nสอง" }) === html, "html notes idempotent");
+  assert(html.indexOf(REQ_NOTES_START) < html.indexOf(NOTES_START), "html notes before attachments");
+  assert(hasRichMarkup(html) === false, "our notes section is not human markup");
+  assert(mergeHtmlNotes(html, [], { requestNotes: "" }) === "<body>hi</body>", "html clear both sections");
+
+  // markers typed into notes cannot open a nested section
+  assert(cleanRequestNotes(`x ${NOTES_START} y ${REQ_NOTES_END}`) === "x  y", "markers removed from notes");
+  assert(cleanRequestNotes("  \r\n a\r\nb \n ") === "a\nb", "trim and normalise CRLF");
+
+  // closing line removed by a person: only the heading goes, the rest stays
+  assert(stripNotesSection(`top\n\n${REQ_NOTES_START}\nold note`) === "top\nold note", "missing REQ_NOTES_END strips heading only");
+  assert(stripNotesSection(`top\n\n${REQ_NOTES_START}\nold\n${REQ_NOTES_END}\n\nafter`) === "top\n\nafter", "text after REQ_NOTES_END kept");
+
+  assert(hasOurSections(`x ${REQ_NOTES_START}`) && hasOurSections(NOTES_START) && !hasOurSections("x"), "hasOurSections");
+  assert(requestNotesBlock("  ") === "", "empty notes block");
+  assert(requestNotesBlock("n") === `${REQ_NOTES_START}\nn\n${REQ_NOTES_END}`, "notes block");
+}
+
+// ---- group headings (ไฟล์บทความ / ไฟล์รูป)
+{
+  const A: NotesItem = { ...LINK, group: "article" };
+  const I: NotesItem = { kind: "link", name: "ไฟล์รูป (Google Drive)", url: "https://drive.google.com/x", group: "image" };
+  const P: NotesItem = { ...IMG, group: "image" };
+  const plain = mergePlainNotes("", [I, A, P]);
+  assert(plain === [NOTES_START, GROUP_HEADINGS.article, `- แผนงาน: ${LINK.url}`, GROUP_HEADINGS.image,
+    "- ไฟล์รูป (Google Drive): https://drive.google.com/x", "- banner.png (ไฟล์แนบในงาน)", NOTES_END].join("\n"),
+    "grouped layout, article first, only groups with items");
+  const onlyImg = mergePlainNotes("", [P]);
+  assert(!onlyImg.includes(GROUP_HEADINGS.article) && onlyImg.includes(GROUP_HEADINGS.image), "empty group heading omitted");
+  assert(mergePlainNotes(plain, [I, A, P]) === plain, "grouped idempotent");
+  // closing line removed: group headings count as our lines
+  const open = plain.replace(`\n${NOTES_END}`, "") + "\n\nของคน";
+  assert(stripSection(open) === "\n\nของคน", "headings stripped when NOTES_END missing, human text kept");
+  assert(!stripSection(open).includes(GROUP_HEADINGS.image), "no heading left");
+  const html = mergeHtmlNotes("", [A, P]);
+  assert(html.includes(`${GROUP_HEADINGS.article}\n- <a href=`) && html.includes(`${GROUP_HEADINGS.image}\n- banner.png\n<img data-asana-gid="12345"/>`), "html grouped");
 }
 
 console.log(`asana-notes: ${n} assertions passed`);

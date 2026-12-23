@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Chip } from "@/components/ds";
 import {
-  ACCEPT_ATTR, ALLOWED_LABEL, MAX_FILE_BYTES, formatBytes, isLinkMime, normalizeAttachmentLink, sanitizeFileName, type AttachmentRow,
+  ACCEPT_ATTR, ALLOWED_LABEL, CATEGORY_LABELS, MAX_FILE_BYTES, formatBytes, isLinkMime, normalizeAttachmentLink, sanitizeFileName,
+  type AttachmentCategory, type AttachmentRow,
 } from "@/lib/backlink-management/attachments";
 import { api, fmtDate } from "./shared";
 
@@ -20,17 +21,29 @@ interface ListResponse {
 
 const baseUrl = (requestId: string) => `/api/backlink-management/requests/${requestId}/attachments`;
 
-/** อัปโหลดไฟล์เดียวเข้าคำขอ (multipart field `file`) */
-export async function uploadAttachment(requestId: string, file: File): Promise<{ attachment: AttachmentRow; warning?: string }> {
+/** ช่องแนบไฟล์ตามลำดับที่แสดง */
+export const ATTACHMENT_BOXES: AttachmentCategory[] = ["article", "image"];
+
+/** อัปโหลดไฟล์เดียวเข้าคำขอ (multipart field `file` + `category`) */
+export async function uploadAttachment(
+  requestId: string, file: File, category: AttachmentCategory,
+): Promise<{ attachment: AttachmentRow; warning?: string }> {
   const fd = new FormData();
   fd.append("file", file);
+  fd.append("category", category);
   return api<{ attachment: AttachmentRow; warning?: string }>(baseUrl(requestId), { method: "POST", body: fd });
 }
 
-/** แนบลิงก์ Google Drive / Docs เข้าคำขอ (JSON `{ link }`) */
-export async function addAttachmentLink(requestId: string, link: string): Promise<{ attachment: AttachmentRow; warning?: string }> {
-  return api<{ attachment: AttachmentRow; warning?: string }>(baseUrl(requestId), { method: "POST", json: { link } });
+/** แนบลิงก์ Google Drive / Docs เข้าคำขอ (JSON `{ link, name, category }`) — ไม่ตั้งชื่อ = เซิร์ฟเวอร์หาชื่อเอกสารให้ */
+export async function addAttachmentLink(
+  requestId: string, link: string, opts: { category: AttachmentCategory; name?: string },
+): Promise<{ attachment: AttachmentRow; warning?: string }> {
+  return api<{ attachment: AttachmentRow; warning?: string }>(baseUrl(requestId), {
+    method: "POST", json: { link, category: opts.category, ...(opts.name?.trim() ? { name: opts.name.trim() } : {}) },
+  });
 }
+
+const EMPTY_TEXT: Record<AttachmentCategory, string> = { article: "", image: "" };
 
 export const LINK_ERROR_TEXT = "ลิงก์ต้องเป็น https ของ Google Drive หรือ Google Docs";
 
@@ -50,9 +63,12 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
   const [syncing, setSyncing] = useState(false);
   // รอบล่าสุดเขียน description ใน Asana ไม่สำเร็จ — แสดงข้อความให้กดลองใหม่ (ล้างเมื่อรอบถัดไปไม่มี descriptionError)
   const [descriptionFailed, setDescriptionFailed] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [linkText, setLinkText] = useState("");
-  const [addingLink, setAddingLink] = useState(false);
+  const articleInput = useRef<HTMLInputElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const inputs: Record<AttachmentCategory, React.RefObject<HTMLInputElement>> = { article: articleInput, image: imageInput };
+  const [linkText, setLinkText] = useState<Record<AttachmentCategory, string>>(EMPTY_TEXT);
+  const [linkName, setLinkName] = useState<Record<AttachmentCategory, string>>(EMPTY_TEXT);
+  const [addingLink, setAddingLink] = useState<AttachmentCategory | "">("");
   const seq = useRef(0);
   const requestIdRef = useRef(requestId);
   requestIdRef.current = requestId;
@@ -102,6 +118,8 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
   }, [requestId]);
 
   useEffect(() => {
+    setLinkText(EMPTY_TEXT);
+    setLinkName(EMPTY_TEXT);
     setData(null);
     setLoading(true);
     setLoadError("");
@@ -114,7 +132,7 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
     return () => { seq.current++; };
   }, [requestId, reload, runSync]);
 
-  async function onPick(e: React.ChangeEvent<HTMLInputElement>) {
+  async function onPick(e: React.ChangeEvent<HTMLInputElement>, category: AttachmentCategory) {
     const input = e.target;
     const picked = Array.from(input.files ?? []);
     if (!data || picked.length === 0) { input.value = ""; return; }
@@ -131,7 +149,7 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
         if (bad) { toast.error(`${file.name}: ${bad}`); continue; }
         setUploading(`กำลังอัปโหลด ${done}/${usable.length}…`);
         try {
-          const r = await uploadAttachment(rid, file);
+          const r = await uploadAttachment(rid, file, category);
           ok++;
           if (r.warning) toast.warning(r.warning);
         } catch (err) {
@@ -146,20 +164,23 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
     if (ok > 0) onChanged?.();
   }
 
-  async function onAddLink() {
+  async function onAddLink(category: AttachmentCategory) {
     const rid = requestId;
-    if (!normalizeAttachmentLink(linkText)) return toast.error(LINK_ERROR_TEXT);
-    setAddingLink(true);
+    if (!normalizeAttachmentLink(linkText[category])) return toast.error(LINK_ERROR_TEXT);
+    setAddingLink(category);
     try {
-      const r = await addAttachmentLink(rid, linkText);
+      const r = await addAttachmentLink(rid, linkText[category], { category, name: linkName[category] });
       if (r.warning) toast.warning(r.warning);
-      setLinkText("");
-      if (requestIdRef.current === rid) await reload();
+      if (requestIdRef.current === rid) {
+        setLinkText((p) => ({ ...p, [category]: "" }));
+        setLinkName((p) => ({ ...p, [category]: "" }));
+        await reload();
+      }
       onChanged?.();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "แนบลิงก์ไม่สำเร็จ");
     } finally {
-      setAddingLink(false);
+      setAddingLink("");
     }
   }
 
@@ -184,91 +205,107 @@ export function RequestAttachments({ requestId, onChanged }: { requestId: string
   const full = attachments.length >= limits.maxFiles;
   const needsResend = !!asanaTaskGid && attachments.some((a) => a.asana === "pending" || a.asana === "error");
 
+  const renderItem = (a: AttachmentRow) => {
+      const url = `${baseUrl(requestId)}/${a.id}`;
+      if (isLinkMime(a.mimeType)) {
+        return (
+          <li key={a.id} className="flex items-center gap-2.5 rounded-xl border border-gray-200 p-2">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-mist/40 text-gray-500">
+              <LinkIcon className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <a href={a.linkUrl || undefined} target="_blank" rel="noopener noreferrer" title={a.linkUrl} className="block truncate text-sm text-brand-blue underline">{a.fileName}</a>
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-400">
+                <span>ลิงก์ · {a.uploadedByName || "—"} · {fmtDate(a.createdAt)}</span>
+                {a.asana === "sent" ? <Chip tone="ok">ส่ง Asana แล้ว</Chip> : null}
+                {a.asana === "pending" ? <Chip tone="muted">รอส่ง Asana</Chip> : null}
+                {a.asana === "error" ? <Chip tone="warn" title={a.asanaError}>ส่ง Asana ไม่สำเร็จ</Chip> : null}
+              </div>
+              {a.asana === "error" && a.asanaError ? <div className="text-xs text-gray-400">{a.asanaError}</div> : null}
+            </div>
+            {a.canDelete ? (
+              <button type="button" aria-label="ลบลิงก์แนบ" title="ลบลิงก์แนบ" onClick={() => void remove(a)}
+                className="shrink-0 rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-red-600">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            ) : null}
+          </li>
+        );
+      }
+      return (
+        <li key={a.id} className="flex items-center gap-2.5 rounded-xl border border-gray-200 p-2">
+          {a.isImage ? (
+            <a href={url} download={a.fileName} className="shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={url} alt={a.fileName} loading="lazy" className="h-10 w-10 rounded-lg border border-gray-200 object-cover" />
+            </a>
+          ) : (
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-mist/40 text-gray-500">
+              <FileText className="h-5 w-5" />
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            <a href={url} download={a.fileName} title={a.fileName} className="block truncate text-sm text-brand-blue underline">{a.fileName}</a>
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-400">
+              <span>{formatBytes(a.sizeBytes)} · {a.uploadedByName || "—"} · {fmtDate(a.createdAt)}</span>
+              {a.asana === "sent" ? <Chip tone="ok">ส่ง Asana แล้ว</Chip> : null}
+              {a.asana === "pending" ? <Chip tone="muted">รอส่ง Asana</Chip> : null}
+              {a.asana === "error" ? <Chip tone="warn" title={a.asanaError}>ส่ง Asana ไม่สำเร็จ</Chip> : null}
+            </div>
+            {a.asana === "error" && a.asanaError ? <div className="text-xs text-gray-400">{a.asanaError}</div> : null}
+          </div>
+          {a.canDelete ? (
+            <button type="button" aria-label="ลบไฟล์แนบ" title="ลบไฟล์แนบ" onClick={() => void remove(a)}
+              className="shrink-0 rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-red-600">
+              <Trash2 className="h-4 w-4" />
+            </button>
+          ) : null}
+        </li>
+      );
+  };
+
   return (
     <div>
       <div className="mb-1 flex items-center justify-between gap-2">
         <h3 className="text-[13px] font-semibold text-brand-navy">ไฟล์แนบ ({attachments.length}/{limits.maxFiles})</h3>
-        <Button type="button" size="sm" variant="outline" disabled={!!uploading || full} onClick={() => inputRef.current?.click()}>
-          {uploading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Paperclip className="mr-1 h-4 w-4" />}
-          แนบไฟล์
-        </Button>
-        <input ref={inputRef} type="file" multiple accept={ACCEPT_ATTR} className="hidden" aria-label="เลือกไฟล์แนบ" onChange={onPick} />
       </div>
-      <p className="text-xs text-gray-400">{ALLOWED_LABEL} ไม่เกิน {formatBytes(limits.maxBytes)} ต่อไฟล์</p>
-      <div className="mt-2 flex items-center gap-2">
-        <Input value={linkText} onChange={(e) => setLinkText(e.target.value)} placeholder="วางลิงก์ Google Drive / Google Docs" aria-label="ลิงก์ที่จะแนบ"
-          disabled={addingLink || full} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void onAddLink(); } }} />
-        <Button type="button" size="sm" variant="outline" disabled={addingLink || full || !linkText.trim()} onClick={() => void onAddLink()}>
-          {addingLink ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <LinkIcon className="mr-1 h-4 w-4" />}แนบลิงก์
-        </Button>
-      </div>
-      {asanaTaskGid ? <p className="text-xs text-gray-400">ไฟล์และลิงก์ที่แนบจะถูกเพิ่มลงใน description ของงาน Asana ของคำขอนี้โดยอัตโนมัติ</p> : null}
+      <p className="text-xs text-gray-400">{ALLOWED_LABEL} ไม่เกิน {formatBytes(limits.maxBytes)} ต่อไฟล์ · ลิงก์ Google Drive / Docs ตั้งชื่อได้ (ไม่ตั้ง = ใช้ชื่อเอกสาร ถ้าเปิดดูได้)</p>
+      {asanaTaskGid ? <p className="text-xs text-gray-400">ไฟล์และลิงก์ที่แนบจะถูกเพิ่มลงใน description ของงาน Asana ของคำขอนี้โดยอัตโนมัติ แยกหัวข้อตามช่อง</p> : null}
       {uploading ? <p className="mt-1 text-xs text-gray-500">{uploading}</p> : null}
 
-      {attachments.length === 0 ? (
-        <p className="mt-2 text-xs text-gray-400">ยังไม่มีไฟล์แนบ</p>
-      ) : (
-        <ul className="mt-2 space-y-2">
-          {attachments.map((a) => {
-            const url = `${baseUrl(requestId)}/${a.id}`;
-            if (isLinkMime(a.mimeType)) {
-              return (
-                <li key={a.id} className="flex items-center gap-2.5 rounded-xl border border-gray-200 p-2">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-mist/40 text-gray-500">
-                    <LinkIcon className="h-5 w-5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <a href={a.linkUrl || undefined} target="_blank" rel="noopener noreferrer" title={a.linkUrl} className="block truncate text-sm text-brand-blue underline">{a.fileName}</a>
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-400">
-                      <span>ลิงก์ · {a.uploadedByName || "—"} · {fmtDate(a.createdAt)}</span>
-                      {a.asana === "sent" ? <Chip tone="ok">ส่ง Asana แล้ว</Chip> : null}
-                      {a.asana === "pending" ? <Chip tone="muted">รอส่ง Asana</Chip> : null}
-                      {a.asana === "error" ? <Chip tone="warn" title={a.asanaError}>ส่ง Asana ไม่สำเร็จ</Chip> : null}
-                    </div>
-                    {a.asana === "error" && a.asanaError ? <div className="text-xs text-gray-400">{a.asanaError}</div> : null}
-                  </div>
-                  {a.canDelete ? (
-                    <button type="button" aria-label="ลบลิงก์แนบ" title="ลบลิงก์แนบ" onClick={() => void remove(a)}
-                      className="shrink-0 rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-red-600">
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  ) : null}
-                </li>
-              );
-            }
-            return (
-              <li key={a.id} className="flex items-center gap-2.5 rounded-xl border border-gray-200 p-2">
-                {a.isImage ? (
-                  <a href={url} download={a.fileName} className="shrink-0">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={url} alt={a.fileName} loading="lazy" className="h-10 w-10 rounded-lg border border-gray-200 object-cover" />
-                  </a>
-                ) : (
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-mist/40 text-gray-500">
-                    <FileText className="h-5 w-5" />
-                  </span>
-                )}
-                <div className="min-w-0 flex-1">
-                  <a href={url} download={a.fileName} title={a.fileName} className="block truncate text-sm text-brand-blue underline">{a.fileName}</a>
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-400">
-                    <span>{formatBytes(a.sizeBytes)} · {a.uploadedByName || "—"} · {fmtDate(a.createdAt)}</span>
-                    {a.asana === "sent" ? <Chip tone="ok">ส่ง Asana แล้ว</Chip> : null}
-                    {a.asana === "pending" ? <Chip tone="muted">รอส่ง Asana</Chip> : null}
-                    {a.asana === "error" ? <Chip tone="warn" title={a.asanaError}>ส่ง Asana ไม่สำเร็จ</Chip> : null}
-                  </div>
-                  {a.asana === "error" && a.asanaError ? <div className="text-xs text-gray-400">{a.asanaError}</div> : null}
-                </div>
-                {a.canDelete ? (
-                  <button type="button" aria-label="ลบไฟล์แนบ" title="ลบไฟล์แนบ" onClick={() => void remove(a)}
-                    className="shrink-0 rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-red-600">
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      {ATTACHMENT_BOXES.map((cat) => {
+        const rows = attachments.filter((a) => a.category === cat);
+        const busy = addingLink === cat;
+        return (
+          <section key={cat} className="mt-3 rounded-xl border border-gray-200 p-2.5" aria-label={CATEGORY_LABELS[cat]}>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <h4 className="text-[13px] font-medium text-brand-navy">{CATEGORY_LABELS[cat]} ({rows.length})</h4>
+              <Button type="button" size="sm" variant="outline" disabled={!!uploading || full} onClick={() => inputs[cat].current?.click()}>
+                {uploading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Paperclip className="mr-1 h-4 w-4" />}
+                แนบ{CATEGORY_LABELS[cat]}
+              </Button>
+              <input ref={inputs[cat]} type="file" multiple accept={ACCEPT_ATTR} className="hidden" aria-label={`เลือก${CATEGORY_LABELS[cat]}`}
+                onChange={(e) => void onPick(e, cat)} />
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Input value={linkText[cat]} onChange={(e) => setLinkText((p) => ({ ...p, [cat]: e.target.value }))}
+                placeholder="วางลิงก์ Google Drive / Google Docs" aria-label={`ลิงก์${CATEGORY_LABELS[cat]}`}
+                disabled={busy || full} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void onAddLink(cat); } }} />
+              <Input value={linkName[cat]} onChange={(e) => setLinkName((p) => ({ ...p, [cat]: e.target.value }))}
+                placeholder="ชื่อไฟล์ (ไม่บังคับ)" aria-label={`ชื่อลิงก์${CATEGORY_LABELS[cat]}`} className="sm:max-w-[40%]"
+                disabled={busy || full} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void onAddLink(cat); } }} />
+              <Button type="button" size="sm" variant="outline" disabled={!!addingLink || full || !linkText[cat].trim()} onClick={() => void onAddLink(cat)}>
+                {busy ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <LinkIcon className="mr-1 h-4 w-4" />}แนบลิงก์
+              </Button>
+            </div>
+            {rows.length === 0 ? (
+              <p className="mt-2 text-xs text-gray-400">ยังไม่มี{CATEGORY_LABELS[cat]}</p>
+            ) : (
+              <ul className="mt-2 space-y-2">{rows.map(renderItem)}</ul>
+            )}
+          </section>
+        );
+      })}
 
       {needsResend ? (
         <Button type="button" size="sm" variant="outline" className="mt-2" disabled={syncing || !!uploading} onClick={() => void runSync(false, true)}>

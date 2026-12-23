@@ -1,10 +1,14 @@
-/** ไฟล์แนบของคำขอ Backlink — GET รายการ, POST อัปโหลดทีละไฟล์ (multipart ช่อง "file") */
+/**
+ * ไฟล์แนบของคำขอ Backlink — GET รายการ, POST อัปโหลดทีละไฟล์ (multipart ช่อง "file" + "category")
+ * หรือแนบลิงก์ (JSON { link, name?, category? }) — category: "article" (ไฟล์บทความ) | "image" (ไฟล์รูป)
+ */
 import { NextRequest, NextResponse } from "next/server";
 import { requireStaff, isCtx, serverError, addEvent } from "@/lib/backlink-management/server";
 import {
-  MAX_FILE_BYTES, MAX_FILES_PER_REQUEST, formatBytes, isSameOriginRequest, linkDisplayName, normalizeAttachmentLink,
-  validateUpload,
+  CATEGORY_LABELS, MAX_FILE_BYTES, MAX_FILES_PER_REQUEST, formatBytes, isSameOriginRequest, linkDisplayName,
+  normalizeAttachmentLink, parseCategory, validateUpload,
 } from "@/lib/backlink-management/attachments";
+import { fetchGoogleDocTitle } from "@/lib/backlink-management/google-link-title";
 import {
   AttachmentError, createAttachment, createLinkAttachment, findRequestRef, getAttachmentRow, listAttachments, pushPendingAttachments,
 } from "@/lib/backlink-management/attachments-server";
@@ -46,7 +50,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     }
     const isJson = (req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json");
     if (isJson) {
-      let body: { link?: unknown; name?: unknown } | null = null;
+      let body: { link?: unknown; name?: unknown; category?: unknown } | null = null;
       try {
         body = await req.json();
       } catch {
@@ -58,9 +62,13 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       }
       const jref = await findRequestRef(ctx.orgId, params.id);
       if (!jref) return NextResponse.json({ error: "ไม่พบคำขอ" }, { status: 404 });
-      const name = linkDisplayName(body?.name, link.label);
+      const category = parseCategory(body?.category);
+      // ชื่อที่ผู้ใช้ตั้ง > ชื่อเอกสารจาก Google (ถ้าเปิดสาธารณะ) > "ไฟล์บทความ (Google Docs)" — ใน Asana จะไม่เหลือแค่ "Google Drive"
+      let name = linkDisplayName(body?.name, "");
+      if (!name) name = await fetchGoogleDocTitle(link.url);
+      if (!name) name = category ? `${CATEGORY_LABELS[category]} (${link.label})` : link.label;
       const made = await createLinkAttachment({
-        orgId: ctx.orgId, requestId: jref.id, userId: ctx.userId, fileName: name, url: link.url,
+        orgId: ctx.orgId, requestId: jref.id, userId: ctx.userId, fileName: name, url: link.url, category,
       });
       await addEvent({
         organizationId: ctx.orgId, requestId: jref.id, type: "NOTE",
@@ -68,7 +76,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       }).catch(() => {});
       let linkWarning: string | undefined;
       if (jref.asanaTaskGid) {
-        const sent = await pushPendingAttachments(ctx.orgId, jref.id, 25_000, made.id);
+        const sent = await pushPendingAttachments(ctx.orgId, jref.id, 25_000, made.id, { actorId: ctx.userId });
         if (sent.failed > 0) linkWarning = `บันทึกลิงก์ ${name} แล้ว แต่ส่งไป Asana ไม่สำเร็จ — กด "ส่งไป Asana อีกครั้ง" ได้`;
         else if (sent.descriptionError) linkWarning = `บันทึกลิงก์ ${name} แล้ว แต่เพิ่มลงใน description ของงาน Asana ไม่สำเร็จ: ${sent.descriptionError}`;
         else if (sent.reason === "no_token") linkWarning = `บันทึกลิงก์ ${name} แล้ว แต่ยังไม่ได้ส่งไป Asana — ยังไม่ได้ตั้ง Asana token`;
@@ -102,7 +110,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
     const created = await createAttachment({
       orgId: ctx.orgId, requestId: ref.id, userId: ctx.userId,
-      fileName: check.fileName, mimeType: check.mimeType, bytes,
+      fileName: check.fileName, mimeType: check.mimeType, bytes, category: parseCategory(form.get("category")),
     });
     await addEvent({
       organizationId: ctx.orgId, requestId: ref.id, type: "NOTE",
@@ -112,7 +120,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     // ส่งเข้างาน Asana ทันทีถ้าคำขอมีงานอยู่แล้ว — ล้มเหลวไม่ทำให้การอัปโหลดล้ม
     let warning: string | undefined;
     if (ref.asanaTaskGid) {
-      const sent = await pushPendingAttachments(ctx.orgId, ref.id, 25_000, created.id);
+      const sent = await pushPendingAttachments(ctx.orgId, ref.id, 25_000, created.id, { actorId: ctx.userId });
       if (sent.failed > 0) warning = `บันทึกไฟล์ ${check.fileName} แล้ว แต่ส่งไป Asana ไม่สำเร็จ — กด "ส่งไป Asana อีกครั้ง" ได้`;
       else if (sent.descriptionError) warning = `บันทึกไฟล์ ${check.fileName} แล้ว แต่เพิ่มลงใน description ของงาน Asana ไม่สำเร็จ: ${sent.descriptionError}`;
       else if (sent.reason === "no_token") warning = `บันทึกไฟล์ ${check.fileName} แล้ว แต่ยังไม่ได้ส่งไป Asana — ยังไม่ได้ตั้ง Asana token`;

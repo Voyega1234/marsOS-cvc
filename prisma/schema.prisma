@@ -1386,10 +1386,35 @@ model BlmAttachment {
   asanaPushedTaskGid String    @default("") // งาน Asana ที่ส่งไฟล์นี้ไปแล้ว (ไม่ตรงกับงานปัจจุบัน = ยังต้องส่ง)
   asanaPushStartedAt DateTime? // จองคิวส่ง กันส่งซ้ำ
   asanaSyncError     String    @default("")
+  // ช่องที่แนบ: "article" (ไฟล์บทความ) | "image" (ไฟล์รูป) | "" (แถวเก่า — เดาจากชนิดไฟล์)
+  // scripts/sql/add-blm-attachment-category.sql — โค้ดต้องทนกรณีคอลัมน์ยังไม่มี (P2022)
+  category           String    @default("")
 
   createdAt DateTime @default(now())
 
   @@index([organizationId, requestId])
+  @@schema("plans_seo_pipeline")
+}
+
+/// บัญชี Asana ส่วนตัวของผู้ใช้ (ปุ่ม "เชื่อม Asana" — OAuth) ใช้สร้าง/แก้งานในนามผู้ใช้เอง
+/// token เข้ารหัสด้วย encrypt() ห้ามส่งออกทาง API ห้าม log — scripts/sql/add-blm-asana-user-token.sql
+model BlmAsanaUserToken {
+  id              String    @id @default(cuid())
+  organizationId  String
+  userId          String    @unique // User.id (หนึ่งคนหนึ่งบัญชี)
+  asanaUserGid    String    @default("")
+  asanaName       String    @default("")
+  asanaEmail      String    @default("")
+  accessTokenEnc  String    @default("")
+  refreshTokenEnc String    @default("")
+  expiresAt       DateTime?
+  needsReconnect  Boolean   @default(false) // refresh token ใช้ไม่ได้แล้ว (ถูกถอนสิทธิ์) — ต้องกดเชื่อมใหม่
+  lastError       String    @default("")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
   @@schema("plans_seo_pipeline")
 }
 

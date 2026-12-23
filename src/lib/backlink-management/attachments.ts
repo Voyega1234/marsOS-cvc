@@ -127,6 +127,45 @@ export function linkDisplayName(name: unknown, label: string): string {
   return label;
 }
 
+/** ช่องไฟล์แนบ: ไฟล์บทความ / ไฟล์รูป */
+export type AttachmentCategory = "article" | "image";
+export const CATEGORY_LABELS: Record<AttachmentCategory, string> = { article: "ไฟล์บทความ", image: "ไฟล์รูป" };
+
+/** ค่าช่องจากผู้ใช้ — ค่าอื่นทั้งหมด = "" (ไม่ระบุ) */
+export function parseCategory(raw: unknown): AttachmentCategory | "" {
+  return raw === "article" || raw === "image" ? raw : "";
+}
+
+/** ช่องที่ใช้แสดง: ค่าที่เก็บไว้ ไม่งั้นเดาจากชนิดไฟล์ (รูป = ไฟล์รูป, ที่เหลือรวมลิงก์เก่า = ไฟล์บทความ) */
+export function effectiveCategory(stored: string | null | undefined, mimeType: string): AttachmentCategory {
+  const c = parseCategory(stored);
+  if (c) return c;
+  return isImageMime(mimeType) ? "image" : "article";
+}
+
+const GOOGLE_TITLE_SUFFIX = /\s*[-–—]\s*Google\s+(Drive|Docs|Sheets|Slides|Forms|ไดรฟ์|เอกสาร|ชีต|สไลด์|ฟอร์ม)\s*$/i;
+
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&#(\d+);/g, (_, d) => { const n = Number(d); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : ""; })
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => { const n = parseInt(h, 16); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : ""; })
+    .replace(/&quot;/g, "\"").replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+/**
+ * ชื่อไฟล์จาก <title> ของหน้า Google Drive/Docs ที่แชร์แบบสาธารณะ — ไม่ใช่หน้าไฟล์ (เช่น หน้าเข้าสู่ระบบ) = ""
+ * ต้องมีคำลงท้าย " - Google Drive/Docs/..." เท่านั้นจึงนับเป็นชื่อไฟล์
+ */
+export function googleTitleFromHtml(html: string): string {
+  const m = String(html ?? "").match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (!m) return "";
+  const raw = decodeEntities(m[1]).replace(/\s+/g, " ").trim();
+  if (!GOOGLE_TITLE_SUFFIX.test(raw)) return "";
+  const name = raw.replace(GOOGLE_TITLE_SUFFIX, "").trim();
+  if (!name || /^(Google\s+(Drive|Docs|Sheets|Slides|Forms)|Sign[- ]in|Meet Google Drive)\b/i.test(name)) return "";
+  return linkDisplayName(name, "");
+}
+
 function startsWith(bytes: Uint8Array, sig: number[], offset = 0): boolean {
   if (bytes.length < offset + sig.length) return false;
   for (let i = 0; i < sig.length; i++) if (bytes[offset + i] !== sig[i]) return false;
@@ -230,6 +269,8 @@ export interface AttachmentRow {
   asana: AsanaFileState;
   asanaError: string;
   canDelete: boolean;
+  /** ช่องที่แนบ (แถวเก่าที่ไม่ได้ระบุ = เดาจากชนิดไฟล์) */
+  category: AttachmentCategory;
   /** เฉพาะแถวลิงก์ (mimeType = LINK_MIME) */
   linkUrl?: string;
 }

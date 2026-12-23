@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useUrlState } from "@/hooks/use-url-state";
 import { Chip, PageHeader, UnderlineTabs } from "@/components/ds";
 import AsanaDialog, { type AsanaStatus } from "./AsanaDialog";
+import AsanaUserConnect from "./AsanaUserConnect";
 import SheetDialog, { type SheetStatus } from "./SheetDialog";
 import SheetImportDialog from "./SheetImportDialog";
 import BudgetTab from "./BudgetTab";
@@ -114,6 +115,7 @@ export default function BacklinkManagementClient({ userRole }: { userRole: strin
                 {connected ? `Asana: เชื่อมแล้ว · ${asana?.projectName || "ทุกโปรเจกต์"}` : "Asana: ยังไม่ได้เชื่อม"}
               </Chip>
             </button>
+            <AsanaUserConnect canApprove={canApprove} />
             <button type="button" onClick={() => setSheetOpen(true)} aria-label="ตั้งค่า Google Sheet">
               <Chip tone={sheetConnected ? (sheet?.lastError ? "warn" : "ok") : "muted"} dot>
                 {sheetConnected ? "Google Sheet: เชื่อมแล้ว" : "Google Sheet: ยังไม่เชื่อม"}
