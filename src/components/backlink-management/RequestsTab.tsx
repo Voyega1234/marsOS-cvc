@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Copy, ExternalLink, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip, EmptyState, Panel, SearchPill } from "@/components/ds";
 import { STATUS_LABEL, STATUS_TONE, BLM_STATUSES, type BlmStatus } from "@/lib/backlink-management/types";
 import { api, fmtDate, money, selectCls, useAutoRefresh, type BlmRow } from "./shared";
+
+/** ค่าในตัวกรองผู้รับผิดชอบ สำหรับคำขอที่ยังไม่มีผู้รับผิดชอบ (ชื่อจริงไม่มีทางซ้ำกับค่านี้) */
+const NO_ASSIGNEE = "\u0000none";
 
 export default function RequestsTab({ projectId, period, refreshKey, onOpen, onCreate, onDuplicate }: {
   projectId: string;
@@ -21,6 +24,7 @@ export default function RequestsTab({ projectId, period, refreshKey, onOpen, onC
   const [q, setQ] = useState("");
   const [dq, setDq] = useState("");
   const [loading, setLoading] = useState(false);
+  const [assignee, setAssignee] = useState(""); // ชื่อผู้รับผิดชอบ, NO_ASSIGNEE = ยังไม่ระบุ
 
   useEffect(() => { const t = setTimeout(() => setDq(q), 300); return () => clearTimeout(t); }, [q]);
 
@@ -45,10 +49,23 @@ export default function RequestsTab({ projectId, period, refreshKey, onOpen, onC
   useEffect(() => { void load(); }, [load, refreshKey]);
   useAutoRefresh(() => void load());
 
+  // ตัวกรองผู้รับผิดชอบ: รายชื่อมาจากคำขอที่โหลดมา (ตามโปรเจกต์/เดือน/สถานะ/คำค้น) กรองฝั่งหน้าเว็บ
+  const assignees = useMemo(() => {
+    const names = new Set<string>();
+    for (const r of rows ?? []) { const n = (r.assigneeName || "").trim(); if (n) names.add(n); }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, "th"));
+  }, [rows]);
+  const hasUnassigned = useMemo(() => (rows ?? []).some((r) => !(r.assigneeName || "").trim()), [rows]);
+  // คนที่เลือกไว้ไม่มีในชุดที่โหลดใหม่ (เปลี่ยนโปรเจกต์/เดือน) = ยังคงตัวกรองไว้ แสดงว่าไม่มีรายการ
+  const shown = useMemo(() => {
+    if (!rows || !assignee) return rows;
+    return rows.filter((r) => { const n = (r.assigneeName || "").trim(); return assignee === NO_ASSIGNEE ? !n : n === assignee; });
+  }, [rows, assignee]);
+
   return (
     <Panel
       title="คำขอ backlink"
-      subtitle={rows ? `${rows.length.toLocaleString()} รายการ` : undefined}
+      subtitle={rows && shown ? (assignee ? `${shown.length.toLocaleString()} จาก ${rows.length.toLocaleString()} รายการ` : `${rows.length.toLocaleString()} รายการ`) : undefined}
       actions={<Button size="sm" onClick={onCreate}><Plus className="mr-1 h-4 w-4" /> สร้างคำขอ</Button>}
       padded={false}
       bodyClassName="p-4 pt-3 md:p-5 md:pt-4"
@@ -59,13 +76,21 @@ export default function RequestsTab({ projectId, period, refreshKey, onOpen, onC
           <option value="">ทุกสถานะ</option>
           {BLM_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
         </select>
+        <select className={`${selectCls} !w-auto`} value={assignee} onChange={(e) => setAssignee(e.target.value)} aria-label="กรองผู้รับผิดชอบ">
+          <option value="">ทุกผู้รับผิดชอบ</option>
+          {assignee && assignee !== NO_ASSIGNEE && !assignees.includes(assignee) ? <option value={assignee}>{assignee}</option> : null}
+          {assignees.map((n) => <option key={n} value={n}>{n}</option>)}
+          {hasUnassigned || assignee === NO_ASSIGNEE ? <option value={NO_ASSIGNEE}>ยังไม่ระบุ</option> : null}
+        </select>
         {loading ? <Loader2 className="h-4 w-4 animate-spin text-gray-400" /> : null}
       </div>
       {error ? <div className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">{error}</div> : null}
-      {rows === null ? (
+      {rows === null || shown === null ? (
         <div className="flex justify-center py-10 text-gray-400"><Loader2 className="h-5 w-5 animate-spin" /></div>
       ) : rows.length === 0 ? (
         <EmptyState title="ยังไม่มีคำขอ" description="กด “สร้างคำขอ” เพื่อเริ่มขอ backlink" />
+      ) : shown.length === 0 ? (
+        <EmptyState title="ไม่มีคำขอของผู้รับผิดชอบคนนี้" description="ลองเลือกผู้รับผิดชอบคนอื่น หรือเลือก “ทุกผู้รับผิดชอบ”" />
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-white/80 bg-white/70 shadow-sm">
           <table className="tbl w-full text-xs">
@@ -83,7 +108,7 @@ export default function RequestsTab({ projectId, period, refreshKey, onOpen, onC
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
+              {shown.map((r) => (
                 <tr key={r.id} className="cursor-pointer hover:bg-brand-mist/40" onClick={() => onOpen(r.id)}>
                   <td className="whitespace-nowrap">{r.projectName}</td>
                   <td className="whitespace-nowrap">{r.vendorDomain || <span className="text-gray-400">ยังไม่เลือกเว็บ</span>}</td>

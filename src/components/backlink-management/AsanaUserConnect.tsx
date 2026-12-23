@@ -17,6 +17,22 @@ export interface MyAsanaStatus {
 
 const START_URL = "/api/backlink-management/asana/oauth/start";
 
+/** ปุ่มทรงเดียวกับปุ่มอื่นบนหัวหน้า BLM (Export Excel) */
+const PILL = "inline-flex items-center rounded-full border border-gray-200 bg-white/80 text-xs font-medium text-gray-700";
+
+/** เครื่องหมาย Asana (สามจุด) สีของแบรนด์ Asana */
+function AsanaLogo() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" aria-hidden>
+      <g fill="#F06A6A">
+        <circle cx="12" cy="6.6" r="4.6" />
+        <circle cx="5.4" cy="17.4" r="4.6" />
+        <circle cx="18.6" cy="17.4" r="4.6" />
+      </g>
+    </svg>
+  );
+}
+
 const ERROR_TEXT: Record<string, string> = {
   denied: "ยกเลิกการอนุญาตใน Asana — ยังไม่ได้เชื่อม",
   not_configured: "ระบบยังไม่ได้ตั้งค่า Asana OAuth — แจ้งผู้ดูแลระบบ",
@@ -42,7 +58,7 @@ function consumeCallbackResult(): void {
 }
 
 /**
- * ชิปบนหัวหน้า BLM: เชื่อมบัญชี Asana ของตัวเอง (OAuth) — งานที่สร้าง/แก้จาก MarsOS จะขึ้นชื่อคนที่กด ไม่ใช่เจ้าของ token กลาง
+ * ปุ่มบนหัวหน้า BLM (โลโก้ Asana + Connect / Disconnect): เชื่อมบัญชี Asana ของตัวเอง (OAuth) — งานที่สร้าง/แก้จาก MarsOS จะขึ้นชื่อคนที่กด ไม่ใช่เจ้าของ token กลาง
  * ซ่อนเมื่อระบบยังไม่ได้ตั้ง OAuth (ยกเว้นผู้อนุมัติ ที่เห็นคำเตือนให้ตั้งค่า)
  */
 export default function AsanaUserConnect({ canApprove }: { canApprove: boolean }) {
@@ -84,15 +100,35 @@ export default function AsanaUserConnect({ canApprove }: { canApprove: boolean }
 
   if (!me.connected || me.needsReconnect) {
     return (
-      <a href={START_URL} aria-label="เชื่อมบัญชี Asana ของฉัน" title="ให้งานใน Asana ขึ้นชื่อคุณเป็นคนสั่ง">
-        <Chip tone="warn" dot>{me.needsReconnect ? "Asana ของฉัน: เชื่อมใหม่" : "เชื่อม Asana ของฉัน"}</Chip>
+      <a
+        href={START_URL}
+        aria-label="เชื่อมบัญชี Asana ของฉัน"
+        title={me.needsReconnect ? "การเชื่อมหมดอายุ กดเพื่อเชื่อมบัญชี Asana ของคุณใหม่" : "ให้งานใน Asana ขึ้นชื่อคุณเป็นคนสั่ง"}
+        className={`${PILL} gap-1.5 px-3 py-1 hover:bg-white`}
+      >
+        <AsanaLogo />
+        {me.needsReconnect ? "Reconnect Asana" : "Connect Asana"}
       </a>
     );
   }
 
+  const who = me.name || me.email || "เชื่อมแล้ว";
   return (
-    <button type="button" onClick={disconnect} disabled={busy} aria-label="ยกเลิกการเชื่อม Asana ของฉัน" title={`${me.email || me.name} — กดเพื่อยกเลิกการเชื่อม`}>
-      <Chip tone="ok" dot>{`Asana ของฉัน: ${me.name || me.email || "เชื่อมแล้ว"}`}</Chip>
-    </button>
+    <span className={`${PILL} overflow-hidden`}>
+      <span className="inline-flex items-center gap-1.5 py-1 pl-3 pr-2" title={`เชื่อมกับ Asana ของ ${me.email || who} แล้ว`}>
+        <AsanaLogo />
+        <span className="max-w-[10rem] truncate">{who}</span>
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />
+      </span>
+      <button
+        type="button"
+        onClick={disconnect}
+        disabled={busy}
+        aria-label="ยกเลิกการเชื่อม Asana ของฉัน"
+        className="self-stretch border-l border-gray-200 py-1 pl-2 pr-3 text-gray-500 hover:bg-white hover:text-red-600 disabled:opacity-50"
+      >
+        Disconnect
+      </button>
+    </span>
   );
 }
