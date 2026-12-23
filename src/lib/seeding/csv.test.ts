@@ -184,12 +184,21 @@ test("new Lemon8 posts come after the replies and say they are new posts", () =>
   assert.ok(READY_LABELS.includes(row[STATUS_CELL]));
 });
 
-test("a new post nobody chose keeps its text and pictures in the app", () => {
-  for (const workStatus of ["todo", "doing", "skip"] as const) {
+test("a new post carries its text and pictures at every status except skip", () => {
+  for (const workStatus of ["todo", "doing", "ready", "done"] as const) {
     const row = exportRowsOf([], "https://app.test", [draft({ workStatus })])[1];
-    assert.deepEqual([row[10], row[11]], ["", ""], workStatus);
-    assert.equal(row[5], "หัวข้อโพสต์");
+    assert.equal(row[10], "หัวข้อโพสต์\n\nเนื้อหา\n\n#กันแดด #ผิว", workStatus);
+    assert.equal(row[11], "https://app.test/api/seeding/images/i1\nhttps://app.test/api/seeding/images/i2", workStatus);
   }
+  const skipped = exportRowsOf([], "https://app.test", [draft({ workStatus: "skip" })])[1];
+  assert.deepEqual([skipped[10], skipped[11]], ["", ""]);
+  assert.equal(skipped[5], "หัวข้อโพสต์");
+});
+
+test("a new post without pictures leaves the picture cell empty", () => {
+  const row = exportRowsOf([], "https://app.test", [draft({ imageIds: [] })])[1];
+  assert.equal(row[11], "");
+  assert.notEqual(row[10], "");
 });
 
 test("new post title and keyword are guarded", () => {

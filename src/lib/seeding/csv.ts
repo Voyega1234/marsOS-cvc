@@ -106,9 +106,12 @@ export function exportRows(posts: PostDTO[], origin: string, drafts: DraftDTO[] 
   return rows;
 }
 
-/** A new post has no score, rank, link or comments: the post text and its pictures leave the app only once chosen. */
+/**
+ * A new post has no score, rank, link or comments. Unlike a reply, its text and pictures are our own and are the whole
+ * point of the row (owner, 2026-12-23), so they go out at any status except "skip".
+ */
 function draftRow(d: DraftDTO, origin: string): string[] {
-  const chosen = isChosen(d);
+  const chosen = d.workStatus !== "skip";
   const images = chosen ? d.imageIds.map((id) => `${origin}/api/seeding/images/${id}`).join("\n") : "";
   return [
     KIND_NEW_POST,
