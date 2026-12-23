@@ -7,18 +7,32 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip, EmptyState, Panel, SearchPill, Segmented } from "@/components/ds";
 import { cn } from "@/lib/utils";
 import { rowsToHtmlTable, rowsToTsv } from "@/lib/seeding/sheet";
-import { STATUS_CELL } from "@/lib/seeding/csv";
-import { PLATFORMS, PLATFORM_LABEL, WORK_STATUS_LABEL, type Platform, type PostDTO, type ProjectDTO, type SearchDTO, type WorkStatus } from "@/lib/seeding/types";
+import { READY_LABELS, STATUS_CELL } from "@/lib/seeding/csv";
+import {
+  PLATFORMS,
+  PLATFORM_LABEL,
+  type DraftDTO,
+  type Lemon8Setup,
+  type Platform,
+  type PostDTO,
+  type ProjectDTO,
+  type SearchDTO,
+  type WorkStatus,
+} from "@/lib/seeding/types";
 import BulkBar from "./BulkBar";
 import CommentsViewer from "./CommentsViewer";
+import DraftDetailDialog from "./DraftDetailDialog";
+import DraftRow from "./DraftRow";
 import { boardColumns, filterPosts, platformCounts, viewCounts, type PostView } from "./filters";
 import HScroll from "./HScroll";
+import Lemon8Panel from "./Lemon8Panel";
 import PostBoard from "./PostBoard";
 import PostDetailDialog from "./PostDetailDialog";
 import ProjectDialog from "./ProjectDialog";
 import PostRow, { type PostPatch } from "./PostRow";
 import { SD_API, api, errMsg, selectCls } from "./shared";
 import type { PaidJobs } from "./usePaidJobs";
+import type { DraftPatch, Lemon8Jobs } from "./useLemon8";
 
 /** Rows drawn at once. A project can hold several hundred posts; the rest is one click away. */
 const PAGE = 100;
@@ -41,7 +55,17 @@ const COLUMNS: { label: string; width: string; align?: string }[] = [
 
 /** The table a Google Sheet pastes: rows the team chose come in green, like on this page. */
 function greenTable(rows: string[][]): string {
-  return rowsToHtmlTable(rows, (row, i) => i > 0 && row[STATUS_CELL] === WORK_STATUS_LABEL.ready);
+  return rowsToHtmlTable(rows, (row, i) => i > 0 && READY_LABELS.includes(row[STATUS_CELL]));
+}
+
+/** New Lemon8 posts under the board's filter. They count as Lemon8, so another platform hides them. */
+function filterDrafts(drafts: DraftDTO[], f: { view: PostView; keyword: string; platform: Platform | "all"; query: string }): DraftDTO[] {
+  if (f.platform !== "all" && f.platform !== "lemon8") return [];
+  const q = f.query.trim().toLowerCase();
+  return drafts.filter((d) =>
+    (f.view !== "selected" || d.selected) &&
+    (!f.keyword || d.keyword === f.keyword) &&
+    (!q || [d.title, d.body, d.keyword, d.note ?? "", d.assignee ?? ""].some((t) => t.toLowerCase().includes(q))));
 }
 
 const EXPORTS = [
@@ -50,7 +74,7 @@ const EXPORTS = [
   { scope: "all", label: "ทั้งหมด" },
 ] as const;
 
-export default function PostsPanel({ projectId, project, posts, searches, apifyReady, aiReady, jobs, onPatch, onChanged }: {
+export default function PostsPanel({ projectId, project, posts, searches, apifyReady, aiReady, jobs, lemon8, lemon8Setup, onLemon8Setup, onPatch, onChanged }: {
   projectId: string;
   project: ProjectDTO;
   posts: PostDTO[];
@@ -58,6 +82,9 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
   apifyReady: boolean;
   aiReady: boolean;
   jobs: PaidJobs;
+  lemon8: Lemon8Jobs;
+  lemon8Setup: Lemon8Setup;
+  onLemon8Setup: (s: Lemon8Setup) => void;
   onPatch: (ids: string[], patch: PostPatch) => void;
   onChanged: () => void;
 }) {
@@ -67,12 +94,15 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [draftId, setDraftId] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
   const [comments, setComments] = useState<{ id: string; from: "board" | "table" } | null>(null);
   const openDetail = useCallback((id: string) => { setComments(null); setDetailId(id); }, []);
   const boardComments = useCallback((id: string) => setComments({ id, from: "board" }), []);
   const tableComments = useCallback((id: string) => setComments({ id, from: "table" }), []);
+  const lemon8Patch = lemon8.patch;
+  const patchDraft = useCallback((id: string, p: DraftPatch) => { void lemon8Patch(id, p); }, [lemon8Patch]);
 
   // A keyword that was deleted must not leave the list empty with no way to see why.
   const keywords = useMemo(() => Array.from(new Set(searches.filter((s) => s.status === "done").map((s) => s.keyword))), [searches]);
@@ -90,6 +120,19 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
   const skipped = useMemo(() => boardPosts.filter((p) => p.workStatus === "skip").length, [boardPosts]);
   const totals = useMemo(() => viewCounts(posts), [posts]);
   const shown = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
+
+  const drafts = lemon8.drafts;
+  const cardDrafts = useMemo(() => filterDrafts(drafts, { view: "all", keyword, platform, query }), [drafts, keyword, platform, query]);
+  const tableDrafts = useMemo(() => filterDrafts(drafts, filter), [drafts, filter]);
+  const selectedDrafts = useMemo(() => drafts.filter((d) => d.selected).length, [drafts]);
+  const doneSearches = useMemo(() => {
+    // The newest finished pull of each keyword, which is the one posts are written from.
+    const seen = new Set<string>();
+    return searches
+      .filter((s) => s.status === "done" && !seen.has(s.keyword) && seen.add(s.keyword))
+      .map((s) => ({ id: s.id, keyword: s.keyword, answerableCount: s.answerableCount }));
+  }, [searches]);
+  const draftOpen = draftId ? drafts.find((d) => d.id === draftId) : undefined;
 
   // Previous / next in the comment viewer follow the list it was opened from.
   const commentsPost = comments ? posts.find((p) => p.id === comments.id) : undefined;
@@ -114,7 +157,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
   // Copies the rows the CSV would hold, as a table Google Sheet pastes cell by cell.
   async function copyForSheet() {
     if (copying) return;
-    const scope = selectedIds.length > 0 ? "selected" : "answerable";
+    const scope = selectedIds.length > 0 || selectedDrafts > 0 ? "selected" : "answerable";
     setCopying(true);
     try {
       const rowsP = api<{ rows: string[][] }>(`${SD_API}/projects/${projectId}/export?scope=${scope}&format=json`);
@@ -189,7 +232,19 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
         )}
       </Panel>
 
-      {posts.length > 0 ? (
+      {doneSearches.length > 0 || drafts.length > 0 || lemon8.storageMissing ? (
+        <Lemon8Panel
+          lemon8={lemon8}
+          drafts={cardDrafts}
+          doneSearches={doneSearches}
+          setup={lemon8Setup}
+          onSetupChange={onLemon8Setup}
+          aiReady={aiReady}
+          onOpen={setDraftId}
+        />
+      ) : null}
+
+      {posts.length > 0 || drafts.length > 0 ? (
         <Panel
           title="สรุปโพสต์ที่แนะนำให้ไปตอบ"
           subtitle="เรียงจากควรไปก่อน ข้อความตอบและลิงก์รูปจะขึ้นในไฟล์ส่งออกเฉพาะโพสต์ที่เลือกเป็นพร้อมตอบแล้ว"
@@ -219,9 +274,9 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
               value={view}
               onChange={setView}
               options={[
-                { value: "answerable", label: "ตอบได้", count: totals.answerable },
-                { value: "selected", label: "ที่ติ๊กแล้ว", count: totals.selected },
-                { value: "all", label: "ทั้งหมด", count: totals.all },
+                { value: "answerable", label: "ตอบได้", count: totals.answerable + drafts.length },
+                { value: "selected", label: "ที่ติ๊กแล้ว", count: totals.selected + selectedDrafts },
+                { value: "all", label: "ทั้งหมด", count: totals.all + drafts.length },
               ]}
             />
           </div>
@@ -238,7 +293,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
             onClear={() => onPatch(selectedIds, { selected: false })}
           />
 
-          {filtered.length === 0 ? (
+          {filtered.length === 0 && tableDrafts.length === 0 ? (
             <p className="py-8 text-center text-sm text-gray-500">
               {view === "selected" ? "ยังไม่ได้ติ๊กโพสต์ไหน" : "ไม่พบโพสต์ที่ตรงกับตัวกรอง"}
             </p>
@@ -262,6 +317,7 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
                     </tr>
                   </thead>
                   <tbody>
+                    {tableDrafts.map((d) => <DraftRow key={d.id} draft={d} onPatch={patchDraft} onOpen={setDraftId} />)}
                     {shown.map((p) => (
                       <PostRow
                         key={p.id}
@@ -278,7 +334,10 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
                 </table>
               </HScroll>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
-                <span>แสดง {shown.length} จาก {filtered.length} โพสต์</span>
+                <span>
+                  แสดง {shown.length} จาก {filtered.length} โพสต์ที่ไปตอบ
+                  {tableDrafts.length > 0 ? ` และโพสต์ใหม่ Lemon8 ${tableDrafts.length} โพสต์ (แถวขอบเขียวด้านบน)` : ""}
+                </span>
                 {shown.length < filtered.length ? (
                   <Button type="button" size="sm" variant="outline" onClick={() => setLimit((n) => n + PAGE)}>แสดงเพิ่ม</Button>
                 ) : null}
@@ -300,6 +359,9 @@ export default function PostsPanel({ projectId, project, posts, searches, apifyR
           onClose={() => setDetailId(null)}
           onChanged={onChanged}
         />
+      ) : null}
+      {draftOpen ? (
+        <DraftDetailDialog key={draftOpen.id} draft={draftOpen} lemon8={lemon8} aiReady={aiReady} onClose={() => setDraftId(null)} />
       ) : null}
       {commentsPost ? (
         <CommentsViewer

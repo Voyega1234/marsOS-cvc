@@ -3,14 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Panel, EmptyState } from "@/components/ds";
-import type { PostDTO, ProjectDetail, SearchDTO } from "@/lib/seeding/types";
+import type { Lemon8Setup, PostDTO, ProjectDetail, SearchDTO } from "@/lib/seeding/types";
 import KeywordForm from "./KeywordForm";
 import KeywordList from "./KeywordList";
+import { useLemon8Setup } from "./Lemon8SetupFields";
 import PostsPanel from "./PostsPanel";
 import type { PostPatch } from "./PostRow";
 import { replyText } from "./filters";
 import ProjectHeader from "./ProjectHeader";
 import { usePaidJobs } from "./usePaidJobs";
+import { useLemon8 } from "./useLemon8";
 import { SD_API, LoadError, LoadingBlock, StorageMissingNotice, api, errMsg, useApiData } from "./shared";
 
 /** At most this many pulls are in flight from one page at a time. */
@@ -77,6 +79,11 @@ export default function ProjectClient({ id }: { id: string }) {
 
   // Paid work (comments, replies, pictures) is only ever sent from a click, through the hook below.
   const jobs = usePaidJobs({ projectId: id, onSettled: () => void reload() });
+  // Lemon8 posts: written from a click in the Lemon8 panel, or once a pull started from the keyword form with the
+  // Lemon8 box ticked is done. That second case is the map below, filled only by the form's onCreated.
+  const lemon8 = useLemon8(id);
+  const [lemon8Setup, setLemon8Setup] = useLemon8Setup(id);
+  const autoLemon8 = useRef(new Map<string, { setup: Lemon8Setup; seen: boolean }>());
   // Reload every 5 s only while something is running.
   const anyRunning =
     (data?.searches.some((s) => s.status === "running") ?? false) ||
@@ -142,12 +149,35 @@ export default function ProjectClient({ id }: { id: string }) {
     })();
   }, [id, reload]);
 
-  const onCreated = useCallback((created: SearchDTO[]) => {
+  const onCreated = useCallback((created: SearchDTO[], lemon8For?: Lemon8Setup) => {
+    if (lemon8For) for (const s of created) autoLemon8.current.set(s.id, { setup: lemon8For, seen: false });
     void reload();
     onRun(created.map((s) => s.id));
   }, [onRun, reload]);
 
   const searches = useMemo(() => data?.searches ?? [], [data]);
+
+  // A pull the form asked Lemon8 posts for: write them once it is done; forget it if it failed or was deleted.
+  const generateLemon8 = lemon8.generate;
+  useEffect(() => {
+    if (autoLemon8.current.size === 0 || !data) return;
+    const byId = new Map(searches.map((s) => [s.id, s] as const));
+    for (const [sid, entry] of Array.from(autoLemon8.current)) {
+      const s = byId.get(sid);
+      // A load that started before the search was created does not have it yet: only a search seen once can be gone.
+      if (!s) {
+        if (entry.seen) autoLemon8.current.delete(sid);
+        continue;
+      }
+      entry.seen = true;
+      if (s.status === "failed") {
+        autoLemon8.current.delete(sid);
+      } else if (s.status === "done") {
+        autoLemon8.current.delete(sid);
+        generateLemon8([sid], entry.setup);
+      }
+    }
+  }, [data, searches, generateLemon8]);
 
   if (storageMissing) return <StorageMissingNotice title="โปรเจกต์" />;
   if (notFound && !data) {
@@ -165,7 +195,14 @@ export default function ProjectClient({ id }: { id: string }) {
       {data ? (
         <div className="grid grid-cols-1 gap-4">
           <ProjectHeader project={data.project} onSaved={() => void reload()} />
-          <KeywordForm projectId={id} providerReady={data.providerReady} onCreated={onCreated} />
+          <KeywordForm
+            projectId={id}
+            providerReady={data.providerReady}
+            aiReady={data.aiReady}
+            lemon8Setup={lemon8Setup}
+            onLemon8Setup={setLemon8Setup}
+            onCreated={onCreated}
+          />
           <KeywordList projectId={id} searches={searches} busyIds={busyIds} providerReady={data.providerReady} onRun={onRun} onCreated={onCreated} onChanged={() => void reload()} />
           <PostsPanel
             projectId={id}
@@ -175,6 +212,9 @@ export default function ProjectClient({ id }: { id: string }) {
             apifyReady={data.apifyReady}
             aiReady={data.aiReady}
             jobs={jobs}
+            lemon8={lemon8}
+            lemon8Setup={lemon8Setup}
+            onLemon8Setup={setLemon8Setup}
             onPatch={onPatch}
             onChanged={() => void reload()}
           />

@@ -11,20 +11,26 @@ import {
   MAX_KEYWORDS_PER_REQUEST,
   MAX_KEYWORD_LENGTH,
   type Depth,
+  type Lemon8Setup,
   type SearchDTO,
   type SearchLanguage,
 } from "@/lib/seeding/types";
 import { keywordLimitMessage, maxCostUsd, parseKeywordLines } from "./filters";
+import Lemon8SetupFields, { lemon8MaxUsd, lemon8SetupValid } from "./Lemon8SetupFields";
 import { SD_API, Field, api, errMsg, thb } from "./shared";
 
 /**
  * Creates queued searches, then hands their ids to onCreated, which starts the pull.
- * The pull only ever starts from the "ดึงอันดับ" button below.
+ * The pull only ever starts from the "ดึงอันดับ" button below. When the Lemon8 box is ticked, the setup goes along
+ * with them, and the page writes the posts once each pull is done.
  */
-export default function KeywordForm({ projectId, providerReady, onCreated }: {
+export default function KeywordForm({ projectId, providerReady, aiReady, lemon8Setup, onLemon8Setup, onCreated }: {
   projectId: string;
   providerReady: boolean;
-  onCreated: (created: SearchDTO[]) => void;
+  aiReady: boolean;
+  lemon8Setup: Lemon8Setup;
+  onLemon8Setup: (s: Lemon8Setup) => void;
+  onCreated: (created: SearchDTO[], lemon8?: Lemon8Setup) => void;
 }) {
   const [text, setText] = useState("");
   const [language, setLanguage] = useState<SearchLanguage>("th");
@@ -40,6 +46,9 @@ export default function KeywordForm({ projectId, providerReady, onCreated }: {
   else if (keywords.length === 0) blocked = "ใส่ keyword อย่างน้อย 1 คำ";
   else if (tooMany) blocked = tooMany;
   else if (tooLong) blocked = `keyword ยาวเกิน ${MAX_KEYWORD_LENGTH} ตัวอักษร`;
+  else if (lemon8Setup.enabled && !aiReady) blocked = "เซิร์ฟเวอร์นี้ยังไม่ได้ตั้งค่า OPENROUTER_API_KEY จึงเขียนโพสต์ Lemon8 ไม่ได้ เอาติ๊ก Lemon8 ออกก่อน";
+  else if (lemon8Setup.enabled && !lemon8SetupValid(lemon8Setup)) blocked = "จำนวนโพสต์ Lemon8 ไม่ถูกต้อง";
+  const lemon8Usd = lemon8Setup.enabled ? lemon8MaxUsd(lemon8Setup, keywords.length) : 0;
 
   async function submit() {
     if (blocked || sending) return;
@@ -51,7 +60,7 @@ export default function KeywordForm({ projectId, providerReady, onCreated }: {
       });
       if (r.skipped.length > 0) toast.info(`ข้าม ${r.skipped.length} คำที่กำลังรอหรือกำลังดึงอยู่แล้ว: ${r.skipped.join(", ")}`);
       setText("");
-      onCreated(r.searches);
+      onCreated(r.searches, lemon8Setup.enabled ? lemon8Setup : undefined);
     } catch (e) {
       toast.error(errMsg(e));
     } finally {
@@ -83,13 +92,16 @@ export default function KeywordForm({ projectId, providerReady, onCreated }: {
             />
           </Field>
         </div>
+        <Lemon8SetupFields setup={lemon8Setup} onChange={onLemon8Setup} idPrefix="kw" />
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" disabled={blocked !== null || sending} onClick={() => void submit()}>
             {sending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Search className="mr-1.5 h-4 w-4" />}
             ดึงอันดับ
           </Button>
           <span className="text-sm text-gray-600">
-            {keywords.length > 0 ? `ไม่เกิน ${thb(maxCostUsd(keywords.length))}` : "ราคาสูงสุดจะแสดงเมื่อใส่ keyword"}
+            {keywords.length > 0
+              ? `ไม่เกิน ${thb(maxCostUsd(keywords.length) + lemon8Usd)}${lemon8Usd > 0 ? ` (รวมโพสต์ Lemon8 ไม่เกิน ${thb(lemon8Usd)})` : ""}`
+              : "ราคาสูงสุดจะแสดงเมื่อใส่ keyword"}
           </span>
         </div>
         {blocked && (keywords.length > 0 || !providerReady) ? <p className="text-xs text-red-600 dark:text-red-300">{blocked}</p> : null}

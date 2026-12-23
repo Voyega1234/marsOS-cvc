@@ -3532,6 +3532,41 @@ model SdImage {
   @@schema("plans_seo_pipeline")
 }
 
+/// A new Lemon8 post the team writes itself (not a reply), made by the AI from one pulled keyword.
+/// Its pictures are SdImage rows whose postId is the id of this draft; imageIds keeps their order, the first is the cover.
+model SdDraft {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  searchId       String?
+  keyword        String
+  language       String    @default("th")
+  title          String
+  /// Other titles the AI suggested, most interesting first.
+  titleOptions   Json      @default("[]")
+  body           String
+  hashtags       Json      @default("[]")
+  /// [{idea, text}]: the pictures the AI planned for this post.
+  imagePlan      Json      @default("[]")
+  imageIds       Json      @default("[]")
+  imageStatus    String    @default("none")
+  imageError     String?
+  imageRun       String?
+  imageStartedAt DateTime?
+  selected       Boolean   @default(false)
+  workStatus     String    @default("todo")
+  assignee       String?
+  note           String?
+  costUsd        Float     @default(0)
+  createdById    String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([organizationId, projectId, createdAt])
+  @@map("sd_drafts")
+  @@schema("plans_seo_pipeline")
+}
+
 /// One term a project watches with Google Alerts: a brand name, a keyword or a domain. kind is brand, keyword or url.
 model SdAlert {
   id             String    @id @default(cuid())

@@ -339,3 +339,70 @@ export interface SerpHit {
   domain: string;
   commentHint: number | null;
 }
+
+/** Lemon8 posts: new posts the team publishes itself, written by the AI from one pulled keyword. */
+export const DRAFT_STATUS_LABEL: Record<WorkStatus, string> = {
+  todo: "ยังไม่ทำ",
+  doing: "กำลังทำ",
+  ready: "พร้อมโพสต์",
+  done: "โพสต์แล้ว",
+  skip: "ข้าม",
+};
+export const LEMON8_MAX_PER_KEYWORD = 10;
+/** Pictures the AI plans per post, and pictures a post may hold in all (drawn or uploaded). */
+export const LEMON8_MAX_PLANNED_IMAGES = 5;
+export const LEMON8_MAX_IMAGES = 10;
+/** One writer call per keyword; this is the share of one post. */
+export const LEMON8_POST_EST_USD = 0.02;
+export type Lemon8Mode = "count" | "percent";
+
+/** Settings the team picks above the keyword form, kept in the browser per project. */
+export interface Lemon8Setup {
+  enabled: boolean;
+  mode: Lemon8Mode;
+  /** A number of posts (1 to 10) or a percentage (1 to 100) of the posts pulled for the keyword. */
+  value: number;
+  images: boolean;
+  imageCount: number;
+  imageText: boolean;
+}
+export const DEFAULT_LEMON8_SETUP: Lemon8Setup = { enabled: false, mode: "count", value: 3, images: true, imageCount: 1, imageText: true };
+
+/** How many posts a keyword gets. Percent counts the answerable posts pulled for it; at least 1, at most 10. */
+export function lemon8Count(mode: Lemon8Mode, value: number, pulled: number): number {
+  const v = Number.isFinite(value) ? Math.round(value) : 0;
+  const n = mode === "percent" ? Math.ceil((Math.min(Math.max(v, 1), 100) / 100) * Math.max(pulled, 0)) : v;
+  return Math.min(Math.max(n, 1), LEMON8_MAX_PER_KEYWORD);
+}
+
+export interface DraftImagePlan {
+  idea: string;
+  text: string;
+}
+
+export interface DraftDTO {
+  id: string;
+  projectId: string;
+  searchId: string | null;
+  keyword: string;
+  title: string;
+  titleOptions: string[];
+  body: string;
+  hashtags: string[];
+  imagePlan: DraftImagePlan[];
+  /** First is the cover. */
+  imageIds: string[];
+  imageStatus: JobStatus;
+  imageError: string | null;
+  selected: boolean;
+  workStatus: WorkStatus;
+  assignee: string | null;
+  note: string | null;
+  costUsd: number;
+  createdAt: string;
+}
+
+/** The whole post as the team pastes it into Lemon8: title, body, then hashtags. */
+export function draftText(d: Pick<DraftDTO, "title" | "body" | "hashtags">): string {
+  return [d.title, d.body, d.hashtags.join(" ")].map((s) => s.trim()).filter(Boolean).join("\n\n");
+}

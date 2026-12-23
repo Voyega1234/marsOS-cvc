@@ -2,9 +2,18 @@
  * Seeding: the export table of the posts list, as CSV and as plain rows (for the Google Sheet copy). Pure.
  * CSV: UTF-8 BOM so Excel reads Thai, CRLF line ends, every cell quoted.
  */
-import { PLATFORM_LABEL, SEEDING_SIGNAL_LABEL, WORK_STATUS_LABEL, type PostDTO } from "./types";
+import {
+  DRAFT_STATUS_LABEL,
+  PLATFORM_LABEL,
+  SEEDING_SIGNAL_LABEL,
+  WORK_STATUS_LABEL,
+  draftText,
+  type DraftDTO,
+  type PostDTO,
+} from "./types";
 
 const HEADER = [
+  "ประเภทงาน",
   "คะแนน",
   "อันดับดีสุด",
   "Keyword",
@@ -33,20 +42,30 @@ function quote(v: string): string {
   return '"' + v.replace(/"/g, '""') + '"';
 }
 
+/** First cell of every row: a reply to someone else's post, or a new post of our own. */
+export const KIND_REPLY = "ตอบ comment";
+export const KIND_NEW_POST = "โพสต์ใหม่ (Lemon8)";
+
 /** Where the status sits in a row, for the green rows of the Google Sheet copy. */
-export const STATUS_CELL = 12;
+export const STATUS_CELL = 13;
 /** Where the keywords sit in a row. */
-export const KEYWORD_CELL = 2;
+export const KEYWORD_CELL = 3;
 /** Where the note sits in a row. */
-export const NOTE_CELL = 13;
+export const NOTE_CELL = 14;
+
+/** Status labels that paint a row green in the Google Sheet copy: a reply or a new post the team chose. */
+export const READY_LABELS: readonly string[] = [WORK_STATUS_LABEL.ready, DRAFT_STATUS_LABEL.ready];
 
 /** Only a post the team chose (or already answered) may carry its reply, picture and our link out of the app. */
-export function isChosen(p: PostDTO): boolean {
+export function isChosen(p: Pick<PostDTO, "workStatus">): boolean {
   return p.workStatus === "ready" || p.workStatus === "done";
 }
 
-/** Header first, then one row per post. Every cell that carries outside or user text is already guarded. */
-export function exportRows(posts: PostDTO[], origin: string): string[][] {
+/**
+ * Header first, then one row per post, then one row per new Lemon8 post.
+ * Every cell that carries outside or user text is already guarded.
+ */
+export function exportRows(posts: PostDTO[], origin: string, drafts: DraftDTO[] = []): string[][] {
   const rows: string[][] = [HEADER];
   for (const p of posts) {
     const best = p.ranks.length ? Math.min(...p.ranks.map((r) => r.rank)) : null;
@@ -65,6 +84,7 @@ export function exportRows(posts: PostDTO[], origin: string): string[][] {
     const chosen = isChosen(p);
     const reply = !chosen ? "" : p.finalReply && p.finalReply.trim() ? p.finalReply : (p.suggestedReply ?? "");
     rows.push([
+      KIND_REPLY,
       score,
       best === null ? "" : String(best),
       guardCell(p.ranks.map((r) => `${r.keyword} (#${r.rank})`).join(" | ")),
@@ -82,13 +102,38 @@ export function exportRows(posts: PostDTO[], origin: string): string[][] {
       guardCell(chosen ? (p.replyLink ?? "") : ""),
     ]);
   }
+  for (const d of drafts) rows.push(draftRow(d, origin));
   return rows;
+}
+
+/** A new post has no score, rank, link or comments: the post text and its pictures leave the app only once chosen. */
+function draftRow(d: DraftDTO, origin: string): string[] {
+  const chosen = isChosen(d);
+  const images = chosen ? d.imageIds.map((id) => `${origin}/api/seeding/images/${id}`).join("\n") : "";
+  return [
+    KIND_NEW_POST,
+    "",
+    "",
+    guardCell(d.keyword),
+    PLATFORM_LABEL.lemon8,
+    guardCell(d.title),
+    "",
+    "",
+    "",
+    "",
+    guardCell(chosen ? draftText(d) : ""),
+    guardCell(images),
+    guardCell(d.assignee ?? ""),
+    DRAFT_STATUS_LABEL[d.workStatus] ?? d.workStatus,
+    guardCell(d.note ?? ""),
+    "",
+  ];
 }
 
 export function rowsToCsv(rows: string[][]): string {
   return "﻿" + rows.map((r) => r.map(quote).join(",")).join("\r\n") + "\r\n";
 }
 
-export function postsToCsv(posts: PostDTO[], origin = ""): string {
-  return rowsToCsv(exportRows(posts, origin));
+export function postsToCsv(posts: PostDTO[], origin = "", drafts: DraftDTO[] = []): string {
+  return rowsToCsv(exportRows(posts, origin, drafts));
 }

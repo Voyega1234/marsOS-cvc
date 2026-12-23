@@ -33,11 +33,11 @@ test("a page that is not in Seeding exports its link, title and term", () => {
   const rows = alertExportRows([item()], new Map(), "https://app.example.com");
   assert.equal(rows.length, 2);
   assert.equal(rows[0].length, rows[1].length);
-  assert.equal(rows[1][0], "", "no score for a page nobody scored");
+  assert.equal(rows[1][1], "", "no score for a page nobody scored");
   assert.equal(rows[1][KEYWORD_CELL], "ชื่อแบรนด์");
-  assert.equal(rows[1][3], PLATFORM_LABEL.web);
-  assert.equal(rows[1][4], "ข่าว");
-  assert.equal(rows[1][5], "https://news.example.com/story");
+  assert.equal(rows[1][4], PLATFORM_LABEL.web);
+  assert.equal(rows[1][5], "ข่าว");
+  assert.equal(rows[1][6], "https://news.example.com/story");
   assert.equal(rows[1][STATUS_CELL], WORK_STATUS_LABEL.todo);
   assert.equal(rows[1][NOTE_CELL], "จาก Google Alerts (คำ: ชื่อแบรนด์)");
 });
@@ -50,12 +50,12 @@ test("a page that is in Seeding exports its real post, once", () => {
     "",
   );
   assert.equal(rows.length, 3);
-  assert.equal(rows[1][0], "71");
-  assert.equal(rows[1][9], "คำตอบ");
+  assert.equal(rows[1][1], "71");
+  assert.equal(rows[1][10], "คำตอบ");
   assert.equal(rows[1][STATUS_CELL], WORK_STATUS_LABEL.ready);
   assert.equal(rows[1][NOTE_CELL], "โน้ตของทีม");
   assert.equal(rows[1][KEYWORD_CELL], "ชื่อแบรนด์");
-  assert.equal(rows[2][5], "https://news.example.com/other");
+  assert.equal(rows[2][6], "https://news.example.com/other");
 });
 
 test("a term a spreadsheet could read as a formula is guarded", () => {
