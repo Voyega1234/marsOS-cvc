@@ -72,7 +72,7 @@
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 29 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 30 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
@@ -80,7 +80,7 @@
 | [Core: AI](core-ai.md) | 2 |
 | [Core: ฐานข้อมูล](core-data.md) | 1 |
 | [SEO SME](seo-sme.md) | 2 |
-| [Upload Article](upload-article.md) | 23 |
+| [Upload Article](upload-article.md) | 24 |
 
 ## ใครพึ่ง module นี้
 

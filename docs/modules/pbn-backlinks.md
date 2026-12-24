@@ -123,7 +123,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (2):
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 201 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 202 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
@@ -139,7 +139,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (2):
 | [Shared: ข้อมูล Google และ DataForSEO](seo-data.md) | 4 |
 | [SEO SME](seo-sme.md) | 4 |
 | [Shared: ไฟล์ร่วมอื่น ๆ](shared-misc.md) | 3 |
-| [Upload Article](upload-article.md) | 99 |
+| [Upload Article](upload-article.md) | 100 |
 
 ## ใครพึ่ง module นี้
 

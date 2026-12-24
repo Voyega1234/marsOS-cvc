@@ -164,6 +164,23 @@ function main() {
   ] })?.references
   assert(healed?.length === 2 && healed[0].url === 'https://www.nccih.nih.gov/health/x' && healed[1].url === 'https://www.nature.com/a', 'บันทึกแล้วแกะ Google ตัด utm และตัดลิงก์ซ้ำ')
 
+  // ต้นฉบับเป็นจุดนำหน้า ต้องไม่ขึ้นเป็น 1 2 3 — หน้าตัวอย่างที่ลิสต์แรกเป็น <ol> เคยทำให้ <ul> ของบทความได้ decimal
+  const listCss = `${CSS}ul{list-style:disc}ol{list-style:decimal}`
+  const scanList = (body: string, extra = '') => {
+    const page = PAGE.replace(BODY, body)
+    const c = listCss + extra
+    return scanArticleStyle({ page, region: region(page), rules: parseCssRules(c), rawCss: c, sourceUrl: 'https://site.test/post/' })
+  }
+  assert(scanList('<p>เปิดเรื่อง</p><ol><li>ข้อ</li></ol><ul><li>จุด</li></ul>')?.li?.listStyle === 'disc', '<ol> มาก่อน = ยังอ่านจุดจาก <ul>')
+  assert(scanList('<p>เปิดเรื่อง</p><ol><li>ข้อ</li></ol>')?.li?.listStyle === 'disc', 'หน้ามีแต่ <ol> = ใช้ค่าของ <ul> ใน CSS')
+  assert(scanList('<p>เปิดเรื่อง</p><ul><li>จุด</li></ul>', 'ul{list-style:square}')?.li?.listStyle === 'square', 'จุดแบบอื่นของเว็บคงไว้')
+  for (const numbered of ['decimal', 'decimal-leading-zero', 'lower-alpha', 'upper-roman']) {
+    const saved = sanitizeThemeDetail({ article: { li: { listStyle: numbered } } })
+    assert(saved?.article?.li?.listStyle === 'disc', `ธีมที่บันทึก ${numbered} ไว้แล้ว = disc`)
+    const text = themeDetailCss({ article: { li: { listStyle: numbered } } } as Parameters<typeof themeDetailCss>[0])
+    assert(/\.content-article ul[^{]*\{list-style-type:disc;\}/.test(text) && !text.includes(numbered), `CSS ของ ul ไม่เป็น ${numbered}`)
+  }
+
   console.log(`article-style-scan: ${passed} passed`)
 }
 main()

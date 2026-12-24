@@ -7,6 +7,7 @@ import { syncSeoPluginMeta } from './seo-plugins'
 import { flattenEmbeddedNewlines } from '@/lib/articleComponents'
 import { findOrUploadWpMedia, replaceInlineDataImages } from '@/lib/wp-media'
 import { SITE_TOC_ID_TOKEN } from './types'
+import { elementorImage, IMAGE_SPACING_CSS } from './elementor-image'
 
 export interface WpPushInput {
   wpUrl: string
@@ -208,7 +209,7 @@ const ELEMENTOR_RESET_CSS =
 type ElementorWidget = {
   id: string
   elType: 'widget'
-  widgetType: 'html' | 'text-editor' | 'table-of-contents'
+  widgetType: 'html' | 'text-editor' | 'image' | 'table-of-contents'
   settings: Record<string, unknown>
   elements: []
 }
@@ -263,7 +264,8 @@ function siteTocSlot(children: HtmlNode[], isHead: (n: HtmlNode) => boolean, toc
  * - ตัวครอบเนื้อหา = <div class="..."> ตัวเดียว หรือ div.content-article (มีของหลุดนอกตัวครอบได้ เช่นพิมพ์เพิ่มในหน้า Review)
  *   class ของตัวครอบย้ายไปที่ section → CSS แบบ .content-article p ยังจับได้เหมือนเดิม
  *   ไม่มีตัวครอบ (บทความ SME รุ่นเก่า/โหมด clean) → แยกโหนดชั้นบนตรง ๆ
- * - บล็อกข้อความ (p/h2/h3/ul/ol/table/figure/กล่องสรุป/FAQ แบบเปิด) → Text Editor ตัดใหม่ทุก <h2>
+ * - กล่องที่มีรูปเดียวล้วน ๆ → Image widget (ทีมย่อ/ขยายได้) เงื่อนไขอยู่ใน elementor-image.ts
+ * - บล็อกข้อความ (p/h2/h3/ul/ol/table/รูปที่ Image widget เก็บไม่ครบ/กล่องสรุป/FAQ แบบเปิด) → Text Editor ตัดใหม่ทุก <h2>
  * - บล็อกซับซ้อน (FAQ details/summary, CTA, ผู้เขียน, สารบัญ) ที่ติดกัน → HTML widget เดียว
  * null = HTML ไม่ปิด tag หรือไม่มีส่วนไหนแก้เป็นข้อความได้ → ใช้ HTML widget ก้อนเดียวแบบเดิม
  */
@@ -305,7 +307,9 @@ function splitArticleWidgets(
 
   const widgets: ElementorWidget[] = []
   const headHtml = lead.map((n) => n.html).join('\n')
-  widgets.push({ id: markerId, elType: 'widget', widgetType: 'html', settings: { html: `${headHtml}${headHtml ? '\n' : ''}<style>${ELEMENTOR_RESET_CSS}${tocCss}</style>` }, elements: [] })
+  const marker: ElementorWidget = { id: markerId, elType: 'widget', widgetType: 'html', settings: {}, elements: [] }
+  widgets.push(marker)
+  let imageCss = ''
 
   let group: { type: 'text' | 'html'; parts: string[] } | null = null
   const flush = () => {
@@ -324,6 +328,17 @@ function splitArticleWidgets(
       if (slot.replace) return
     }
     if (blank(node)) return
+    const image = node.kind === 'el' && isTextSafe(node) ? elementorImage(node.html) : null
+    if (image) {
+      flush()
+      const id = elementorId()
+      widgets.push({ id, elType: 'widget', widgetType: 'image', settings: image.settings, elements: [] })
+      if (!imageCss) imageCss = IMAGE_SPACING_CSS
+      if (image.css.box) imageCss += `.mars-article .elementor-element-${id}{${image.css.box}}`
+      if (image.css.img) imageCss += `.mars-article .elementor-element-${id} img{${image.css.img}}`
+      if (image.css.link) imageCss += `.mars-article .elementor-element-${id} a{${image.css.link}}`
+      return
+    }
     const type = isTextSafe(node) ? 'text' : 'html'
     const startsSection = node.kind === 'el' && node.tag === 'h2'
     if (!group || group.type !== type || (type === 'text' && startsSection)) {
@@ -333,20 +348,21 @@ function splitArticleWidgets(
     group.parts.push(node.html)
   })
   flush()
+  marker.settings.html = `${headHtml}${headHtml ? '\n' : ''}<style>${ELEMENTOR_RESET_CSS}${tocCss}${imageCss}</style>`
   // ตำแหน่งท้ายบทความ (เกินจำนวนหัวข้อ)
   if (slot.at >= children.length && siteToc) widgets.push({ id: tocId, elType: 'widget', widgetType: 'table-of-contents', settings: { ...siteToc.settings }, elements: [] })
   const tail = tailNodes.map((n) => n.html).join('\n')
   if (tail) widgets.push({ id: elementorId(), elType: 'widget', widgetType: 'html', settings: { html: tail }, elements: [] })
   // ไม่มีบล็อกเนื้อหาเลย = ไม่มีอะไรให้แก้แยก
   if (widgets.length < 2) return null
-  // ไม่มีตัวครอบ + ไม่มี Text Editor = แยกไปก็แก้เป็นข้อความไม่ได้ — คง HTML ก้อนเดียวแบบเดิม
-  if (!wrapper && !widgets.some((w) => w.widgetType === 'text-editor')) return null
+  // ไม่มีตัวครอบ + ไม่มี Text Editor/รูป = แยกไปก็แก้เป็นข้อความไม่ได้ — คง HTML ก้อนเดียวแบบเดิม
+  if (!wrapper && !widgets.some((w) => w.widgetType === 'text-editor' || w.widgetType === 'image')) return null
   return { sectionClasses: classes.join(' '), widgets }
 }
 
 /**
  * เอกสาร Elementor = 1 section → 1 column → widget ชุดเดียวกับ post_content
- * แยกเป็น Text Editor + HTML widget ตาม splitArticleWidgets (ทีมกดแก้แบบข้อความได้)
+ * แยกเป็น Text Editor + Image + HTML widget ตาม splitArticleWidgets (ทีมกดแก้แบบข้อความได้)
  * โครงไม่ตรง = HTML widget ก้อนเดียวถือ HTML ทั้งหมด
  * section เต็มความกว้าง + คอลัมน์ไม่มีช่องไฟ (gap no) → หน้าเว็บออกมาเหมือนตอนไม่ใช้ Elementor
  * widgetId = id ของ widget แรก ใช้ตรวจว่าหน้าเว็บแสดงเอกสารชุดนี้จริง

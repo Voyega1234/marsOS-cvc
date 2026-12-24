@@ -15,7 +15,7 @@
 | [News & Update](news-update.md) | `/morning-brief` | 9 | ของกลางเท่านั้น |
 | [SEO SME](seo-sme.md) | `/projects` | 193 | `ai-cost`, `brand-radar`, `client-portal`, `content-engine`, `content-studio`, `keyword-research`, `pbn-backlinks`, `settings`, `upload-article`, `users` |
 | [Mars Report](mars-report.md) | `/mars-report` | 88 | `ai-cost`, `backlink-management`, `brand-radar`, `content-engine`, `line-tracking`, `local-seo`, `seo-sme`, `upload-article`, `website-builder`, `website-monitor` |
-| [Upload Article](upload-article.md) | `/upload-article` | 234 | `ai-cost`, `content-engine`, `keyword-research`, `pbn-backlinks`, `seo-sme` |
+| [Upload Article](upload-article.md) | `/upload-article` | 239 | `ai-cost`, `content-engine`, `keyword-research`, `pbn-backlinks`, `seo-sme` |
 | [PBN Backlinks](pbn-backlinks.md) | `/pbn-backlinks` | 32 | `upload-article` |
 | [Backlink Management](backlink-management.md) | `/backlink-management` | 155 | `upload-article` |
 | [Compliance Checker](compliance.md) | `/compliance` | 61 | `ai-cost`, `content-engine`, `upload-article` |

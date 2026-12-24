@@ -194,7 +194,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (7):
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 85 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 86 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
@@ -208,7 +208,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (7):
 | [Keyword Research](keyword-research.md) | 1 |
 | [SEO SME](seo-sme.md) | 6 |
 | [Shared: ไฟล์ร่วมอื่น ๆ](shared-misc.md) | 2 |
-| [Upload Article](upload-article.md) | 26 |
+| [Upload Article](upload-article.md) | 27 |
 
 ## ใครพึ่ง module นี้
 

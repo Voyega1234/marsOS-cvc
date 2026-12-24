@@ -15,7 +15,7 @@ import { articleFontStacks, fontCoverage, fontFaceCss, fontFaceLoadable, primary
 type WixBlock = 'paragraph' | 'heading' | 'list' | 'empty' | 'other'
 
 const MARKER_RE = /<div\b[^>]*\bdata-hook="rcv-block\d+"[^>]*>/gi
-const LIST_STYLES = ['disc', 'circle', 'square', 'decimal'] as const
+const LIST_STYLES = ['disc', 'circle', 'square'] as const
 
 function blockKind(tag: string): WixBlock {
   // (?<![\w-]) กัน data-type="…" ถูกอ่านเป็น type

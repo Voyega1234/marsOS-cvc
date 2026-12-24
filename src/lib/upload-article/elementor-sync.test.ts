@@ -162,12 +162,12 @@ async function main() {
     assert(section.settings.css_classes === 'content-article mars-article', 'class ของตัวครอบย้ายไป section — CSS .content-article p ยังจับได้');
     assert(ws[0].id === 'mark123' && ws[0].widgetType === 'html', 'widget แรก = HTML widget id ที่ใช้ตรวจหน้าเว็บ');
     assert(ws[0].settings.html.includes('application/ld+json') && ws[0].settings.html.includes('.content-article p{') && ws[0].settings.html.includes('.mars-article .elementor-widget-wrap{display:block!important}'), 'widget แรกถือ schema + CSS บทความ + CSS กันช่องไฟ Elementor');
-    assert(ws.map((w) => w.widgetType).join(',') === 'html,text-editor,text-editor,text-editor,html,text-editor', 'Text Editor ตัดใหม่ทุก H2 + FAQ/CTA ติดกันเป็น HTML widget เดียว');
+    assert(ws.map((w) => w.widgetType).join(',') === 'html,text-editor,text-editor,image,text-editor,text-editor,html,text-editor', 'Text Editor ตัดใหม่ทุก H2 + รูปเป็น Image widget + FAQ/CTA ติดกันเป็น HTML widget เดียว');
     assert(ws[1].settings.editor.startsWith('<p>บทนำ สองบรรทัด</p><div class="content-takeaways">'), 'บทนำ + กล่องสรุปอยู่ Text Editor เดียวกัน');
     assert(ws.filter((w) => w.widgetType === 'text-editor').every((w) => !w.settings.editor.includes('\n')), 'Text Editor ไม่มีขึ้นบรรทัด (wpautop จะแปลงเป็น <br>)');
-    assert(ws[3].settings.editor === '<h2 id="section-2">คำถามที่พบบ่อย</h2>', 'หัวข้อ FAQ เป็นข้อความ แก้ได้');
-    assert(ws[4].settings.html.includes('<summary>') && ws[4].settings.html.includes('content-cta'), 'details/summary + CTA อยู่ HTML widget — TinyMCE ไม่ตัด <summary>');
-    const all = ws.map((w) => w.settings.html ?? w.settings.editor).join('');
+    assert(ws[5].settings.editor === '<h2 id="section-2">คำถามที่พบบ่อย</h2>', 'หัวข้อ FAQ เป็นข้อความ แก้ได้');
+    assert(ws[6].settings.html.includes('<summary>') && ws[6].settings.html.includes('content-cta'), 'details/summary + CTA อยู่ HTML widget — TinyMCE ไม่ตัด <summary>');
+    const all = ws.map((w) => w.settings.html ?? w.settings.editor ?? JSON.stringify(w.settings)).join('');
     for (const piece of ['หัวข้อแรก', 'a.jpg', 'ถาม 2?', 'ติดต่อ', 'จบ']) assert(all.includes(piece), `เนื้อหาครบ: ${piece}`);
 
     const withId = JSON.parse(buildElementorData('<div class="content-article" id="x"><p>a</p></div>', 'abc1234'));
@@ -178,6 +178,61 @@ async function main() {
     assert(svg[0].elements[0].elements[1].widgetType === 'html', 'กล่องที่มี svg = HTML widget');
     const styleGt = JSON.parse(buildElementorData('<style>a[title="x>y"]{}</style><div class="content-article"><p>a</p></div>', 'abc1234'));
     assert(styleGt[0].elements[0].elements[1]?.settings.editor === '<p>a</p>', '> ใน <style> ไม่ทำให้แยกผิด');
+  }
+
+  console.log('buildElementorData — รูปเป็น Image widget (ทีมย่อ/ขยายได้)');
+  {
+    type W = { id: string; widgetType: string; settings: Record<string, any> };
+    const widgets = (body: string): W[] => JSON.parse(buildElementorData(`<div class="content-article"><p>ก่อน</p>${body}<p>หลัง</p></div>`, 'abc1234'))[0].elements[0].elements;
+    const image = (body: string) => widgets(body).find((w) => w.widgetType === 'image');
+    const FIG = (img: string, attrs = '') => `<figure class="content-figure"${attrs}>${img}</figure>`;
+    const IMG = '<img src="https://example.com/a.jpg?x=1&amp;y=2" alt="รูป &quot;เอ&quot; &amp; บี">';
+
+    const ws = widgets(FIG(IMG));
+    assert(ws.map((w) => w.widgetType).join(',') === 'html,text-editor,image,text-editor', 'รูปแยกเป็น Image widget ตรงตำแหน่งเดิม');
+    const s = ws[2].settings;
+    assert(s.image.url === 'https://example.com/a.jpg?x=1&y=2' && s.image.alt === 'รูป "เอ" & บี', 'URL + alt เป็นตัวอักษรจริง ไม่ใช่ entity');
+    assert(s.image_size === 'full' && s.align === 'center' && !s.width, 'ขนาดเต็ม กึ่งกลาง ไม่บังคับความกว้าง');
+    assert(s._css_classes === 'content-figure mars-image', 'class ของ figure ตามไปด้วย — CSS มุมโค้งยังจับได้');
+    assert(ws[0].settings.html.includes('.mars-article .elementor-widget.mars-image'), 'CSS คืนช่องไฟรอบรูป');
+
+    const half = widgets(FIG('<img src="https://example.com/a.jpg" alt="a" style="display: block; margin-left: auto; margin-right: 0; width: 50%; height: auto;">', ' style="text-align: right;"'));
+    const h = half.find((w) => w.widgetType === 'image')!;
+    assert(h.settings.width.size === 50 && h.settings.width.unit === '%' && h.settings.align === 'end', 'ขนาด 50% + ชิดขวาที่ตั้งใน editor ของเราตามไป');
+    assert(half[0].settings.html.includes(`.mars-article .elementor-element-${h.id} img{width:50%}`), 'CSS สำรองเมื่อไฟล์ CSS ของ Elementor ยังเป็นชุดเก่า');
+    assert(image(FIG('<img class="aligncenter" src="https://example.com/a.jpg" alt="a" width="640" height="400">'))?.settings.width?.size === 640, 'ความกว้าง px จาก attribute');
+
+    const linked = image(FIG(`<a href="https://example.com/p?a=1&amp;b=2" target="_blank" rel="noopener nofollow">${IMG}</a><figcaption>คำบรรยาย <em>เอียง</em></figcaption>`))!.settings;
+    assert(linked.link_to === 'custom' && linked.link.url === 'https://example.com/p?a=1&b=2' && linked.link.is_external === 'on' && linked.link.nofollow === 'on', 'ลิงก์บนรูปไม่หาย');
+    assert(linked.caption_source === 'custom' && linked.caption === 'คำบรรยาย <em>เอียง</em>', 'คำบรรยายไม่หาย');
+    assert(image(`<p>${IMG}</p>`)?.settings.image.alt === 'รูป "เอ" & บี', 'รูปเดี่ยวใน <p> (โหมดข้อความ)');
+    assert(image(FIG(IMG, ' id="fig-1"'))?.settings._element_id === 'fig-1', 'id ของ figure คงไว้');
+
+    const plain = widgets(`<p>${IMG}</p>`);
+    const pid = plain.find((w) => w.widgetType === 'image')!;
+    assert(pid.settings.align === 'start' && plain[0].settings.html.includes(`.elementor-element-${pid.id}{text-align:start}`), 'รูปที่ไม่ได้จัดวาง = ชิดซ้ายเหมือนเดิม ไม่กลายเป็นกึ่งกลาง');
+    const wide = widgets(FIG('<a href="https://example.com/p"><img src="https://example.com/a.jpg" alt="a" style="width: 50%; height: auto;"></a>'));
+    assert(wide[0].settings.html.includes(`.elementor-element-${wide.find((w) => w.widgetType === 'image')!.id} a{display:block}`), 'รูปมีลิงก์ + % คิดจากความกว้างบทความ');
+    assert(!!image('<figure class="content-figure content-cover" data-ua-src-cover="1"><img class="aligncenter wp-image-12 size-full" src="https://example.com/a.jpg" alt="a" loading="lazy" srcset="https://example.com/a.jpg 1x"></figure>'), 'รูปปก + คลาสที่ WordPress ใส่เอง = แปลงได้');
+
+    const stays = {
+      'คำบรรยายอยู่เหนือรูป': `<figure class="content-figure"><figcaption>บน</figcaption>${IMG}</figure>`,
+      'ลิงก์มี title': FIG(`<a href="https://example.com" title="t">${IMG}</a>`),
+      'ลิงก์ noreferrer': FIG(`<a href="https://example.com" rel="noreferrer">${IMG}</a>`),
+      'รูปมีคลาสเฉพาะของเว็บ': FIG('<img class="shadow-box" src="https://example.com/a.jpg" alt="a">'),
+      'ข้อความข้างรูป': `<p>ข้อความ ${IMG}</p>`,
+      '2 รูปในกล่องเดียว': FIG(IMG + IMG),
+      'รูปลอยให้ข้อความล้อม': FIG('<img src="https://example.com/a.jpg" alt="a" style="float: left;">'),
+      'ลิงก์ sponsored': FIG(`<a href="https://example.com" rel="sponsored">${IMG}</a>`),
+      'รูป data:': FIG('<img src="data:image/png;base64,AAAA" alt="a">'),
+      'style ที่ Image widget เก็บไม่ได้': FIG('<img src="https://example.com/a.jpg" alt="a" style="border: 3px solid red;">'),
+    };
+    for (const [name, html] of Object.entries(stays)) {
+      const all = widgets(html);
+      assert(!all.some((w) => w.widgetType === 'image') && all.some((w) => w.settings.editor?.includes(html)), `คงแบบเดิมใน Text Editor: ${name}`);
+    }
+    const only = JSON.parse(buildElementorData(FIG(IMG), 'abc1234'))[0].elements[0].elements as W[];
+    assert(only.length === 2 && only[1].widgetType === 'image', 'บทความที่มีแต่รูป');
   }
 
   console.log('ไม่ใช้ Elementor + โพสต์ถูกเปิดใน Elementor');

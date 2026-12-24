@@ -3,6 +3,7 @@
 
 import { parse, NodeType, TextNode, type HTMLElement } from 'node-html-parser'
 import { cleanSemanticHtml, sanitizeHref, sanitizeImgSrc } from './clean-html'
+import { fixDocxBullets } from './docx-bullets'
 import { DriveHttpError, safeGoogleFetch, shrinkImageToDataUrl } from './drive-folder'
 import { extractGoogleDocsComments, extractMammothComments, extractTextComments, type ExtractedComment } from './article-comments'
 
@@ -48,6 +49,17 @@ export function importFromHtml(html: string, fallbackTitle = ''): ImportResult {
   return cleanedResult(html, fallbackTitle)
 }
 
+/** จุดนำหน้าทุกแบบที่ Word/Google Docs/คนพิมพ์ใช้ — จุดกลมไม่ต้องเว้นวรรคก็เป็นลิสต์ */
+const BULLET_RE = /^\s*(?:[-*]\s+|[•▪●◦‣○■]\s*)(?=\S)/
+const MD_BULLET_RE = /^\s*(?:[-*+]\s+|[•▪●◦‣○■]\s*)(?=\S)/
+const NUMBER_RE = /^\s*(\d+)\.\s+/
+
+/** ลิสต์ที่มีเนื้อหาคั่นต้องนับต่อจากเลขเดิม ไม่ใช่กลับไปเริ่ม 1 */
+function orderedList(lines: string[], item: (text: string) => string): string {
+  const start = Number(NUMBER_RE.exec(lines[0])?.[1] ?? 1)
+  return `<ol${start > 1 ? ` start="${start}"` : ''}>${lines.map((l) => `<li>${item(l.replace(NUMBER_RE, '').trim())}</li>`).join('')}</ol>`
+}
+
 function plainTextToHtml(text: string): string {
   const blocks = text.replace(/\r\n/g, '\n').split(/\n{2,}/)
   const out: string[] = []
@@ -64,18 +76,17 @@ function plainTextToHtml(text: string): string {
       continue
     }
 
-    if (lines.every((l) => /^[-•*]\s+/.test(l))) {
-      const items = lines.map((l) => `<li>${escapeHtml(l.replace(/^[-•*]\s+/, ''))}</li>`).join('')
-      out.push(`<ul>${items}</ul>`)
-      continue
+    // บรรทัดที่ขึ้นด้วยจุดเป็น <ul> เสมอ แม้มีประโยคนำอยู่ติดกันในย่อหน้าเดียว
+    for (let from = 0; from < lines.length; ) {
+      const bullet = BULLET_RE.test(lines[from])
+      let to = from
+      while (to < lines.length && BULLET_RE.test(lines[to]) === bullet) to++
+      const run = lines.slice(from, to)
+      if (bullet) out.push(`<ul>${run.map((l) => `<li>${escapeHtml(l.replace(BULLET_RE, ''))}</li>`).join('')}</ul>`)
+      else if (run.every((l) => NUMBER_RE.test(l))) out.push(orderedList(run, escapeHtml))
+      else out.push(`<p>${run.map(escapeHtml).join('<br>')}</p>`)
+      from = to
     }
-    if (lines.every((l) => /^\d+\.\s+/.test(l))) {
-      const items = lines.map((l) => `<li>${escapeHtml(l.replace(/^\d+\.\s+/, ''))}</li>`).join('')
-      out.push(`<ol>${items}</ol>`)
-      continue
-    }
-
-    out.push(`<p>${lines.map(escapeHtml).join('<br>')}</p>`)
   }
   return out.join('\n')
 }
@@ -175,23 +186,20 @@ function markdownToHtml(md: string): string {
       continue
     }
 
-    if (/^\s*[-*+]\s+/.test(line)) {
+    if (MD_BULLET_RE.test(line)) {
       const items: string[] = []
-      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*+]\s+/, ''))
+      while (i < lines.length && MD_BULLET_RE.test(lines[i])) {
+        items.push(lines[i].replace(MD_BULLET_RE, ''))
         i++
       }
       out.push(`<ul>${items.map((it) => `<li>${mdInline(it.trim())}</li>`).join('')}</ul>`)
       continue
     }
 
-    if (/^\s*\d+\.\s+/.test(line)) {
+    if (NUMBER_RE.test(line)) {
       const items: string[] = []
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''))
-        i++
-      }
-      out.push(`<ol>${items.map((it) => `<li>${mdInline(it.trim())}</li>`).join('')}</ol>`)
+      while (i < lines.length && NUMBER_RE.test(lines[i])) items.push(lines[i++])
+      out.push(orderedList(items, mdInline))
       continue
     }
 
@@ -200,8 +208,8 @@ function markdownToHtml(md: string): string {
       i < lines.length &&
       lines[i].trim() &&
       !/^(#{1,6})\s+/.test(lines[i]) &&
-      !/^\s*[-*+]\s+/.test(lines[i]) &&
-      !/^\s*\d+\.\s+/.test(lines[i]) &&
+      !MD_BULLET_RE.test(lines[i]) &&
+      !NUMBER_RE.test(lines[i]) &&
       !/^>\s?/.test(lines[i])
     ) {
       buf.push(lines[i])
@@ -228,6 +236,7 @@ export async function importFromFile(name: string, buffer: Buffer): Promise<Impo
 
   if (ext === 'docx') {
     const mammoth = await import('mammoth')
+    const source = await fixDocxBullets(buffer)
     let usedBytes = 0
     let droppedCount = 0
     // ล้น alt ของรูปที่ตัดทิ้งให้ว่างเปล่า (ไม่ใช่ literal ตรง ๆ กัน TS excess-property check กับ type ของ mammoth
@@ -253,7 +262,7 @@ export async function importFromFile(name: string, buffer: Buffer): Promise<Impo
         return droppedAttrs
       }
     })
-    const result = await mammoth.convertToHtml({ buffer }, { convertImage })
+    const result = await mammoth.convertToHtml({ buffer: source }, { convertImage })
     const out = cleanedResult(result.value, baseTitle)
     if (droppedCount > 0) {
       out.warnings = [
@@ -267,7 +276,7 @@ export async function importFromFile(name: string, buffer: Buffer): Promise<Impo
     if (buffer.includes('word/comments.xml')) {
       try {
         const noImage = mammoth.images.imgElement(async () => droppedAttrs)
-        const withComments = await mammoth.convertToHtml({ buffer }, { convertImage: noImage, styleMap: ['comment-reference => sup'] })
+        const withComments = await mammoth.convertToHtml({ buffer: source }, { convertImage: noImage, styleMap: ['comment-reference => sup'] })
         const comments = extractMammothComments(withComments.value)
         if (comments.length > 0) out.comments = comments
       } catch {

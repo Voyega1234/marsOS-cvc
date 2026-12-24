@@ -395,6 +395,14 @@ function commentRefs(raw: unknown, commentCount: number): number[] {
 }
 
 const BLOCK_END_RE = /<\/(?:p|li|td|th|tr|h[1-6]|div|blockquote|dt|dd|figcaption)>|<br\s*\/?>/gi
+// Comment ที่ขอเลขข้อตรง ๆ เท่านั้นที่เปลี่ยน bullet เป็น 1 2 3 ได้
+const ASKS_NUMBERS_RE = /เลขข้อ|เลขลำดับ|ลำดับเลข|หมายเลข|ตัวเลขนำ|ใส่เลข|ใส่ลำดับ|เรียงลำดับ|เป็นลำดับ|เป็นข้อ\s*[1๑]|1\s*[,.\-/ ]\s*2|number(?:ed|ing)|ordered list/i
+/** บล็อกเดิมมีแต่ bullet แต่ AI ส่งกลับเป็นเลขข้อ → คืนเป็น bullet */
+function keepBullets(original: string, next: string): string {
+  if (!/<ul\b/i.test(original) || /<ol\b/i.test(original)) return next
+  return next.replace(/<ol\b[^>]*>/gi, '<ul>').replace(/<\/ol>/gi, '</ul>')
+}
+
 /** ข้อความล้วนของ HTML 1 ท่อน — คั่นช่องว่างระหว่างรายการ/ย่อหน้าย่อย ไม่ให้คำติดกัน */
 function plainText(html: string): string {
   return collapse(parse(html.replace(BLOCK_END_RE, ' $&')).text)
@@ -496,6 +504,7 @@ export function applyRevision(
     let next = ''
     if (edit.op === 'replace') {
       next = prepare(edit.html)
+      if (!ownersOf(raw, edit.block).some((n) => ASKS_NUMBERS_RE.test(plan.comments[n - 1].text))) next = keepBullets(original, next)
       if (!next.trim()) {
         skip(raw)
         continue

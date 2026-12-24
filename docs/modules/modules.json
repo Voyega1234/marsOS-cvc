@@ -339,7 +339,7 @@
     "shared-misc",
     "upload-article"
    ],
-   "filesPulledFromOtherModules": 249
+   "filesPulledFromOtherModules": 250
   },
   {
    "slug": "mars-report",
@@ -465,8 +465,8 @@
     "src/components/upload-article",
     "src/lib/upload-article"
    ],
-   "files": 234,
-   "tests": 38,
+   "files": 239,
+   "tests": 40,
    "pages": [
     "/upload-article/[clientId]",
     "/upload-article"
@@ -581,6 +581,7 @@
     "date-fns",
     "docx",
     "googleapis",
+    "jszip",
     "lucide-react",
     "mammoth",
     "next",
@@ -711,7 +712,7 @@
     "seo-sme",
     "upload-article"
    ],
-   "filesPulledFromOtherModules": 201
+   "filesPulledFromOtherModules": 202
   },
   {
    "slug": "backlink-management",
@@ -2048,7 +2049,7 @@
     "seo-sme",
     "upload-article"
    ],
-   "filesPulledFromOtherModules": 85
+   "filesPulledFromOtherModules": 86
   },
   {
    "slug": "content-studio",
@@ -2427,7 +2428,7 @@
    "usedBy": [
     "seo-sme"
    ],
-   "filesPulledFromOtherModules": 68
+   "filesPulledFromOtherModules": 69
   },
   {
    "slug": "client-portal",
@@ -3036,7 +3037,7 @@
     "shared-misc",
     "upload-article"
    ],
-   "filesPulledFromOtherModules": 29
+   "filesPulledFromOtherModules": 30
   },
   {
    "slug": "seo-data",
@@ -5167,9 +5168,11 @@
   "src/lib/upload-article/cta.ts": "upload-article",
   "src/lib/upload-article/doc-meta.test.ts": "upload-article",
   "src/lib/upload-article/doc-meta.ts": "upload-article",
+  "src/lib/upload-article/docx-bullets.ts": "upload-article",
   "src/lib/upload-article/drive-folder.ts": "upload-article",
   "src/lib/upload-article/duplicates.test.ts": "upload-article",
   "src/lib/upload-article/duplicates.ts": "upload-article",
+  "src/lib/upload-article/elementor-image.ts": "upload-article",
   "src/lib/upload-article/elementor-sync.test.ts": "upload-article",
   "src/lib/upload-article/entities.ts": "upload-article",
   "src/lib/upload-article/example-structure.test.ts": "upload-article",
@@ -5191,6 +5194,7 @@
   "src/lib/upload-article/gsc-trackers.ts": "upload-article",
   "src/lib/upload-article/human-voice.ts": "upload-article",
   "src/lib/upload-article/image-alt.ts": "upload-article",
+  "src/lib/upload-article/import-bullets.test.ts": "upload-article",
   "src/lib/upload-article/import-source.ts": "upload-article",
   "src/lib/upload-article/internal-links.ts": "upload-article",
   "src/lib/upload-article/keyword-import.ts": "upload-article",
@@ -5235,6 +5239,8 @@
   "src/lib/upload-article/site-references.ts": "upload-article",
   "src/lib/upload-article/site-scan.ts": "upload-article",
   "src/lib/upload-article/site-toc.test.ts": "upload-article",
+  "src/lib/upload-article/table-markup.test.ts": "upload-article",
+  "src/lib/upload-article/table-markup.ts": "upload-article",
   "src/lib/upload-article/theme-css.ts": "upload-article",
   "src/lib/upload-article/title-skill.ts": "upload-article",
   "src/lib/upload-article/toc-position.test.ts": "upload-article",

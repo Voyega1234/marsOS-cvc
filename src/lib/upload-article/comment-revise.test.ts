@@ -394,4 +394,16 @@ throws(() => applyRevision(plan, '{"unresolved":[]}'), ReviseOutputError, 'ไ�
   assert(ok.changed === 1, 'JSON ครบแม้ finish_reason=length = ใช้ผลได้')
 }
 
+// ── bullet ห้ามกลายเป็นเลขข้อ ยกเว้น Comment ขอเอง ──
+{
+  const revise = (text: string, html: string) => {
+    const plan = planRevision({ title: 'x', sourceHtml: ARTICLE, comments: [{ id: 'c1', text }] as Parameters<typeof planRevision>[0]['comments'] })
+    return applyRevision(plan, JSON.stringify({ edits: [{ op: 'replace', block: 6, comment: 1, html }], unresolved: [] })).html
+  }
+  const OL = '<ol start="2"><li>ข้อหนึ่ง</li><li>ข้อสอง แก้คำแล้ว</li></ol>'
+  const kept = revise('แก้คำในข้อสอง', OL)
+  assert(kept.includes('<ul><li>ข้อหนึ่ง</li><li>ข้อสอง แก้คำแล้ว</li></ul>') && !/<ol/.test(kept), 'AI ส่งเลขข้อกลับมา = คืนเป็น bullet: ' + kept)
+  assert(/<ol/.test(revise('เปลี่ยนเป็นเลขข้อ 1, 2, 3', OL)), 'Comment ขอเลขข้อ = ใช้เลขข้อ')
+}
+
 console.log(`comment-revise: ${passed} passed`)

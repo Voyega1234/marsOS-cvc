@@ -14,7 +14,7 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 234 ไฟล์ (unit test 38 ไฟล์)
+รวม 239 ไฟล์ (unit test 40 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
@@ -22,7 +22,7 @@
 | `src/app/api/font-proxy` | 1 |
 | `src/app/api/upload-article` | 59 |
 | `src/components/upload-article` | 63 |
-| `src/lib/upload-article` | 108 |
+| `src/lib/upload-article` | 113 |
 
 ## หน้า
 
@@ -111,12 +111,12 @@ Prisma model ที่โค้ดของ module นี้เรียก (5):
 
 ### npm package
 
-ไฟล์ของ module นี้ import ตรง: `@prisma/client@^5.22.0`, `date-fns@^4.1.0`, `docx@9.5.1`, `googleapis@^173.0.0`, `lucide-react@^0.454.0`, `mammoth@^1.13.0`, `next@14.2.35`, `node-html-parser@^9.0.4`, `react@^18`, `sharp@^0.35.2`, `sonner@^1.7.0`
+ไฟล์ของ module นี้ import ตรง: `@prisma/client@^5.22.0`, `date-fns@^4.1.0`, `docx@9.5.1`, `googleapis@^173.0.0`, `jszip`, `lucide-react@^0.454.0`, `mammoth@^1.13.0`, `next@14.2.35`, `node-html-parser@^9.0.4`, `react@^18`, `sharp@^0.35.2`, `sonner@^1.7.0`
 
 <details>
-<summary>ผ่านโค้ดส่วนอื่นที่เรียกต่อ (17)</summary>
+<summary>ผ่านโค้ดส่วนอื่นที่เรียกต่อ (16)</summary>
 
-`@radix-ui/react-dialog@^1.1.15`, `@radix-ui/react-label@^2.1.0`, `@radix-ui/react-popover@^1.1.15`, `@radix-ui/react-slot@^1.2.4`, `@radix-ui/react-switch@^1.1.0`, `@radix-ui/react-tabs@^1.1.0`, `@supabase/ssr@^0.12.4`, `@vercel/oidc@^3.8.0`, `class-variance-authority@^0.7.1`, `clsx@^2.1.1`, `fontkit@^2.0.4`, `google-auth-library@^10.9.0`, `jszip`, `pdfjs-dist@4.10.38`, `playwright@^1.60.0`, `tailwind-merge@^2.5.4`, `xlsx@^0.18.5`
+`@radix-ui/react-dialog@^1.1.15`, `@radix-ui/react-label@^2.1.0`, `@radix-ui/react-popover@^1.1.15`, `@radix-ui/react-slot@^1.2.4`, `@radix-ui/react-switch@^1.1.0`, `@radix-ui/react-tabs@^1.1.0`, `@supabase/ssr@^0.12.4`, `@vercel/oidc@^3.8.0`, `class-variance-authority@^0.7.1`, `clsx@^2.1.1`, `fontkit@^2.0.4`, `google-auth-library@^10.9.0`, `pdfjs-dist@4.10.38`, `playwright@^1.60.0`, `tailwind-merge@^2.5.4`, `xlsx@^0.18.5`
 
 </details>
 
@@ -479,7 +479,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (5):
 
 ## ทดสอบ
 
-unit test 38 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
+unit test 40 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```bash
 npx tsx --test $(node scripts/modules/build.mjs --tests upload-article)

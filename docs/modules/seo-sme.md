@@ -433,7 +433,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (22)
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 249 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 250 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
@@ -452,7 +452,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (22)
 | [PBN Backlinks](pbn-backlinks.md) | 1 |
 | [Shared: ข้อมูล Google และ DataForSEO](seo-data.md) | 6 |
 | [Shared: ไฟล์ร่วมอื่น ๆ](shared-misc.md) | 4 |
-| [Upload Article](upload-article.md) | 54 |
+| [Upload Article](upload-article.md) | 55 |
 
 ## ใครพึ่ง module นี้
 

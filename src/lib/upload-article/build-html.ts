@@ -13,6 +13,7 @@ import { applyHeadingLabelsHtml, stripHeadingLabelText } from './writer-labels'
 import { TOC_HEADING_RE, GEN_FIGURE_ATTR, SOURCE_COVER_ATTR } from './article-images'
 import { TAKEAWAYS_HEADING_RE, applyFaqDisplayMarkup, boxKeyTakeaways, spaceLatinThai } from '@/lib/article-structure'
 import { boxReferencesSection } from './references'
+import { normalizeTables } from './table-markup'
 import { findBriefListBlocks } from './doc-meta'
 import { resolveArticleLanguage } from '@/lib/keyword-language'
 import type { UploadCtaSettings } from './cta'
@@ -667,6 +668,7 @@ export function buildUploadArticleHtml(input: BuildUploadOptions): BuildUploadRe
     faqCount = convertFaqInPlace(blocks)
   }
 
+  normalizeTables(blocks)
   if (htmlMode) {
     blocks = wrapComponents(blocks, o.meta.title)
     h1Index = blocks.findIndex((b) => b.tagName.toLowerCase() === 'h1')

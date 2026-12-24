@@ -122,7 +122,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (7):
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 68 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 69 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
@@ -134,7 +134,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (7):
 | [Core: ฐานข้อมูล](core-data.md) | 2 |
 | [Core: โครงหน้าและ UI](core-shell.md) | 27 |
 | [SEO SME](seo-sme.md) | 2 |
-| [Upload Article](upload-article.md) | 20 |
+| [Upload Article](upload-article.md) | 21 |
 
 ## ใครพึ่ง module นี้
 

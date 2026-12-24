@@ -55,6 +55,17 @@ function pickEnum<T extends string>(v: unknown, allowed: readonly T[]): T | unde
   return typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : undefined
 }
 
+/** ค่านี้ใช้กับ <ul> เท่านั้น — จุดนำหน้าต้องไม่กลายเป็นเลขข้อ (ธีมที่สแกนไว้ก่อนแก้อาจเก็บ decimal มาจาก <ol>) */
+function bulletStyle(v: unknown): 'none' | 'disc' | 'circle' | 'square' | undefined {
+  if (typeof v === 'string' && /^(?:decimal|lower-|upper-|thai)/i.test(v)) return 'disc'
+  return pickEnum(v, ['none', 'disc', 'circle', 'square'] as const)
+}
+
+/** บทความที่ Generate ก่อนแก้ฝัง CSS "<ul> เป็นเลขข้อ" ไว้ใน HTML แล้ว — แก้ตอน push ให้กลับเป็นจุด (แตะเฉพาะกฎที่ระบบเขียนเอง) */
+export function fixBulletListCss(html: string): string {
+  return html.replace(/(\.content-article ul(?::not\(:is\([^(){}]*\) \*\))?\{list-style-type:)decimal;/g, '$1disc;')
+}
+
 /** ตัด key ที่เป็น undefined ทิ้ง — คืน undefined ถ้าไม่เหลืออะไร */
 function compact<T extends object>(o: T): T | undefined {
   const out = Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T
@@ -211,7 +222,7 @@ function sanitizeArticleStyle(raw: unknown): UploadArticleStyle | undefined {
       paddingLeft: safeFluid(li.paddingLeft),
       marginLeft: safeFluid(li.marginLeft),
       markerColor: safeColor(li.markerColor),
-      listStyle: pickEnum(li.listStyle, ['none', 'disc', 'circle', 'square', 'decimal'] as const),
+      listStyle: bulletStyle(li.listStyle),
     }),
     link: compact({
       color: safeColor(link.color),

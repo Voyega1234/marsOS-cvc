@@ -21,7 +21,7 @@ import { publishToGithub, safeFileSlug } from '@/lib/upload-article/github-push'
 import { pbnArticleEffective } from '@/lib/upload-article/pbn-context'
 import { stripGoogleDocsCommentsHtml } from '@/lib/upload-article/clean-html'
 import { faqQuestionsToSpan } from '@/lib/article-structure'
-import { applyFaqDisplay } from '@/lib/upload-article/theme-css'
+import { applyFaqDisplay, fixBulletListCss } from '@/lib/upload-article/theme-css'
 import { removeCoverFromHtml } from '@/lib/upload-article/article-images'
 import { wixFontPrelude } from '@/lib/upload-article/wix-article'
 import { effectiveTocPosition } from '@/lib/upload-article/toc-position'
@@ -160,6 +160,7 @@ export async function POST(req: NextRequest, { params }: { params: { articleId: 
   // (ทำหลังประกอบ card — id ของ card ต้องตรงกับที่หน้าเว็บแยกจาก htmlContent เดิม)
   // FAQ เป็นแบบที่ธีมตั้งไว้ (กดเปิด-ปิด / เปิดตลอด ตามที่สแกนเจอ) — บทความเก่าที่ Generate ก่อนตั้งค่าก็ได้แบบเดียวกัน
   let processedHtml = stripDocumentWrapper(refreshUploadSchema(applyFaqDisplay(faqQuestionsToSpan(rawHtml), theme.detail?.faq), uploadSchemaOptions(article, eff.client, langPath ? { pathPrefix: langPath } : undefined)))
+  processedHtml = fixBulletListCss(processedHtml)
   if (theme.styleMode === 'clean') processedHtml = stripStyleTags(processedHtml)
   if (stripH1) processedHtml = stripLeadingH1(processedHtml)
   // บทความที่ generate ก่อนเลิกแสดง breadcrumb ในเนื้อหา — ตัดทิ้งตอน push (schema ยังมี BreadcrumbList)

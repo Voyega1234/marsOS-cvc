@@ -584,7 +584,12 @@ export function scanArticleStyle(input: {
 
   const liEm = fontSizePx(cx, liChain)
   const markerWin = cx.marker.cascaded(liChain, ['color'])
-  const listStyleWin = inheritedAny(cx, liChain, ['list-style-type', 'list-style'])
+  // จุดนำหน้าของ <ul> ต้องอ่านจาก <li> ใน <ul> — <li> ตัวแรกของหน้าอาจอยู่ใน <ol> แล้วได้ decimal มา
+  const listTag = liChain.slice(0, -1).reverse().find((el) => el.tag === 'ul' || el.tag === 'ol')?.tag
+  const bulletChain = listTag === 'ul'
+    ? liChain
+    : shallowest(page, region, /<ul\b[^>]*>\s*(<li\b[^>]*>)/gi) || [...ulChain, virtual('li')]
+  const listStyleWin = inheritedAny(cx, bulletChain, ['list-style-type', 'list-style'])
   const listStyle = listStyleWin
     ? listStyleWin.prop === 'list-style'
       ? splitSpace(listStyleWin.value).find((t) => /^(?:none|disc|circle|square|decimal)$/i.test(t))

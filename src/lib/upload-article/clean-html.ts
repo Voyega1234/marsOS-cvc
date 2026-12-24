@@ -16,7 +16,7 @@ export { decodeTextEntities }
 const BLOCK_PASSTHROUGH = new Set([
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
   'p', 'ul', 'ol', 'li',
-  'table', 'thead', 'tbody', 'tr', 'td', 'th',
+  'table', 'caption', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th',
   'blockquote', 'figure', 'figcaption',
   'strong', 'em', 'br', 'hr',
 ])
@@ -200,6 +200,16 @@ function cleanElement(el: HTMLElement): void {
     // ตัดทิ้งแล้วทุกก้อนจะกลับเป็น "1." หมด จึงเก็บ start ที่เป็นตัวเลข > 1 ไว้
     const start = olStartNumber(el)
     el.setAttributes(start > 1 ? { start: String(start) } : {})
+    return
+  }
+  if (tag === 'td' || tag === 'th') {
+    // ช่องที่รวมกัน (merge) ต้องคงไว้ ไม่งั้นคอลัมน์เลื่อนและ screen reader อ่านหัวตารางผิดช่อง
+    const spans: Record<string, string> = {}
+    for (const name of ['colspan', 'rowspan']) {
+      const n = Number((el.getAttribute(name) || '').trim())
+      if (Number.isInteger(n) && n > 1 && n <= 100) spans[name] = String(n)
+    }
+    el.setAttributes(spans)
     return
   }
   if (BLOCK_PASSTHROUGH.has(tag)) {
