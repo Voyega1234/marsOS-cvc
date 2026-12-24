@@ -13,7 +13,7 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 17 ไฟล์ (unit test 4 ไฟล์)
+รวม 18 ไฟล์ (unit test 5 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
@@ -26,6 +26,7 @@
 ไฟล์ที่ไม่มีกฎใน registry และถูกจัดเข้ามาอัตโนมัติ เพราะมีแต่ module นี้ที่เรียกใช้:
 
 - `src/lib/latin-thai-spacing.test.ts`
+- `src/lib/sme-article-markup.test.ts`
 
 ## ต้องใช้อะไรบ้าง
 
@@ -62,25 +63,35 @@
 </details>
 
 <details>
-<summary>Upload Article (`upload-article`) — import 5 ไฟล์</summary>
+<summary>SEO SME (`seo-sme`) — import 1 ไฟล์</summary>
+
+- `src/lib/project-theme.ts` (ใช้ใน 1 ไฟล์)
+
+</details>
+
+<details>
+<summary>Upload Article (`upload-article`) — import 8 ไฟล์</summary>
 
 - `src/lib/upload-article/article-images.ts` (ใช้ใน 2 ไฟล์)
 - `src/lib/upload-article/article-style-scan.ts` (ใช้ใน 1 ไฟล์)
 - `src/lib/upload-article/build-html.ts` (ใช้ใน 1 ไฟล์)
 - `src/lib/upload-article/safe-fetch.ts` (ใช้ใน 1 ไฟล์)
+- `src/lib/upload-article/table-markup.ts` (ใช้ใน 1 ไฟล์)
+- `src/lib/upload-article/theme-css.ts` (ใช้ใน 1 ไฟล์)
 - `src/lib/upload-article/types.ts` (ใช้ใน 1 ไฟล์)
+- `src/lib/upload-article/wp-push.ts` (ใช้ใน 1 ไฟล์)
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 30 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 33 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
 | [Content Engine](content-engine.md) | 1 |
 | [Core: AI](core-ai.md) | 2 |
 | [Core: ฐานข้อมูล](core-data.md) | 1 |
-| [SEO SME](seo-sme.md) | 2 |
-| [Upload Article](upload-article.md) | 24 |
+| [SEO SME](seo-sme.md) | 3 |
+| [Upload Article](upload-article.md) | 26 |
 
 ## ใครพึ่ง module นี้
 
@@ -195,7 +206,7 @@
 
 ## ทดสอบ
 
-unit test 4 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
+unit test 5 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```bash
 npx tsx --test $(node scripts/modules/build.mjs --tests article-engine)

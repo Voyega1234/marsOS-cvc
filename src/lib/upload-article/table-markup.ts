@@ -1,7 +1,7 @@
 // ตารางตามมาตรฐาน W3C (https://www.w3schools.com/html/html_tables.asp)
 // แถวหัว = <thead><tr><th scope="col">, แถวข้อมูล = <tbody><tr><td> — screen reader อ่านชื่อคอลัมน์คู่กับข้อมูลได้
 // Word/Google Docs ส่งมา 2 แบบที่ผิด: หัวตารางเป็น <td><strong> หรือทุกแถวเป็น <th> (ตั้ง "ทำซ้ำแถวหัว" ไว้ทั้งตาราง)
-import type { HTMLElement } from 'node-html-parser'
+import { parse, type HTMLElement } from 'node-html-parser'
 
 const tagOf = (el: HTMLElement) => (el.tagName || '').toLowerCase()
 const childTags = (el: HTMLElement, tags: string[]) => el.children.filter((c) => tags.includes(tagOf(c)))
@@ -113,4 +113,40 @@ export function normalizeTables(blocks: HTMLElement[]): void {
     if (tagOf(block) === 'table') normalizeTable(block)
     else block.querySelectorAll('table').forEach(normalizeTable)
   }
+}
+
+/** ตารางชั้นนอกสุด 1 ตาราง: จัดโครง + ตารางที่ไม่มีคลาสของตัวเองได้คลาสและกรอบกันล้นจอของ MarsOS */
+function normalizeTableSource(source: string, wrapped: boolean): string {
+  const table = parse(source, { comment: true }).querySelector('table')
+  if (!table || table.querySelector('table')) return source
+  const before = table.innerHTML
+  normalizeTable(table)
+  const plain = !table.getAttribute('class')?.trim()
+  if (plain) table.setAttribute('class', 'content-table')
+  const html = plain || table.innerHTML !== before ? table.outerHTML : source
+  const ours = plain || /(?:^|\s)content-table(?:\s|$)/.test(table.getAttribute('class') ?? '')
+  return ours && !wrapped ? `<div class="content-table-wrap">${html}</div>` : html
+}
+
+/** สำหรับ HTML ทั้งบทความ (SEO SME) — แก้เฉพาะช่วงที่เป็นตาราง นอกนั้นเหมือนเดิมทุกตัวอักษร
+ *  <table> ใน comment/style/script ไม่นับ, ตารางที่ไม่ปิดแท็กไม่แตะ, ทำซ้ำได้ผลเดิม */
+export function normalizeTablesInHtml(html: string): string {
+  if (!/<table\b/i.test(html)) return html
+  const token = /<!--[\s\S]*?-->|<(style|script)\b[\s\S]*?<\/\1\s*>|<(\/?)table\b[^>]*>/gi
+  let out = ''
+  let done = 0
+  let start = 0
+  let depth = 0
+  for (let m = token.exec(html); m; m = token.exec(html)) {
+    if (m[2] === undefined) continue
+    if (!m[2]) {
+      if (depth++ === 0) start = m.index
+    } else if (depth > 0 && --depth === 0) {
+      const before = html.slice(done, start)
+      const wrapped = /<div\b[^>]*\bcontent-table-wrap\b[^>]*>\s*$/i.test(before)
+      out += before + normalizeTableSource(html.slice(start, token.lastIndex), wrapped)
+      done = token.lastIndex
+    }
+  }
+  return out + html.slice(done)
 }

@@ -13,7 +13,8 @@ import { sanitizeArticleHtml } from '@/lib/articleSanitize'
 import { boxKeyTakeaways, faqQuestionsToSpan } from '@/lib/article-structure'
 import { stripStyleTags, stripLeadingH1, normalizeCtaItems, flattenEmbeddedNewlines } from '@/lib/articleComponents'
 import { buildProjectArticleCss, projectThemeToUpload } from '@/lib/project-theme'
-import { applyFaqDisplay } from '@/lib/upload-article/theme-css'
+import { applyFaqDisplay, fixBulletListCss } from '@/lib/upload-article/theme-css'
+import { normalizeTablesInHtml } from '@/lib/upload-article/table-markup'
 import { publishToSite, type SiteConnectionConfig, type SitePlatform } from '@/lib/sitePublishers'
 import { buildArticleSchema } from '@/lib/articleSchema'
 import { isIndexableUrl, requestIndexIfLive } from '@/lib/upload-article/request-index'
@@ -110,7 +111,8 @@ export async function POST(req: NextRequest) {
   // 3. ตัด H1 (เว็บส่วนใหญ่แสดง H1 จาก post title อยู่แล้ว — default: ตัด)
   // บทความเก่าที่บันทึกช่วง 2026-10-21..22 มี <h3> ใน <summary> ซึ่ง WordPress ตัดทิ้ง — แปลงเป็น span ก่อน
   // หัวกล่องสรุปเป็นคำมาตรฐานตามภาษาของเนื้อหา (บทความไทยเก่าที่ยังเขียน Key Takeaways ไม่ต้อง Re-generate)
-  let processedHtml = sanitizeArticleHtml(boxKeyTakeaways(faqQuestionsToSpan(html)))
+  // บทความเก่า: ตารางจัดโครงตาม W3C และ CSS ที่เคยทำให้ bullet ขึ้นเป็นเลขข้อแก้กลับเป็นจุด — Re-push แล้วถูกต้อง ไม่ต้องเขียนใหม่
+  let processedHtml = fixBulletListCss(normalizeTablesInHtml(sanitizeArticleHtml(boxKeyTakeaways(faqQuestionsToSpan(html)))))
   let projectStyleMode = 'embed'
   let projectEmbedCss: string | null = null
   let prefStripH1: boolean | undefined

@@ -59,7 +59,7 @@
 | [Core: Login และสิทธิ์](core-auth.md) | - | 22 | 25 module ใช้ |
 | [Core: ฐานข้อมูล](core-data.md) | - | 3 | 29 module ใช้ |
 | [Core: AI](core-ai.md) | - | 12 | 23 module ใช้ |
-| [Shared: เครื่องมือบทความ](article-engine.md) | - | 17 | 13 module ใช้ |
+| [Shared: เครื่องมือบทความ](article-engine.md) | - | 18 | 13 module ใช้ |
 | [Shared: ข้อมูล Google และ DataForSEO](seo-data.md) | - | 19 | 13 module ใช้ |
 | [Shared: ไฟล์ร่วมอื่น ๆ](shared-misc.md) | - | 4 | 8 module ใช้ |
 

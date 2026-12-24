@@ -64,8 +64,16 @@ FAQ (ใช้ <details> — กดเปิด/ปิดได้โดยไ�
   <figcaption>คำอธิบายรูป (ถ้ามี)</figcaption>
 </figure>
 
-ตาราง (ต้องมี wrapper กันตารางล้นจอมือถือ):
-<div class="content-table-wrap"><table class="content-table">...</table></div>
+ตาราง (ต้องมี wrapper กันตารางล้นจอมือถือ และโครงตามมาตรฐาน W3C ให้โปรแกรมอ่านหน้าจอของผู้พิการทางสายตาอ่านได้):
+แถวหัวคอลัมน์อยู่ใน <thead> และทุกช่องเป็น <th scope="col"> (ห้ามใช้ <td><strong> เป็นหัวตาราง) แถวข้อมูลอยู่ใน <tbody> และเป็น <td>
+<div class="content-table-wrap"><table class="content-table">
+  <thead><tr><th scope="col">หัวคอลัมน์ 1</th><th scope="col">หัวคอลัมน์ 2</th></tr></thead>
+  <tbody><tr><td>ข้อมูล</td><td>ข้อมูล</td></tr></tbody>
+</table></div>
+
+รายการ:
+<ul><li>รายการทั่วไป</li></ul>
+รายการที่เป็น bullet ใน brief/outline/ต้นฉบับ ใช้ <ul> เสมอ ห้ามเปลี่ยน bullet เป็นเลขข้อ 1 2 3 — ใช้ <ol> เฉพาะขั้นตอนที่ต้องทำตามลำดับ หรือรายการที่ต้นฉบับใส่เลขมาเอง
 
 กล่องเน้นข้อความสำคัญ:
 <div class="content-highlight"><p>ประเด็นสำคัญ</p></div>

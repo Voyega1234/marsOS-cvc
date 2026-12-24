@@ -5,6 +5,7 @@ import { AINoDataError, AIPreConditionError } from "../errors";
 import { safeJson } from "@/lib/utils";
 import { humanVoiceSkillBlock } from "@/lib/article-human-voice-skill";
 import { articleStructureSkillBlock, normalizeFaqAndTakeaways } from "@/lib/article-structure";
+import { normalizeTablesInHtml } from "@/lib/upload-article/table-markup";
 import { LEGACY_AI_WRITER_ENABLED, LEGACY_WRITER_GONE_MESSAGE } from "@/lib/legacy-writer";
 import type { ArticleJobInput, ArticleAuditOutput, ArticleFixOutput } from "../types";
 
@@ -192,7 +193,7 @@ export async function runArticleFix(input: ArticleJobInput) {
   await prisma.article.update({
     where: { id: articleId },
     data: {
-      htmlContent:     fix.htmlContent ? normalizeFaqAndTakeaways(fix.htmlContent) : fix.htmlContent,
+      htmlContent:     fix.htmlContent ? normalizeTablesInHtml(normalizeFaqAndTakeaways(fix.htmlContent)) : fix.htmlContent,
       seoTitle:        fix.seoTitle,
       metaDescription: fix.metaDescription,
       faqSchema:       fix.faqSchema,

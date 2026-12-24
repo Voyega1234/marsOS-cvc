@@ -299,13 +299,16 @@ Prisma model ที่โค้ดของ module นี้เรียก (5):
 </details>
 
 <details>
-<summary>Shared: เครื่องมือบทความ (`article-engine`) — import 5 ไฟล์</summary>
+<summary>Shared: เครื่องมือบทความ (`article-engine`) — import 8 ไฟล์</summary>
 
 - `src/lib/upload-article/article-images.ts`
 - `src/lib/upload-article/article-style-scan.ts`
 - `src/lib/upload-article/build-html.ts`
 - `src/lib/upload-article/safe-fetch.ts`
+- `src/lib/upload-article/table-markup.ts`
+- `src/lib/upload-article/theme-css.ts`
 - `src/lib/upload-article/types.ts`
+- `src/lib/upload-article/wp-push.ts`
 
 </details>
 
@@ -424,7 +427,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (5):
 </details>
 
 <details>
-<summary>SEO SME (`seo-sme`) — import 32 ไฟล์, เรียก API 1 เส้น</summary>
+<summary>SEO SME (`seo-sme`) — import 33 ไฟล์, เรียก API 1 เส้น</summary>
 
 - `src/components/upload-article/ArticleOwnerSelect.tsx`
 - `src/components/upload-article/ClientAvatar.tsx`
@@ -454,6 +457,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (5):
 - `src/lib/upload-article/safe-fetch.ts`
 - `src/lib/upload-article/seo-plugins.ts`
 - `src/lib/upload-article/site-scan.ts`
+- `src/lib/upload-article/table-markup.ts`
 - `src/lib/upload-article/theme-css.ts`
 - `src/lib/upload-article/types.ts`
 - `src/lib/upload-article/wp-push.ts`

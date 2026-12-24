@@ -327,6 +327,7 @@
     "users"
    ],
    "usedBy": [
+    "article-engine",
     "client-portal",
     "content-engine",
     "content-studio",
@@ -339,7 +340,7 @@
     "shared-misc",
     "upload-article"
    ],
-   "filesPulledFromOtherModules": 250
+   "filesPulledFromOtherModules": 251
   },
   {
    "slug": "mars-report",
@@ -2998,8 +2999,8 @@
     "src/lib/google-docs-export*",
     "src/lib/keyword-language*"
    ],
-   "files": 17,
-   "tests": 4,
+   "files": 18,
+   "tests": 5,
    "pages": [],
    "api": [],
    "crons": [],
@@ -3024,6 +3025,7 @@
    ],
    "dependsOn": [
     "content-engine",
+    "seo-sme",
     "upload-article"
    ],
    "usedBy": [
@@ -3037,7 +3039,7 @@
     "shared-misc",
     "upload-article"
    ],
-   "filesPulledFromOtherModules": 30
+   "filesPulledFromOtherModules": 33
   },
   {
    "slug": "seo-data",
@@ -5132,6 +5134,7 @@
   "src/lib/skills/problemFirstSkill.ts": "keyword-research",
   "src/lib/skills/seoTitleAiSkill.ts": "keyword-research",
   "src/lib/skills/topicClusterSkill.ts": "keyword-research",
+  "src/lib/sme-article-markup.test.ts": "article-engine",
   "src/lib/sme-articles/article-images.test.ts": "seo-sme",
   "src/lib/sme-articles/article-images.ts": "seo-sme",
   "src/lib/sme-articles/duplicates.test.ts": "seo-sme",

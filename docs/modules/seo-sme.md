@@ -388,7 +388,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (22)
 </details>
 
 <details>
-<summary>Upload Article (`upload-article`) — import 32 ไฟล์, เรียก API 1 เส้น</summary>
+<summary>Upload Article (`upload-article`) — import 33 ไฟล์, เรียก API 1 เส้น</summary>
 
 - `src/components/upload-article/ArticleOwnerSelect.tsx` (ใช้ใน 2 ไฟล์)
 - `src/components/upload-article/ClientAvatar.tsx` (ใช้ใน 2 ไฟล์)
@@ -418,6 +418,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (22)
 - `src/lib/upload-article/safe-fetch.ts` (ใช้ใน 4 ไฟล์)
 - `src/lib/upload-article/seo-plugins.ts` (ใช้ใน 1 ไฟล์)
 - `src/lib/upload-article/site-scan.ts` (ใช้ใน 1 ไฟล์)
+- `src/lib/upload-article/table-markup.ts` (ใช้ใน 3 ไฟล์)
 - `src/lib/upload-article/theme-css.ts` (ใช้ใน 5 ไฟล์)
 - `src/lib/upload-article/types.ts` (ใช้ใน 6 ไฟล์)
 - `src/lib/upload-article/wp-push.ts` (ใช้ใน 5 ไฟล์)
@@ -433,7 +434,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (22)
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 250 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 251 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
@@ -452,11 +453,18 @@ Prisma model ที่โค้ดของ module นี้เรียก (22)
 | [PBN Backlinks](pbn-backlinks.md) | 1 |
 | [Shared: ข้อมูล Google และ DataForSEO](seo-data.md) | 6 |
 | [Shared: ไฟล์ร่วมอื่น ๆ](shared-misc.md) | 4 |
-| [Upload Article](upload-article.md) | 55 |
+| [Upload Article](upload-article.md) | 56 |
 
 ## ใครพึ่ง module นี้
 
 แก้ module นี้แล้วต้องเช็ค module เหล่านี้ด้วย
+
+<details>
+<summary>Shared: เครื่องมือบทความ (`article-engine`) — import 1 ไฟล์</summary>
+
+- `src/lib/project-theme.ts`
+
+</details>
 
 <details>
 <summary>Client Portal (`client-portal`) — เรียก API 3 เส้น</summary>

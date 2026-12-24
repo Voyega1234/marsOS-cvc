@@ -37,6 +37,7 @@ import { articleStructureSkillBlock, normalizeFaqAndTakeaways, spaceLatinThai } 
 import { readArticleImageSettings, type ArticleImageSettings, readArticleAuthorPick, type ArticleAuthorPick, pickAuthorIndex, STUDIO_ARTICLE_SETTINGS_KEY, readStudioArticleSettings } from '@/lib/article-settings'
 import { pickAuthorForArticle } from '@/lib/upload-article/author'
 import { rankLinksByTopic } from '@/lib/upload-article/internal-links'
+import { normalizeTablesInHtml } from '@/lib/upload-article/table-markup'
 import { buildProjectArticleCss, projectThemeToUpload } from '@/lib/project-theme'
 import { boxReferencesSection, structureOptionsFromDetail } from '@/lib/upload-article/references'
 import { citableLibrary, mergeEvidence, prepareReferences, withReadReferences } from '@/lib/upload-article/reference-search'
@@ -1213,7 +1214,8 @@ export async function POST(req: NextRequest) {
    *  (schema ของ AI/รอบก่อนถูกถอดทิ้งเสมอ กัน URL มั่วและกัน FAQPage ไม่ตรงเนื้อหา) */
   const finalizeArticleHtml = (raw: string): string => {
     // FAQ คำถามเป็น <span> ใน <summary> + สรุปประเด็นสำคัญเป็นกล่อง (บทความไทยหัวกล่อง = "สรุปประเด็นสำคัญ") เสมอ แม้ Master Prompt/AI จะเขียนมาแบบอื่น
-    const cleanHtml = stripSchemaScripts(sanitizeArticleHtml(stripEditorialNotes(raw)))
+    // ตารางเป็น <thead>/<th scope="col"> ตามมาตรฐาน W3C แม้ AI จะเขียนหัวตารางเป็น <td> ตัวหนา
+    const cleanHtml = normalizeTablesInHtml(stripSchemaScripts(sanitizeArticleHtml(stripEditorialNotes(raw))))
     // เปิดส่วนอ้างอิงไว้เท่านั้น — เหลือเฉพาะแหล่งที่ระบบเปิดอ่านแล้วในงานนี้ ห้าม AI แต่งแหล่งเอง
     const withReferences = themeDetail?.structure?.references
       ? boxReferencesSection(cleanHtml, { library: citableLibrary(themeDetail.references ?? [], found), title: themeDetail.structure.referencesTitle, language: effectiveLanguage === 'en' ? 'en' : 'th', onlyListed: true })
