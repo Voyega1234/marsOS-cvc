@@ -1,5 +1,6 @@
 import type { XAdsConfig } from "@/lib/line-tracking/connectors";
 import type { SendContext, SendResult } from "./senderTypes";
+import { conversionTime, sendSignal } from "./senderRuntime";
 
 // X Ads Conversion API: POST /{version}/measurement/conversions/{pixel_id}.
 // Docs: https://docs.x.com/x-ads-api/measurement/web-conversions
@@ -22,7 +23,7 @@ export function buildXPayload(config: XAdsConfig, ctx: SendContext) {
     conversions: [
       {
         event_id: config.eventId || eventName,
-        conversion_time: new Date().toISOString(),
+        conversion_time: conversionTime(ctx).toISOString(),
         identifiers,
         // X documents the amount as a string and the currency as `price_currency`.
         value: typeof value === "number" ? String(value) : undefined,
@@ -64,6 +65,7 @@ export async function sendX(config: XAdsConfig, ctx: SendContext): Promise<SendR
   try {
     const res = await fetch(`https://ads-api.x.com/${X_ADS_API_VERSION}/measurement/conversions/${encodeURIComponent(config.pixelId!)}`, {
       method: "POST",
+      signal: sendSignal(),
       headers: {
         authorization: `Bearer ${config.accessToken}`,
         "content-type": "application/json",

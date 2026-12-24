@@ -1,12 +1,13 @@
 // Which projects use the customer-list status import. Kept apart from statusImportService
 // so the conversion queue can check it without loading the file parser.
-import type { LtProject as Project } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
+import type { ProjectFeature } from "@/lib/line-tracking/projectFeatures"
 
-/** Projects (by name, case-insensitive) that get the file import on the Leads page. */
+/** Without saved features: projects (by name, case-insensitive) that get the file import on the Leads page. */
 const IMPORT_PROJECT_NAMES = ["mfactors"]
 
-export function isStatusImportProject(project: Pick<Project, "name">): boolean {
+export function isStatusImportProject(project: { name: string; features?: readonly ProjectFeature[] | null }): boolean {
+  if (project.features) return project.features.includes("STATUS_IMPORT")
   return IMPORT_PROJECT_NAMES.includes(project.name.trim().toLowerCase().replace(/\s+/g, " "))
 }
 

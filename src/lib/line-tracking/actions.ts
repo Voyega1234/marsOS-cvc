@@ -12,25 +12,33 @@ import {
   setProjectStatus,
   setProjectWebsite,
 } from "@/lib/line-tracking/services/projectService";
-import { planProjectRename, renameNeedsConfirm } from "@/lib/line-tracking/projectRename";
+import { featuresToKeepOnRename, planProjectRename } from "@/lib/line-tracking/projectRename";
+import { normalizeProjectFeatures } from "@/lib/line-tracking/projectFeatures";
+import { loadStoredProjectFeatures, saveProjectFeatures } from "@/lib/line-tracking/services/projectFeatures";
 import { planProjectWebsite } from "@/lib/line-tracking/projectWebsite";
 import { parseProjectLogo, type ProjectLogoError } from "@/lib/line-tracking/projectLogo";
 import { removeProjectLogo, saveProjectLogo } from "@/lib/line-tracking/services/projectLogoStore";
 import { parseOverviewMode, parseSpendInput, withSpend } from "@/lib/line-tracking/overviewMode";
 import { getOverviewSettings, saveOverviewSettings } from "@/lib/line-tracking/services/overviewSettingsStore";
-import { saveConnectionConfig } from "@/lib/line-tracking/services/connectionStore";
+import { encryptStoredConnections, saveConnectionConfig } from "@/lib/line-tracking/services/connectionStore";
 import { testConnection } from "@/lib/line-tracking/services/connectionTestService";
 import { buildTrackingUrl, getTrackingBaseUrl } from "@/lib/line-tracking/services/trackingService";
-import { changeLeadStatus } from "@/lib/line-tracking/services/leadService";
+import { changeLeadStatus, recordRepeatSale } from "@/lib/line-tracking/services/leadService";
 import {
   processQueue,
   retryEvent,
   markEventSkipped,
+  refreshUnsentValue,
 } from "@/lib/line-tracking/services/conversionQueueService";
+import { safeFetch } from "@/lib/line-tracking/safeFetch";
+import { validateShortLinkTarget } from "@/lib/line-tracking/shortLinkTarget";
 import { pushLeads, pullStatuses } from "@/lib/line-tracking/services/sheetService";
 import { revokeLookerToken, rotateLookerToken } from "@/lib/line-tracking/lookerAuth";
 import { CONNECTOR_META } from "@/lib/line-tracking/connectors";
-import { PLATFORMS } from "@/lib/line-tracking/platforms";
+import { PLATFORMS, RULE_SCHEMA_KEY, parseGoogleActionId } from "@/lib/line-tracking/platforms";
+import type { PlatformsConfig } from "@/lib/line-tracking/platforms";
+import { parseJson } from "@/lib/line-tracking/json";
+import { parseValueStatusChoice, saveValueStatusChoice } from "@/lib/line-tracking/services/saleSettings";
 
 import { getDefaultAgency } from "@/lib/line-tracking/services/agencyService";
 import { getAuthSession, type LineTrackingSession } from "@/lib/session";
@@ -65,6 +73,13 @@ const DENIED = "ไม่มีสิทธิ์ดำเนินการก�
 async function requireStaff(): Promise<LineTrackingSession> {
   const session = await getAuthSession();
   if (!session?.user?.id) throw new Error(DENIED);
+  return session;
+}
+
+/** ADMIN only: connector credentials and the Looker feed. Checked before any read of the row. */
+async function requireConnectionAdmin(): Promise<LineTrackingSession> {
+  const session = await requireStaff();
+  if (!isLineTrackingAdmin(session.user.role)) throw new Error("เฉพาะผู้ดูแลระบบ (ADMIN) แก้การเชื่อมต่อได้");
   return session;
 }
 
@@ -123,8 +138,7 @@ export async function createProjectAction(formData: FormData) {
 
 /**
  * Renames a project (typo fix) from the Settings page. Staff only. Only the name changes;
- * the slug and tracking links stay. A rename that would switch a name-keyed feature on or
- * off (see projectRename.ts) is saved only when the form confirms that exact name.
+ * the slug and tracking links stay, and so do the project's features.
  */
 export async function renameProjectAction(formData: FormData) {
   await requireStaff();
@@ -138,15 +152,33 @@ export async function renameProjectAction(formData: FormData) {
   const plan = planProjectRename(project.name, formData.get("name"));
   if (plan.kind === "error") redirect(`${settings}?renameError=${plan.code}`);
   if (plan.kind === "unchanged") redirect(settings);
-  if (renameNeedsConfirm(plan) && formData.get("confirmName") !== plan.name) {
-    redirect(`${settings}?pendingName=${encodeURIComponent(plan.name)}`);
-  }
 
+  // Saved before the name changes, so the new name never decides the features.
+  const keep = featuresToKeepOnRename(project.name, plan.name, await loadStoredProjectFeatures(project.id));
+  if (keep) await saveProjectFeatures(project.id, keep);
   await renameProject(project.id, plan.name);
   revalidatePath("/line-tracking");
   revalidatePath("/line-tracking/projects");
   revalidatePath(`/line-tracking/projects/${project.id}`, "layout");
   redirect(`${settings}?renamed=1`);
+}
+
+/**
+ * Saves which client-specific features a project has (Settings page). Module admins only:
+ * AUTO_PAID lets slips and documents set PAID without a person.
+ */
+export async function saveProjectFeaturesAction(formData: FormData) {
+  const session = await requireStaff();
+  if (!isLineTrackingAdmin(session.user.role)) throw new Error(DENIED);
+  const projectId = String(formData.get("projectId") || "");
+  const project = projectId
+    ? await prisma.ltProject.findUnique({ where: { id: projectId }, select: { id: true } })
+    : null;
+  if (!project) throw new Error(DENIED);
+
+  await saveProjectFeatures(project.id, normalizeProjectFeatures(formData.getAll("features")));
+  revalidatePath(`/line-tracking/projects/${project.id}`, "layout");
+  redirect(`/line-tracking/projects/${project.id}/settings?featuresSaved=1#project-features`);
 }
 
 /**
@@ -210,8 +242,8 @@ export async function duplicateProjectAction(formData: FormData) {
 }
 
 export async function setProjectStatusAction(formData: FormData) {
-  // Staff only. Pausing a project stops Looker Studio from reading it (see lookerAuth.ts);
-  // lead capture keeps running.
+  // Staff only. Pausing a project stops click and lead tracking and conversion sending
+  // (see projectPause.ts) and Looker Studio reads (see lookerAuth.ts). Links still reach LINE.
   await requireStaff();
   const projectId = String(formData.get("projectId"));
   const status = String(formData.get("status")) as ProjectStatus;
@@ -262,7 +294,7 @@ export async function saveOverviewAdSpendAction(formData: FormData) {
 // ---- Connections ----------------------------------------------------------
 
 export async function saveConnectionAction(formData: FormData) {
-  await requireStaff();
+  await requireConnectionAdmin();
   const projectId = String(formData.get("projectId"));
   const type = String(formData.get("type")) as ConnectionType;
   const meta = CONNECTOR_META[type];
@@ -270,13 +302,23 @@ export async function saveConnectionAction(formData: FormData) {
   for (const field of meta.fields) {
     patch[field.key] = String(formData.get(field.key) ?? "");
   }
-  await saveConnectionConfig(projectId, type, patch);
+  await saveConnectionConfig(projectId, type, patch, {
+    replaceUnreadable: formData.get("replaceUnreadable") === "on",
+  });
   revalidatePath(`/line-tracking/projects/${projectId}/setup`);
   revalidatePath(`/line-tracking/projects/${projectId}`);
 }
 
+/** Encrypt the credential rows of a project that were saved before encryption. */
+export async function encryptStoredConnectionsAction(projectId: string) {
+  await requireConnectionAdmin();
+  const result = await encryptStoredConnections(projectId);
+  revalidatePath(`/line-tracking/projects/${projectId}/settings`);
+  redirect(`/line-tracking/projects/${projectId}/settings?encrypted=${result.ok ? result.count : "nokey"}`);
+}
+
 export async function testConnectionAction(formData: FormData) {
-  await requireStaff();
+  await requireConnectionAdmin();
   const projectId = String(formData.get("projectId"));
   const type = String(formData.get("type")) as ConnectionType;
   await testConnection(projectId, type);
@@ -376,12 +418,12 @@ export async function testEmbedAction(formData: FormData): Promise<{ verdict: Em
   let html = "";
   try {
     const url = /^https?:\/\//i.test(site) ? site : `https://${site}`;
-    const res = await fetch(url, {
-      redirect: "follow",
-      cache: "no-store",
+    // The address is typed in by staff: safeFetch refuses addresses inside our own network.
+    const res = await safeFetch(url, {
       // Some sites serve a different page to unknown agents — look like a browser.
       headers: { "User-Agent": "Mozilla/5.0 (compatible; LINEHubSetupCheck/1.0)" },
-      signal: AbortSignal.timeout(10_000),
+      timeoutMs: 10_000,
+      maxResponseBytes: 10 * 1024 * 1024,
     });
     if (!res.ok) {
       verdict = "unreachable";
@@ -440,7 +482,15 @@ export async function updateConversionRuleAction(formData: FormData) {
   // the standard-event dropdown (evt_<id>) when non-empty — so users either pick
   // a standard event or type their own, matching events already set up in that
   // platform's account.
-  const platforms: Record<string, { enabled: boolean; eventName: string }> = {};
+  const stored = await prisma.conversionRule.findUniqueOrThrow({
+    where: { id: ruleId },
+    select: { platformsJson: true },
+  });
+  // The schema stamp is not a form field. Without it the next page load takes the rule for
+  // an old one and turns the default switches on again, including one just switched off.
+  const stamp = parseJson<Record<string, PlatformsConfig[string]>>(stored.platformsJson, {})[RULE_SCHEMA_KEY];
+  const platforms: Record<string, NonNullable<PlatformsConfig[string]>> = {};
+  if (stamp) platforms[RULE_SCHEMA_KEY] = stamp;
   for (const p of PLATFORMS) {
     const custom = String(formData.get(`evtcustom_${p.id}`) ?? "").trim();
     const eventName = custom || String(formData.get(`evt_${p.id}`) ?? "").trim();
@@ -449,6 +499,10 @@ export async function updateConversionRuleAction(formData: FormData) {
       enabled: formData.get(`p_${p.id}`) === "on",
       eventName,
     };
+    if (p.id === "google_ads") {
+      const actionId = parseGoogleActionId(formData.get("action_google_ads"));
+      if (actionId) platforms[p.id].conversionActionId = actionId;
+    }
   }
 
   await prisma.conversionRule.update({
@@ -477,6 +531,15 @@ export async function updateConversionRuleAction(formData: FormData) {
  * The UI enforces both as well; these server-side checks are what actually
  * count, since a form post can be crafted by hand.
  */
+/** Which purchase status sends the amount of a sale. Empty = decide by itself. */
+export async function saveValueStatusAction(formData: FormData) {
+  const projectId = String(formData.get("projectId"));
+  await requireProjectAccess(projectId);
+  await requireStaff();
+  await saveValueStatusChoice(projectId, parseValueStatusChoice(formData.get("valueStatus")));
+  revalidatePath(`/line-tracking/projects/${projectId}/settings/conversion-mapping`);
+}
+
 export async function deleteProjectAction(formData: FormData) {
   const projectId = String(formData.get("projectId") || "");
   const confirmSlug = String(formData.get("confirmSlug") || "").trim();
@@ -551,6 +614,12 @@ export async function createShortLinkAction(formData: FormData) {
   }
 
   const { createShortLink } = await import("@/lib/line-tracking/services/shortLinkService");
+  // The message of an error thrown here is hidden in production, so a refused address goes
+  // back to the page, which shows the reason.
+  const target = validateShortLinkTarget(targetUrl, getTrackingBaseUrl());
+  if (!target.ok) {
+    redirect(`/line-tracking/projects/${projectId}/tracking-links?linkError=${target.reason}`);
+  }
   await createShortLink(projectId, name, targetUrl);
   revalidatePath(`/line-tracking/projects/${projectId}/tracking-links`);
 }
@@ -590,6 +659,36 @@ export async function changeLeadStatusAction(formData: FormData) {
   revalidatePath(`/line-tracking/projects/${projectId}`);
 }
 
+/** A further sale to a customer who already bought. Goes out as a purchase of its own. */
+export async function recordRepeatSaleAction(formData: FormData) {
+  const projectId = String(formData.get("projectId"));
+  const leadId = String(formData.get("leadId"));
+  const actor = await requireProjectAccess(projectId);
+  await requireOwnedBy("lead", leadId, projectId);
+  const before = await prisma.lead.findUniqueOrThrow({
+    where: { id: leadId },
+    select: { status: true },
+  });
+  const updated = await recordRepeatSale(leadId, {
+    value: Number(formData.get("saleValue")),
+    currentSaleId: String(formData.get("currentSaleId") ?? "") || null,
+    changedBy: changedByLabel(actor),
+  });
+  if (updated) {
+    // The amounts are in the status history. As a "value" change they could be reverted,
+    // which would put the earlier sale's amount on the new one.
+    if (before.status !== updated.status) {
+      await recordLeadChanges(projectId, leadId, actor, [
+        { field: "status", oldValue: before.status, newValue: updated.status },
+      ]);
+    }
+    await processQueue({ projectId });
+  }
+  revalidatePath(`/line-tracking/projects/${projectId}/leads`);
+  revalidatePath(`/line-tracking/projects/${projectId}/conversions`);
+  revalidatePath(`/line-tracking/projects/${projectId}`);
+}
+
 export async function updateLeadContactAction(formData: FormData) {
   const projectId = String(formData.get("projectId"));
   const leadId = String(formData.get("leadId"));
@@ -605,7 +704,9 @@ export async function updateLeadContactAction(formData: FormData) {
     salesOwner: formData.get("salesOwner"),
     value: formData.get("value"),
   });
-  await prisma.lead.update({ where: { id: leadId }, data: after });
+  const saved = await prisma.lead.update({ where: { id: leadId }, data: after });
+  // Events still waiting to go out, or that failed, must carry the corrected value.
+  if (before && before.value !== saved.value) await refreshUnsentValue(saved);
   if (before) await recordLeadChanges(projectId, leadId, actor, diffLeadFields(before, after));
   revalidatePath(`/line-tracking/projects/${projectId}/leads`);
   revalidatePath(`/line-tracking/projects/${projectId}/settings/lead-changes`);
@@ -636,7 +737,8 @@ export async function revertLeadChangeAction(formData: FormData) {
   if (!canRevert(change, lead)) throw new Error("ค่านี้ถูกแก้ไขอีกครั้งหลังจากนั้น จึงคืนค่าไม่ได้");
 
   const restored = field === "value" ? Number(change.oldValue ?? 0) : change.oldValue;
-  await prisma.lead.update({ where: { id: change.leadId }, data: { [field]: restored } });
+  const saved = await prisma.lead.update({ where: { id: change.leadId }, data: { [field]: restored } });
+  if (field === "value") await refreshUnsentValue(saved);
   await recordLeadChanges(projectId, change.leadId, actor, [
     { field, oldValue: change.newValue, newValue: change.oldValue },
   ]);
@@ -698,7 +800,7 @@ export async function sheetPullAction(formData: FormData) {
  * there and nowhere else.
  */
 export async function connectLookerAction(formData: FormData) {
-  await requireStaff();
+  await requireConnectionAdmin();
   const projectId = String(formData.get("projectId"));
   const token = await rotateLookerToken(projectId);
   revalidatePath(`/line-tracking/projects/${projectId}/setup`);
@@ -709,7 +811,7 @@ export async function connectLookerAction(formData: FormData) {
 
 /** Cut Looker off entirely. Any data source built on the old token stops returning rows. */
 export async function revokeLookerAction(formData: FormData) {
-  await requireStaff();
+  await requireConnectionAdmin();
   const projectId = String(formData.get("projectId"));
   await revokeLookerToken(projectId);
   // No redirect: a redirect scrolls the page back to the top. Revalidating re-renders the
@@ -724,7 +826,7 @@ export async function revokeLookerAction(formData: FormData) {
  * never breaks an existing Looker report.
  */
 export async function setLookerPiiAction(formData: FormData) {
-  await requireStaff();
+  await requireConnectionAdmin();
   const projectId = String(formData.get("projectId"));
   const include = String(formData.get("include")) === "on";
   await prisma.ltProject.update({

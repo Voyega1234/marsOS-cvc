@@ -7,16 +7,26 @@ import { createTrackingLinkAction, deleteTrackingLinkAction, createShortLinkActi
 import { SectionCard, StatusBadge, EmptyRow } from "@/components/line-tracking/ui";
 import { CopyButton } from "@/components/line-tracking/CopyButton";
 import { ResizableTable } from "@/components/line-tracking/ResizableTable";
+import { ConfirmSubmitButton } from "@/components/line-tracking/ConfirmSubmitButton";
 import { guardProjectPage } from "@/lib/line-tracking/pageGuard";
+import { SHORT_LINK_TARGET_ERRORS } from "@/lib/line-tracking/shortLinkTarget";
 
 export const dynamic = "force-dynamic";
 
+/** A template still holding this placeholder would record the literal text as the campaign. */
+const CAMPAIGN_PLACEHOLDER = "{campaign}";
+const CAMPAIGN_WARNING = "ลิงก์นี้ยังมี {campaign} ให้แทนด้วยชื่อแคมเปญจริงก่อนใช้";
+
 export default async function TrackingLinksPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ projectId: string }>;
+  searchParams: Promise<{ linkError?: string }>;
 }) {
   const { projectId } = await params;
+  const { linkError } = await searchParams;
+  const shortLinkError = Object.entries(SHORT_LINK_TARGET_ERRORS).find(([code]) => code === linkError)?.[1];
   await guardProjectPage(projectId, { clientAllowed: false });
   // project (with its tracking links) + short links run concurrently.
   const [project, shortLinks] = await Promise.all([
@@ -104,7 +114,10 @@ export default async function TrackingLinksPage({
           ลิงก์ tracking ยาวเกินไป → ย่อเป็น <code>{getTrackingBaseUrl()}/s/xxxxxx</code> สั้น สวย จำง่าย
           เหมาะกับโพสต์ / bio / QR / ออฟไลน์ (นับคลิกได้ด้วย)
         </p>
-        <form action={createShortLinkAction} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+        {shortLinkError && (
+          <p role="alert" className="mb-3 rounded-lg bg-rose-50 p-2 text-xs text-rose-600">ยังไม่ได้สร้างลิงก์สั้น: {shortLinkError}</p>
+        )}
+        <form action={createShortLinkAction} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6 lg:items-end">
           <input type="hidden" name="projectId" value={project.id} />
           <div>
             <label className="mb-1 block text-sm font-medium text-gray-600">ชื่อ</label>
@@ -129,6 +142,10 @@ export default async function TrackingLinksPage({
             <input name="medium" className="field-input" placeholder="social" defaultValue="social" />
           </div>
           <div>
+            <label className="mb-1 block text-sm font-medium text-gray-600">campaign (ไม่บังคับ)</label>
+            <input name="campaign" className="field-input" placeholder="เว้นว่าง = ใช้ชื่อลิงก์" />
+          </div>
+          <div>
             <label className="mb-1 block text-sm font-medium text-gray-600">ปลายทาง</label>
             <select name="dest" className="field-input" defaultValue="go">
               <option value="go">แอด LINE ตรง (เร็ว)</option>
@@ -137,6 +154,7 @@ export default async function TrackingLinksPage({
           </div>
           <button type="submit" className="btn-primary">✂️ ย่อลิงก์</button>
         </form>
+        <p className="mt-2 text-xs text-slate-500">ถ้าเว้น campaign ว่าง ระบบจะใช้ชื่อลิงก์เป็นชื่อแคมเปญ</p>
 
         <div className="mt-4 space-y-2">
           {shortLinks.length === 0 && <p className="text-sm text-slate-400">ยังไม่มี short link</p>}
@@ -150,7 +168,12 @@ export default async function TrackingLinksPage({
                 <form action={deleteShortLinkAction}>
                   <input type="hidden" name="projectId" value={project.id} />
                   <input type="hidden" name="id" value={s.id} />
-                  <button className="btn-secondary text-xs text-rose-500" type="submit">ลบ</button>
+                  <ConfirmSubmitButton
+                    message={`ลบ short link "${s.name}"?\n\nโฆษณาหรือโพสต์ที่ใช้ลิงก์นี้จะกดเข้าไม่ได้ทันที`}
+                    className="btn-secondary text-xs text-rose-500"
+                  >
+                    ลบ
+                  </ConfirmSubmitButton>
                 </form>
               </div>
             </div>
@@ -167,6 +190,7 @@ export default async function TrackingLinksPage({
                 <CopyButton text={t.url} label="Copy link" />
               </div>
               <code className="block break-all text-xs text-slate-500">{t.url}</code>
+              {t.url.includes(CAMPAIGN_PLACEHOLDER) && <p className="mt-1 text-xs text-amber-700">{CAMPAIGN_WARNING}</p>}
             </div>
           ))}
         </div>
@@ -212,14 +236,22 @@ export default async function TrackingLinksPage({
               <tr key={tl.id} className="border-b border-slate-50">
                 <td className="td"><StatusBadge status="CONNECTED" label={tl.platform} /></td>
                 <td className="td">{tl.name}</td>
-                <td className="td max-w-md truncate"><code className="text-xs text-slate-500">{tl.url}</code></td>
+                <td className="td max-w-md truncate">
+                  <code className="text-xs text-slate-500">{tl.url}</code>
+                  {tl.url.includes(CAMPAIGN_PLACEHOLDER) && <p className="whitespace-normal text-xs text-amber-700">{CAMPAIGN_WARNING}</p>}
+                </td>
                 <td className="td">
                   <div className="flex items-center gap-2">
                     <CopyButton text={tl.url} />
                     <form action={deleteTrackingLinkAction}>
                       <input type="hidden" name="projectId" value={project.id} />
                       <input type="hidden" name="id" value={tl.id} />
-                      <button className="btn-secondary text-xs text-rose-500" type="submit">ลบ</button>
+                      <ConfirmSubmitButton
+                        message={`ลบลิงก์ "${tl.name}" ออกจากรายการที่บันทึกไว้?`}
+                        className="btn-secondary text-xs text-rose-500"
+                      >
+                        ลบ
+                      </ConfirmSubmitButton>
                     </form>
                   </div>
                 </td>

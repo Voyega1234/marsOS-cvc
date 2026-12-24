@@ -137,7 +137,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (10)
 <details>
 <summary>Core: โครงหน้าและ UI (`core-shell`) — import 9 ไฟล์</summary>
 
-- `src/components/ds/index.ts` (ใช้ใน 25 ไฟล์)
+- `src/components/ds/index.ts` (ใช้ใน 26 ไฟล์)
 - `src/components/layout/PageLoading.tsx` (ใช้ใน 3 ไฟล์)
 - `src/components/ui/button.tsx` (ใช้ใน 24 ไฟล์)
 - `src/components/ui/dialog.tsx` (ใช้ใน 6 ไฟล์)

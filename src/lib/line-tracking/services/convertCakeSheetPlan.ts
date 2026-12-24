@@ -2,16 +2,24 @@
 // to a lead and decide what happens to it. No database or network here, so it is unit
 // tested (convertCakeSheetPlan.test.ts); convertCakeSheetSync.ts does the I/O.
 import { LEAD_STATUS, type LeadStatus } from "@/lib/line-tracking/enums";
+import { STATUS_RANK } from "@/lib/line-tracking/statusRank";
+import type { ProjectFeature } from "@/lib/line-tracking/projectFeatures";
 
-/** Projects (name, letters and digits only, case-insensitive) that use this sync. */
+/** Without saved features: projects (name, letters and digits only, case-insensitive) that use this sync. */
 const CC_PROJECT_KEYS = ["convertcake"];
 
-export function isConvertCakeProject(project: { name: string }): boolean {
+export function isConvertCakeProject(project: { name: string; features?: readonly ProjectFeature[] | null }): boolean {
+  if (project.features) return project.features.includes("CONVERT_CAKE_SHEET");
   return CC_PROJECT_KEYS.includes(project.name.toLowerCase().replace(/[^a-z0-9]/g, ""));
 }
 
-/** A lead already PAID is never moved by the sheet (its purchase conversion is out). */
-const PROTECTED: ReadonlySet<string> = new Set(["PAID"]);
+/**
+ * A lead that is WON or PAID is never lowered by the sheet (its purchase conversion is out).
+ * WON may still move up to PAID.
+ */
+const PROTECTED: ReadonlySet<string> = new Set(["WON", "PAID"]);
+const lowersProtected = (current: string, target: LeadStatus) =>
+  PROTECTED.has(current) && STATUS_RANK[target] < STATUS_RANK[current as LeadStatus];
 /** Status changes per run; the rest follow on the next run (keeps the cron well inside its limit). */
 export const MAX_CHANGES_PER_RUN = 300;
 
@@ -38,16 +46,21 @@ export function parseStatusMap(json: string | null | undefined): CcStatusMap {
   }
 }
 
+/** Words that turn a success into something else: "won't buy", "not signed", "ยังไม่…", "รอ…". */
+const NEGATED = /\bnot\b|n['’]t\b|\bno\b|\bnever\b|\bpending\b|\b(a?waiting)\b|cancel|ไม่|ยกเลิก|รอ/;
+
 /** Starting mapping for a sheet status ("J. Signed" → WON). Staff can change it. */
 export function suggestStatus(label: string): LeadStatus | "" {
   const l = label.trim().toLowerCase();
   if (/spam|unqualified|no opportunity|lost|cancel/.test(l)) return "LOST";
-  if (/signed|won|closed/.test(l)) return "WON";
+  // Anything negated or still waiting is left for staff to map.
+  if (NEGATED.test(l)) return "";
+  if (/\bsigned\b|\bwon\b|\bclosed\b/.test(l)) return "WON";
   // BOOKED is hidden for this project (projectLeadStatuses), so late stages map to QUOTED.
   if (/commit|hot|warm/.test(l)) return "QUOTED";
   if (/cold opportunity/.test(l)) return "QUALIFIED";
   if (/cold/.test(l)) return "CONTACTED";
-  if (/potential|qualified/.test(l)) return "QUALIFIED";
+  if (/potential|\bqualified/.test(l)) return "QUALIFIED";
   if (/proposal|quot/.test(l)) return "QUOTED";
   return "";
 }
@@ -122,9 +135,11 @@ export function parseCcSheet(raw: string[][]): ParsedSheet | null {
     const r = raw[i] ?? [];
     const sheetLeadId = at(r, cols.leadId);
     if (!sheetLeadId) continue;
-    // A LINE user id may sit in any cell (notes), not only a LINE id column.
-    const lineUserId = at(r, cols.lineUserId).match(LINE_USER_ID_IN_TEXT)?.[0]
-      ?? r.map((c) => (c ?? "").match(LINE_USER_ID_IN_TEXT)?.[0]).find(Boolean) ?? "";
+    // With a LINE id column only that column counts: an id in a note may be someone else's.
+    // Without one, the id may sit in any cell.
+    const lineUserId = cols.lineUserId >= 0
+      ? at(r, cols.lineUserId).match(LINE_USER_ID_IN_TEXT)?.[0] ?? ""
+      : r.map((c) => (c ?? "").match(LINE_USER_ID_IN_TEXT)?.[0]).find(Boolean) ?? "";
     rows.push({
       row: i + 1,
       sheetLeadId: sheetLeadId.slice(0, 64),
@@ -151,7 +166,7 @@ export type CcOutcome =
   | "change" // lead status will move / moved
   | "same" // lead already at the mapped status
   | "kept" // mapped status already applied before; a manual change in MarsOS is kept
-  | "paid" // lead is PAID, not touched
+  | "paid" // lead is WON or PAID and the sheet would lower it, not touched
   | "unmapped" // sheet status has no MarsOS status yet
   | "nostatus" // empty status cell
   | "notfound"
@@ -211,9 +226,9 @@ function indexBy(leads: LeadLite[], key: (l: LeadLite) => string[]) {
 
 /**
  * Match every sheet row to a lead (stored link first, then LINE user id, phone, LINE
- * name, name — a key that hits more than one lead is ambiguous, never guessed) and decide
- * the outcome. A row's mapped status is applied once; it is applied again only when the
- * sheet moves it to a different mapped status, so a manual change in MarsOS is kept.
+ * name, name — the first key that hits more than one lead is ambiguous, never guessed) and
+ * decide the outcome. A row's mapped status is applied once; it is applied again only when
+ * the sheet moves it to a different mapped status, so a manual change in MarsOS is kept.
  */
 export function planCcSync(input: {
   rows: SheetRow[];
@@ -230,24 +245,42 @@ export function planCcSync(input: {
   const byLineName = indexBy(input.leads, (l) => [nameKey(l.lineUser?.displayName), nameKey(l.displayName)]);
   const byName = indexBy(input.leads, (l) => [nameKey(l.fullName)]);
 
+  type Match = {
+    r: SheetRow;
+    lead: LeadLite | null;
+    matchedBy: string | null;
+    miss: CcOutcome | null;
+    /** The stored link disagrees with the row; it is left as it is until staff look. */
+    conflict?: boolean;
+  };
+
   // Match every row first, so a lead claimed by several rows can be resolved.
-  const matched = input.rows.map((r) => {
+  const matched = input.rows.map((r): Match => {
+    const uidHits = r.lineUserId ? byLineUid.get(r.lineUserId) ?? [] : [];
+    const phoneHits = phoneKey(r.phone) ? byPhone.get(phoneKey(r.phone)) ?? [] : [];
     const linked = linkBySheetId.get(r.sheetLeadId);
     const linkedLead = linked?.leadId ? leadById.get(linked.leadId) : undefined;
-    if (linkedLead) return { r, lead: linkedLead as LeadLite | null, matchedBy: linked!.matchedBy ?? "link", miss: null };
-    let ambiguous = false;
-    const tries: [string, LeadLite[] | undefined][] = [
-      ["lineUserId", r.lineUserId ? byLineUid.get(r.lineUserId) : undefined],
-      ["phone", phoneKey(r.phone) ? byPhone.get(phoneKey(r.phone)) : undefined],
-      ["lineName", nameKey(r.lineName) ? byLineName.get(nameKey(r.lineName)) : undefined],
-      ["name", nameKey(r.name) ? byName.get(nameKey(r.name)) : undefined],
+    if (linkedLead) {
+      // The row may have been reused for another customer since it was linked.
+      const other = [uidHits, phoneHits].some((hits) => hits.length === 1 && hits[0].id !== linkedLead.id);
+      if (other) return { r, lead: null, matchedBy: null, miss: "ambiguous", conflict: true };
+      return { r, lead: linkedLead, matchedBy: linked!.matchedBy ?? "link", miss: null };
+    }
+    // A row that names a LINE id or phone nobody has is not matched by name: a namesake
+    // is too likely.
+    const hasUnknownKey = Boolean((r.lineUserId && !uidHits.length) || (phoneKey(r.phone) && !phoneHits.length));
+    const tries: [string, LeadLite[]][] = [
+      ["lineUserId", uidHits],
+      ["phone", phoneHits],
+      ["lineName", !hasUnknownKey && nameKey(r.lineName) ? byLineName.get(nameKey(r.lineName)) ?? [] : []],
+      ["name", !hasUnknownKey && nameKey(r.name) ? byName.get(nameKey(r.name)) ?? [] : []],
     ];
     for (const [by, list] of tries) {
-      if (!list?.length) continue;
-      if (list.length === 1) return { r, lead: list[0] as LeadLite | null, matchedBy: by as string | null, miss: null };
-      ambiguous = true;
+      if (!list.length) continue;
+      if (list.length === 1) return { r, lead: list[0], matchedBy: by, miss: null };
+      return { r, lead: null, matchedBy: null, miss: "ambiguous" };
     }
-    return { r, lead: null, matchedBy: null, miss: (ambiguous ? "ambiguous" : "notfound") as CcOutcome };
+    return { r, lead: null, matchedBy: null, miss: "notfound" };
   });
   // A customer who came back has several rows: the newest one (highest Lead ID number,
   // then lowest in the sheet) is the one that drives the lead. Rows sharing that same
@@ -280,13 +313,13 @@ export function planCcSync(input: {
     else if (!target) outcome = "unmapped";
     else if (target === appliedStatus) outcome = "kept";
     else if (lead.status === target) { outcome = "same"; appliedStatus = target; }
-    else if (PROTECTED.has(lead.status)) outcome = "paid";
+    else if (lowersProtected(lead.status, target)) outcome = "paid";
     else if (changes >= maxChanges) outcome = "deferred";
     else { outcome = "change"; changes++; appliedStatus = target; }
 
     // An older or duplicate row keeps no link, so only one row is ever tied to a lead.
     const leadId = lead && outcome !== "duplicate" && outcome !== "older" ? lead.id : null;
-    const next: LinkLite = {
+    const computed: LinkLite = {
       sheetLeadId: r.sheetLeadId,
       leadId,
       matchedBy: leadId ? m.matchedBy : null,
@@ -294,6 +327,8 @@ export function planCcSync(input: {
       appliedStatus,
       note: outcome === "change" || outcome === "same" || outcome === "kept" ? null : outcome,
     };
+    // Keeping a conflicting link stops the next run from silently re-matching the row.
+    const next = m.conflict && link ? link : computed;
     const dirty = !link || link.leadId !== next.leadId || link.matchedBy !== next.matchedBy ||
       link.sheetStatus !== next.sheetStatus || link.appliedStatus !== next.appliedStatus || link.note !== next.note;
     return { r, lead, matchedBy: m.matchedBy, target, outcome, next, dirty, isNew: !link };

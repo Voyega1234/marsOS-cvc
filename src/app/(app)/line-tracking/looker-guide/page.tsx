@@ -232,7 +232,7 @@ export default function LookerGuidePage() {
             ["leads", "Leads (แอด LINE)"],
             ["qualified", "คุณภาพผ่าน (สะสม)"],
             ["purchases", "ปิดการขาย"],
-            ["revenue", "ยอดขายรวม (Currency THB)"],
+            ["revenue", "ยอดขายรวม (Currency THB) นับตามวันที่ขาย"],
             ["Conversion (คลิก→ซื้อ)", "Conversion (คลิก→ซื้อ)"],
           ]}
         />

@@ -419,22 +419,22 @@ export default async function SetupWizard({
 
         {step === "line" && (
           <div className="space-y-4">
-            <ConnectionCard projectId={project.id} type="LINE" connection={conn(project.connections, "LINE")} />
+            <ConnectionCard projectId={project.id} type="LINE" connection={conn(project.connections, "LINE")} canManage={canManage} />
             <WebhookLogPanel logs={webhookLogs} />
           </div>
         )}
         {step === "sheet" && (
-          <ConnectionCard projectId={project.id} type="GOOGLE_SHEET" connection={conn(project.connections, "GOOGLE_SHEET")} />
+          <ConnectionCard projectId={project.id} type="GOOGLE_SHEET" connection={conn(project.connections, "GOOGLE_SHEET")} canManage={canManage} />
         )}
         {step === "ga4" && (
-          <ConnectionCard projectId={project.id} type="GA4" connection={conn(project.connections, "GA4")} />
+          <ConnectionCard projectId={project.id} type="GA4" connection={conn(project.connections, "GA4")} canManage={canManage} />
         )}
         {/* กลับมา 3 คอลัมน์ตามเดิม — ปัญหา "ข้อความถูกตัด" แก้ที่ตัวการ์ดแล้ว
             (ผลทดสอบขึ้นบรรทัดใหม่เต็มความกว้างแทนการ truncate) ไม่ต้องแลกด้วยคอลัมน์ */}
         {step === "ads" && (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {AD_CONNECTION_TYPES.map((t) => (
-              <ConnectionCard key={t} projectId={project.id} type={t} connection={conn(project.connections, t)} />
+              <ConnectionCard key={t} projectId={project.id} type={t} connection={conn(project.connections, t)} canManage={canManage} />
             ))}
           </div>
         )}
@@ -486,6 +486,7 @@ export default async function SetupWizard({
               includePii: project.lookerIncludePii,
             }}
             freshToken={query.lookerToken}
+            canManage={canManage}
             accountEmail={lookerAccountEmail}
           />
         )}
@@ -549,6 +550,7 @@ type WebhookLogRow = {
 
 const WEBHOOK_STATUS: Record<string, { tone: string; label: string }> = {
   SUCCESS: { tone: "border-emerald-200 bg-emerald-50 text-emerald-700", label: "✅ รับแล้ว" },
+  PROCESSING: { tone: "border-slate-200 bg-slate-50 text-slate-600", label: "⏳ กำลังทำ / ทำไม่จบ" },
   REJECTED: { tone: "border-rose-200 bg-rose-50 text-rose-700", label: "🚫 ปฏิเสธ" },
   FAILED: { tone: "border-amber-200 bg-amber-50 text-amber-700", label: "⚠️ ผิดพลาด" },
 };

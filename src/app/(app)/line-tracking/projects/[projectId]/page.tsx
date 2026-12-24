@@ -29,19 +29,23 @@ import {
 import {
   OVERVIEW_SETTINGS_TYPE,
   bkkMonthKey,
+  capWindowAtNow,
   costPerLead,
   monthLabel,
   parseOverviewSettings,
+  returnOnAdSpend,
   spendForWindow,
 } from "@/lib/line-tracking/overviewMode";
 import { overviewQuery } from "@/lib/line-tracking/overview";
 import {
   CONNECTION_TYPES,
   CONNECTION_LABEL,
+  CONVERSION_EVENT_STATUS_LABEL,
   LEAD_STATUS_LABEL,
+  PAUSE_PROJECT_CONFIRM,
   PROJECT_STATUS_LABEL,
 } from "@/lib/line-tracking/enums";
-import type { LeadStatus, ProjectStatus } from "@/lib/line-tracking/enums";
+import type { ConversionEventStatus, LeadStatus, ProjectStatus } from "@/lib/line-tracking/enums";
 import { platformLabel } from "@/lib/line-tracking/platforms";
 import { fmtDate, fmtMoney } from "@/lib/line-tracking/format";
 import { resolveRange, rangeLabel, createdAtWhere } from "@/lib/line-tracking/date-range";
@@ -51,6 +55,8 @@ import { CompareFilter } from "@/components/line-tracking/CompareFilter";
 import { getLeadMetrics } from "@/lib/line-tracking/services/compareService";
 import { ResizableTable } from "@/components/line-tracking/ResizableTable";
 import { guardProjectPage } from "@/lib/line-tracking/pageGuard";
+import { conversionPercent } from "@/lib/line-tracking/funnelStages";
+import { ConfirmSubmitButton } from "@/components/line-tracking/ConfirmSubmitButton";
 
 export const dynamic = "force-dynamic";
 
@@ -86,9 +92,9 @@ export default async function ProjectOverview({
     await Promise.all([
       prisma.ltProject.findUnique({
         where: { id: projectId },
-        // The saved Chat Insights report is a connection row too (type CHAT_INSIGHTS). It holds
-        // customer chat text, so the Overview never loads it.
-        include: { connections: { where: { type: { not: "CHAT_INSIGHTS" } } } },
+        // Only connectors and the view setting. Other rows share the table, one of them the
+        // saved Chat Insights report with customer chat text.
+        include: { connections: { where: { type: { in: [...CONNECTION_TYPES, OVERVIEW_SETTINGS_TYPE] } } } },
       }),
       getAuthSession(),
       // Always the explicit-window form; an all-time window ({}) has nothing before it to compare.
@@ -114,7 +120,7 @@ export default async function ProjectOverview({
   const channelDonut = channels.map((c) => ({ name: c.channelGroup, value: c.leads }));
   const statusDonut = statusDist.map((s) => ({ name: LEAD_STATUS_LABEL[s.status as LeadStatus], value: s.count }));
   const purchaseStage = funnel.stages[funnel.stages.length - 1];
-  const cvr = funnel.stages[0].count > 0 ? (purchaseStage.count / funnel.stages[0].count) * 100 : 0;
+  const cvr = conversionPercent(purchaseStage.count, funnel.stages[0].count);
   // Use the cumulative funnel count so the KPI matches the funnel bar (not the exact-status count).
   const qualifiedReached = funnel.stages.find((s) => s.key === "qualified")?.count ?? stats.qualifiedLeads;
 
@@ -139,9 +145,11 @@ export default async function ProjectOverview({
   // What the Overview shows: sales (the default) or Lead / LINE / CPA, saved per project by staff.
   const overview = parseOverviewSettings(project.connections.find((c) => c.type === OVERVIEW_SETTINGS_TYPE)?.configJson);
   const leadMode = overview.mode === "LEAD";
-  const spend = spendForWindow(overview.adSpendByMonth, compare.current);
+  const spend = spendForWindow(overview.adSpendByMonth, capWindowAtNow(compare.current));
   const cpa = costPerLead(spend.amount, stats.totalLeads);
-  const comparedSpend = compared && compare.window ? spendForWindow(overview.adSpendByMonth, compare.window) : null;
+  const costPerSale = costPerLead(spend.amount, stats.purchases);
+  const roas = returnOnAdSpend(funnel.revenue, spend.amount);
+  const comparedSpend = compared && compare.window ? spendForWindow(overview.adSpendByMonth, capWindowAtNow(compare.window)) : null;
   const comparedCpa = compared && comparedSpend ? costPerLead(comparedSpend.amount, compared.leads) : null;
   const windowDays = compare.current
     ? Math.max(1, Math.round((compare.current.to.getTime() + 1 - compare.current.from.getTime()) / 86_400_000))
@@ -161,7 +169,10 @@ export default async function ProjectOverview({
     return t.deltaGood === null ? t : { delta: t.delta, deltaGood: (t.delta ?? 0) < 0 };
   })();
   const visitors = funnel.stages[0].count;
-  const leadCvr = visitors > 0 ? (stats.totalLeads / visitors) * 100 : 0;
+  const leadCvr = conversionPercent(stats.totalLeads, visitors);
+  const percentText = (value: number | null) => (value == null ? "—" : `${value.toFixed(2)}%`);
+  const overNote = (part: number) =>
+    visitors > 0 && part > visitors ? "บางคนแอด LINE โดยไม่ผ่านเว็บไซต์ จึงคิด % ไม่ได้" : undefined;
   const spendMonths = Object.entries(overview.adSpendByMonth).sort(([a], [b]) => b.localeCompare(a));
   const SEG = "rounded-lg px-3 py-1.5 text-sm font-medium";
 
@@ -210,13 +221,23 @@ export default async function ProjectOverview({
             <form action={setProjectStatusAction}>
               <input type="hidden" name="projectId" value={project.id} />
               <input type="hidden" name="status" value={project.status === "LIVE" ? "PAUSED" : "LIVE"} />
-              <button
-                className={project.status === "LIVE" ? BTN_PRIMARY : `${BTN_PRIMARY} !bg-green-600 hover:!bg-green-700`}
-                type="submit"
-                title={project.status === "LIVE" ? "หยุดโปรเจกต์ = Looker Studio ดึงข้อมูลโปรเจกต์นี้ไม่ได้ (การเก็บ Lead ยังทำงานตามปกติ)" : "เปิดใช้งาน = Looker Studio ดึงข้อมูลโปรเจกต์นี้ได้"}
-              >
-                {project.status === "LIVE" ? "⏸ Pause" : "▶ Go Live"}
-              </button>
+              {project.status === "LIVE" ? (
+                <ConfirmSubmitButton
+                  className={BTN_PRIMARY}
+                  message={PAUSE_PROJECT_CONFIRM}
+                  title="หยุดชั่วคราว = หยุดเก็บคลิก/ลีดและหยุดส่ง conversion, ลิงก์ยังพาลูกค้าไป LINE ได้ตามปกติ, ข้อมูลช่วงที่หยุดจะไม่ถูกเก็บย้อนหลัง"
+                >
+                  ⏸ Pause
+                </ConfirmSubmitButton>
+              ) : (
+                <button
+                  className={`${BTN_PRIMARY} !bg-green-600 hover:!bg-green-700`}
+                  type="submit"
+                  title="เปิดใช้งาน = Looker Studio ดึงข้อมูลโปรเจกต์นี้ได้"
+                >
+                  ▶ Go Live
+                </button>
+              )}
             </form>
           </div>
         )}
@@ -321,20 +342,34 @@ export default async function ProjectOverview({
           {leadMode ? (
             <>
               <TintTile
-                label="เพื่อน LINE ตอนนี้"
+                label="ยังเป็นเพื่อนตอนนี้ (จากคนที่แอดช่วงนี้)"
                 value={lineLife.friends.toLocaleString()}
                 sub={`เคยทัก ${lineLife.engaged.toLocaleString()} · บล็อก ${lineLife.blocked.toLocaleString()}`}
               />
               <TintTile
                 tint="mint"
-                label="CPA (ต้นทุนต่อ Lead)"
+                label="CPA (ต่อ lead ทุกช่องทาง)"
                 value={cpa != null ? fmtMoney(cpa, project.currency) : "—"}
                 sub={cpa == null ? (spendHint ?? (stats.totalLeads === 0 ? "ยังไม่มี lead ในช่วงนี้" : undefined)) : undefined}
                 {...cpaTileDelta}
               />
+              {spend.amount != null && (
+                <>
+                  <TintTile
+                    label="ต้นทุนต่อการขาย"
+                    value={costPerSale != null ? fmtMoney(costPerSale, project.currency) : "—"}
+                    sub="งบโฆษณา ÷ จำนวนที่ปิดการขาย"
+                  />
+                  <TintTile
+                    label="ROAS"
+                    value={roas != null ? `${roas.toFixed(2)}x` : "—"}
+                    sub="ยอดขาย ÷ งบโฆษณา · ยอดขายนับตามวันที่ขาย"
+                  />
+                </>
+              )}
               <TintTile label="ผู้เข้าเว็บ (unique)" value={visitors.toLocaleString()} />
               <TintTile label="คุณภาพผ่าน (สะสม)" value={qualifiedReached.toLocaleString()} />
-              <TintTile label="Conversion (คลิก→Lead)" value={`${leadCvr.toFixed(2)}%`} />
+              <TintTile label="Conversion (คลิก→Lead)" value={percentText(leadCvr)} sub={overNote(stats.totalLeads)} />
             </>
           ) : (
             <>
@@ -345,20 +380,21 @@ export default async function ProjectOverview({
                 tint="mint"
                 label="ยอดขายรวม"
                 value={fmtMoney(funnel.revenue, project.currency)}
+                sub="นับตามวันที่ขาย รวมการซื้อซ้ำ"
                 {...tileDelta(funnel.revenue, compared?.revenue)}
               >
                 {spark((p) => p.revenue)}
               </TintTile>
               <TintTile label="ผู้เข้าเว็บ (unique)" value={funnel.stages[0].count.toLocaleString()} />
               <TintTile label="คุณภาพผ่าน (สะสม)" value={qualifiedReached.toLocaleString()} />
-              <TintTile label="Conversion (คลิก→ซื้อ)" value={`${cvr.toFixed(2)}%`} />
+              <TintTile label="Conversion (คลิก→ซื้อ)" value={percentText(cvr)} sub={overNote(purchaseStage.count)} />
             </>
           )}
         </div>
         {(daily.points.length >= 2 || compared) && (
           <p className="mt-2 text-xs text-gray-500">
             {[
-              daily.points.length >= 2 ? "เส้นในการ์ด = แนวโน้มรายวัน นับตามวันที่ lead แอดเข้ามา" : null,
+              daily.points.length >= 2 ? "เส้นในการ์ด = แนวโน้มรายวัน นับตามวันที่ lead แอดเข้ามา (ยอดขายนับตามวันที่ขาย)" : null,
               compared ? `▲▼ = ${compareTitle}` : null,
             ]
               .filter(Boolean)
@@ -411,8 +447,8 @@ export default async function ProjectOverview({
           <div className="mt-3"><ChartLegend data={statusDonut} colors={statusColors} decimals={1} /></div>
         </SectionCard>
 
-        <SectionCard title="สถานะ LINE ตอนนี้">
-          <p className="mb-3 text-xs text-gray-500">จำนวน ณ ปัจจุบัน (ไม่ใช่ยอดสะสม) — ต่างจาก funnel ด้านล่างที่นับแบบสะสม</p>
+        <SectionCard title="สถานะ LINE ตอนนี้ของคนที่แอดช่วงนี้">
+          <p className="mb-3 text-xs text-gray-500">สถานะปัจจุบันของคนที่แอด LINE ในช่วงเวลาที่เลือก (ไม่ใช่เพื่อนทั้งหมดของ OA) — แถบ funnel ด้านล่างนับแบบสะสม</p>
           <div className="grid grid-cols-3 gap-2">
             {[
               { n: lineLife.friends, l: "เพื่อนตอนนี้" },
@@ -428,7 +464,8 @@ export default async function ProjectOverview({
           {/* mini funnel bars */}
           <div className="mt-4 space-y-1.5">
             {funnel.stages.map((s, i) => {
-              const top = funnel.stages[0].count || 1;
+              // LINE adds can exceed site visitors, so scale to the largest stage, not the first.
+              const top = Math.max(...funnel.stages.map((x) => x.count), 1);
               const w = Math.max((s.count / top) * 100, s.count > 0 ? 6 : 2);
               return (
                 <div key={s.key} className="flex items-center gap-2 text-xs">
@@ -494,7 +531,7 @@ export default async function ProjectOverview({
                   <tr key={e.id} className="hover:bg-gray-50">
                     <td className={`${TD} font-medium text-gray-900`}>{e.eventName}</td>
                     <td className={TD}>{platformLabel(e.platform)}</td>
-                    <td className={TD}><StatusBadge status={e.status} /></td>
+                    <td className={TD}><StatusBadge status={e.status} label={CONVERSION_EVENT_STATUS_LABEL[e.status as ConversionEventStatus]} /></td>
                     <td className={`${TD} text-gray-500`}>{fmtDate(e.createdAt)}</td>
                   </tr>
                 ))}

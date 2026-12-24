@@ -460,3 +460,19 @@ test("Google Ads: gclid beats gbraid beats wbraid, and only one is present", () 
   assert.equal(c.wbraid, "wbraid-value-1");
   assert.equal("gclid" in c || "gbraid" in c, false);
 });
+
+test("a GA4 event sent late states when it happened; a fresh one does not", () => {
+  const now = new Date("2026-12-24T10:00:00.000Z");
+  const at = (ms: number) => ({ ...ctx(), occurredAt: new Date(now.getTime() - ms) });
+  const stamp = (c: SendContext) => (buildGa4Payload(c, undefined, now) as { timestamp_micros?: number }).timestamp_micros;
+  assert.equal(stamp(at(5_000)), undefined);
+  assert.equal(stamp(at(3_600_000)), (now.getTime() - 3_600_000) * 1000);
+  assert.equal(stamp(ctx()), undefined);
+});
+
+test("Snapchat gets the same event id on every send of one event", () => {
+  const id = (name: string) => buildSnapchatPayload({}, ctx({}, undefined, name)).data[0].event_id;
+  assert.equal(id("PURCHASE"), "lead.lead1.PURCHASE");
+  assert.equal(id("PURCHASE"), id("PURCHASE"));
+  assert.notEqual(id("PURCHASE"), id("CONTACT"));
+});

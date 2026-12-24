@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { isRealMode } from "@/lib/line-tracking/connectors";
 import type { ConnectionType } from "@/lib/line-tracking/enums";
-import { getEffectiveConfig } from "./connectionStore";
+import { getEffectiveConfig, isConnectionReadable } from "./connectionStore";
+import { UNREADABLE_CONNECTION_MESSAGE } from "./connectionSecrets";
 import { testGa4 } from "./ga4Service";
 import { testGoogleAds } from "./googleAdsService";
 import { validateDestination } from "./customWebhookSender";
@@ -37,6 +38,10 @@ export async function testConnection(
   projectId: string,
   type: ConnectionType
 ): Promise<TestResult> {
+  // An unreadable row would test as "nothing filled in": say why and leave the row alone.
+  if (!(await isConnectionReadable(projectId, type))) {
+    return { ok: false, mock: false, message: UNREADABLE_CONNECTION_MESSAGE };
+  }
   const config = await getEffectiveConfig(projectId, type);
   const real = isRealMode(type, config as Record<string, unknown>);
   let result: TestResult;

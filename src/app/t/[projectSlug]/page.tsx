@@ -2,7 +2,9 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getProjectBySlug } from "@/lib/line-tracking/services/projectService";
-import { recordAdClick, extractParams } from "@/lib/line-tracking/services/trackingService";
+import { capCapturedParams, recordAdClick, extractParams } from "@/lib/line-tracking/services/trackingService";
+import { isBotRequest, requestPurpose } from "@/lib/line-tracking/botRequest";
+import { isTrackingPaused } from "@/lib/line-tracking/projectPause";
 
 export const dynamic = "force-dynamic";
 
@@ -25,16 +27,22 @@ export default async function TrackingPage({
   }
 
   const h = await headers();
-  const captured = extractParams(sp);
-  const click = await recordAdClick(project.id, {
-    ...captured,
+  const captured = capCapturedParams({
+    ...extractParams(sp),
     landingUrl: `/t/${project.slug}?${sp.toString()}`,
     referrer: h.get("referer") ?? undefined,
     userAgent: h.get("user-agent") ?? undefined,
     ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? undefined,
   });
+  // A link preview or prefetch still sees the page but is not an ad click. A server page is
+  // not told the request method, so a HEAD is only caught here by its headers.
+  const isBot = isBotRequest({ userAgent: h.get("user-agent"), purpose: requestPurpose(h) });
+  // A paused project records no visit; the buttons still lead to LINE.
+  const click = isBot || isTrackingPaused(project) ? null : await recordAdClick(project.id, captured);
 
-  const continueHref = `/line/start?project=${project.slug}&click_id=${click.clickId}`;
+  const continueHref = click
+    ? `/line/start?project=${project.slug}&click_id=${click.clickId}`
+    : `/line/start?project=${project.slug}`;
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
@@ -67,10 +75,12 @@ export default async function TrackingPage({
           </a>
         )}
 
-        <p className="mt-6 text-[11px] text-gray-300">
-          click_id: {click.clickId}
-          {captured.source ? ` · source: ${captured.source}` : ""}
-        </p>
+        {click && (
+          <p className="mt-6 text-[11px] text-gray-300">
+            click_id: {click.clickId}
+            {captured.source ? ` · source: ${captured.source}` : ""}
+          </p>
+        )}
       </div>
     </main>
   );

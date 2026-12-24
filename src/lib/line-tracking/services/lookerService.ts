@@ -1,14 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { LEAD_STATUS_LABEL, type LeadStatus } from "@/lib/line-tracking/enums";
 import type { LookerProject } from "@/lib/line-tracking/lookerAuth";
-import {
-  PURCHASED,
-  REACHED_CONTACTED,
-  REACHED_QUALIFIED,
-  REACHED_BOOKED,
-  REACHED_QUOTED,
-} from "./projectService";
+import { stagesReached, type StagesReached } from "@/lib/line-tracking/funnelStages";
 import { isAutoPaidProject } from "./autoPaidProjects";
+import { loadProjectFeatures } from "./projectFeatures";
+import { listSales } from "./sales";
 
 /**
  * Data feed for the Looker Studio community connector.
@@ -185,24 +181,32 @@ function emptyRow(date: string, channel: string, withBooked: boolean): LookerSum
  * counts them: a WON lead is also counted in contacted/qualified/quoted. Charting
  * these as a funnel therefore gives monotonically shrinking bars, and summing any one
  * column over a date range gives the same number the dashboard shows for that range.
+ * `revenue` is on the day of the sale; every other column is on the day of the click or lead.
  */
 export async function getLookerSummary(
   project: LookerProject,
   range: LookerRange
 ): Promise<LookerSummaryRow[]> {
   const window = { gte: range.from, lt: range.to };
-  const [clicks, leads] = await Promise.all([
+  const [features, clicks, leads, lost, sales] = await Promise.all([
+    loadProjectFeatures(project.id, project.name),
     prisma.adClick.findMany({
       where: { projectId: project.id, createdAt: window },
       select: { createdAt: true, channelGroup: true, lineClickedAt: true },
     }),
     prisma.lead.findMany({
       where: { projectId: project.id, createdAt: window },
-      select: { createdAt: true, channelGroup: true, status: true, value: true },
+      select: { createdAt: true, channelGroup: true, status: true },
     }),
+    // Earlier stages of LOST leads come from their history (see funnelStages.ts).
+    prisma.lead.findMany({
+      where: { projectId: project.id, createdAt: window, status: "LOST" },
+      select: { createdAt: true, channelGroup: true, statusHistory: { select: { newStatus: true } } },
+    }),
+    listSales(project.id, window),
   ]);
 
-  const withBooked = isAutoPaidProject(project);
+  const withBooked = isAutoPaidProject({ name: project.name, features });
   const fmt = dayKeyFormatter(project.timezone);
   const rows = new Map<string, LookerSummaryRow>();
   const at = (createdAt: Date, channelGroup: string | null) => {
@@ -223,17 +227,29 @@ export async function getLookerSummary(
     if (click.lineClickedAt) row.line_clicks += 1;
   }
 
+  const countStages = (row: LookerSummaryRow, reached: StagesReached) => {
+    if (reached.contacted) row.contacted += 1;
+    if (reached.qualified) row.qualified += 1;
+    if (reached.quoted) row.quoted += 1;
+    if (withBooked && reached.booked) row.booked = (row.booked ?? 0) + 1;
+  };
+
   for (const lead of leads) {
     const row = at(lead.createdAt, lead.channelGroup);
     row.leads += 1;
-    if (REACHED_CONTACTED.includes(lead.status)) row.contacted += 1;
-    if (REACHED_QUALIFIED.includes(lead.status)) row.qualified += 1;
-    if (REACHED_QUOTED.includes(lead.status)) row.quoted += 1;
-    if (withBooked && REACHED_BOOKED.includes(lead.status)) row.booked = (row.booked ?? 0) + 1;
-    if (PURCHASED.includes(lead.status)) {
-      row.purchases += 1;
-      row.revenue += lead.value ?? 0;
-    }
+    // A LOST lead's stages are counted below, once, from its history.
+    if (lead.status === "LOST") continue;
+    const reached = stagesReached(lead.status);
+    countStages(row, reached);
+    if (reached.purchased) row.purchases += 1;
+  }
+
+  // Revenue belongs to the day of the sale, which can be long after the lead came in.
+  for (const sale of sales) at(sale.soldAt, sale.channelGroup).revenue += sale.value;
+
+  for (const lead of lost) {
+    const history = lead.statusHistory.map((h) => h.newStatus);
+    countStages(at(lead.createdAt, lead.channelGroup), stagesReached("LOST", history));
   }
 
   return Array.from(rows.values()).sort(

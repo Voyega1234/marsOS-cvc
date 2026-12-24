@@ -1,6 +1,8 @@
 import { createHash } from "crypto";
 import type { LineAdsConfig } from "@/lib/line-tracking/connectors";
 import type { SendContext, SendResult } from "./senderTypes";
+import { saleSuffix } from "@/lib/line-tracking/saleId";
+import { conversionSeconds, sendSignal } from "./senderRuntime";
 
 // LINE Conversion API v1 (the server-side counterpart of the LINE Tag).
 // Docs: https://conversion-api-docs.linebiz.com/en/
@@ -64,8 +66,8 @@ export function buildLineAdsPayload(config: LineAdsConfig, ctx: SendContext) {
         source_type: "web",
         event_type: "conversion",
         event_name: lineEventName(eventName),
-        deduplication_key: lineDedupKey(lead.id, eventName),
-        event_timestamp: Math.floor(Date.now() / 1000),
+        deduplication_key: lineDedupKey(lead.id, `${eventName}${saleSuffix(lead)}`),
+        event_timestamp: conversionSeconds(ctx),
         test_flag: false,
       },
       user: {
@@ -108,7 +110,7 @@ export async function sendLineAds(
   try {
     const res = await fetch(
       `${LINE_CONVERSION_API}/${encodeURIComponent(config.tagId!)}/events`,
-      { method: "POST", headers, body: JSON.stringify(request) }
+      { method: "POST", signal: sendSignal(), headers, body: JSON.stringify(request) }
     );
     const text = await res.text();
     return {

@@ -25,6 +25,7 @@ const lead = (over: Partial<LeadExportRow> = {}): LeadExportRow => ({
   slipAmount: null,
   salesOwner: null,
   conversionState: "PENDING",
+  purchasedAt: null,
   lineUser: { displayName: "Somchai LINE", friendStatus: "FRIEND", lastMessageAt: null },
   ...over,
 });
@@ -72,9 +73,16 @@ test("the file starts with a BOM and the header row, one line per lead", () => {
   assert.equal(csv.charCodeAt(0), 0xfeff);
   assert.equal(lines.length, 3);
   assert.equal(lines[0].slice(1), LEAD_EXPORT_HEADERS.join(","));
-  assert.equal(lines[1], "2026-11-01T03:04:05.000Z,สมชาย ใจดี,Somchai,0812345678,Paid Search,google,Brand,cctv,NEW,1500,THB,,,PENDING,added");
+  assert.equal(lines[1], "2026-11-01 10:04,สมชาย ใจดี,Somchai,0812345678,Paid Search,google,Brand,cctv,NEW,1500,THB,,,PENDING,added,,");
   // No lead display name: the LINE profile name is used.
-  assert.equal(lines[2], "2026-11-01T03:04:05.000Z,,Somchai LINE,,Paid Search,google,Brand,cctv,NEW,1500,THB,900,Aom,PENDING,added");
+  assert.equal(lines[2], "2026-11-01 10:04,,Somchai LINE,,Paid Search,google,Brand,cctv,NEW,1500,THB,900,Aom,PENDING,added,,");
+});
+
+test("a customer who bought again shows the sale date and the earlier sales", () => {
+  const purchasedAt = new Date("2026-11-20T18:30:00.000Z");
+  const row = leadsCsv([lead({ status: "PAID", purchasedAt, earlierSales: 2500 })]).split("\n")[1];
+  // 18:30 UTC is the next day in Bangkok.
+  assert.ok(row.endsWith(",added,2026-11-21 01:30,2500"), row);
 });
 
 test("no leads gives the header row only", () => {
@@ -85,6 +93,12 @@ test("the file name carries the project slug, the channel when one is picked, an
   const day = new Date("2026-11-18T10:00:00.000Z");
   assert.equal(leadExportFilename("kowa-cctv", null, day), "kowa-cctv-leads-2026-11-18.csv");
   assert.equal(leadExportFilename("kowa-cctv", "Paid Search", day), "kowa-cctv-leads-paid-search-2026-11-18.csv");
+});
+
+test("the file name day and the lead time are Bangkok time", () => {
+  const evening = new Date("2026-11-18T20:00:00.000Z");
+  assert.equal(leadExportFilename("kowa-cctv", null, evening), "kowa-cctv-leads-2026-11-19.csv");
+  assert.ok(leadsCsv([lead({ createdAt: evening })]).split("\n")[1].startsWith("2026-11-19 03:00,"));
 });
 
 test("a Thai project slug still makes a header value the server accepts", () => {

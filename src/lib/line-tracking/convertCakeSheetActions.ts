@@ -5,6 +5,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getAuthSession } from "@/lib/session";
+import { withProjectFeatures } from "@/lib/line-tracking/services/projectFeatures";
 import { processQueue } from "@/lib/line-tracking/services/conversionQueueService";
 import { LEAD_STATUS } from "@/lib/line-tracking/enums";
 import {
@@ -19,7 +20,7 @@ async function requireCc(projectId: string) {
   const session = await getAuthSession();
   if (!session?.user?.id) throw new Error("ไม่มีสิทธิ์ — เฉพาะทีมงาน");
   const project = await prisma.ltProject.findUnique({ where: { id: projectId }, select: { id: true, name: true } });
-  if (!project || !isConvertCakeProject(project)) throw new Error("ใช้ได้เฉพาะโปรเจกต์ Convert Cake");
+  if (!project || !isConvertCakeProject(await withProjectFeatures(project))) throw new Error("ใช้ได้เฉพาะโปรเจกต์ Convert Cake");
   return { project, email: session.user.email ?? "staff" };
 }
 
@@ -89,7 +90,7 @@ export async function previewCcSyncAction(projectId: string): Promise<CcSyncRepo
   }
 }
 
-/** Apply now and turn the 10-minute automatic sync on. */
+/** Apply now and mark the sync enabled (what the scheduled route reads, if anything calls it). */
 export async function applyCcSyncAction(projectId: string): Promise<CcSyncReport | Fail> {
   // Set only after the auth check: a caller without access must not be able to write
   // an error line onto a project's sync status.

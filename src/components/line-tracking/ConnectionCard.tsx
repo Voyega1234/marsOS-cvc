@@ -1,4 +1,4 @@
-import { CONNECTOR_META, maskSecret, serviceAccountEmail } from "@/lib/line-tracking/connectors";
+import { CONNECTOR_META, serviceAccountEmail } from "@/lib/line-tracking/connectors";
 import { CONNECTOR_GUIDE } from "@/lib/line-tracking/connector-guide";
 import { parseJson } from "@/lib/line-tracking/json";
 import { StatusBadge, MockBadge } from "@/components/line-tracking/ui";
@@ -8,6 +8,7 @@ import { CopyButton } from "@/components/line-tracking/CopyButton";
 import { CollapsibleCard } from "@/components/line-tracking/CollapsibleCard";
 import { getTrackingBaseUrl } from "@/lib/line-tracking/services/trackingService";
 import type { ConnectionType } from "@/lib/line-tracking/enums";
+import { UNREADABLE_CONNECTION_MESSAGE, readConnectionConfig } from "@/lib/line-tracking/services/connectionSecrets";
 import type { ProjectConnection } from "@prisma/client";
 import { fmtDate } from "@/lib/line-tracking/format";
 
@@ -36,13 +37,16 @@ export async function ConnectionCard({
   projectId,
   type,
   connection,
+  canManage,
 }: {
   projectId: string;
   type: ConnectionType;
   connection?: ProjectConnection;
+  canManage: boolean;
 }) {
   const meta = CONNECTOR_META[type];
-  const config = parseJson<Record<string, string>>(connection?.configJson, {});
+  const stored = readConnectionConfig(connection?.configJson, `${projectId}/${type}`);
+  const config = parseJson<Record<string, string>>(stored.ok ? stored.json : "{}", {});
   const real = isRealMode(type, config);
   const status = connection?.status ?? "NOT_CONNECTED";
 
@@ -115,7 +119,7 @@ export async function ConnectionCard({
               (เช่น Apps Script ที่ลูกค้าเขียนเอง) LINE ยิงไปที่เขาเหมือนเดิม แล้วเขายิงสำเนาต่อมาหาเรา
               ตัวกลางแบบนี้มักส่ง x-line-signature ต่อไม่ได้ ลายเซ็นจึงใช้ยืนยันไม่ได้ — relayToken
               คือความลับที่ระบบเราออกให้แทน ต่อท้าย URL เป็น ?k=<token> */}
-          {config.relayToken && lineWebhookUrl && (
+          {canManage && config.relayToken && lineWebhookUrl && (
             <div className="mt-2 border-t border-brand-blue/20 pt-2">
               <div className="font-semibold">📨 โหมดตัวกลาง — ให้ระบบเดิมของลูกค้ายิงสำเนามาที่:</div>
               <div className="mt-1 flex items-center gap-2">
@@ -181,67 +185,117 @@ export async function ConnectionCard({
         </div>
       )}
 
-      <form action={saveConnectionAction} className="mt-3 space-y-3">
-        <input type="hidden" name="projectId" value={projectId} />
-        <input type="hidden" name="type" value={type} />
-        {meta.fields.map((f) => {
-          const current = config[f.key];
-          if (f.options) {
-            return (
-              <div key={f.key}>
-                <label className="mb-1 block text-sm font-medium text-gray-600">
-                  {f.label} {f.optional && <span className="text-slate-300">(optional)</span>}
-                </label>
-                <select name={f.key} className="field-input" defaultValue={current || f.options[0].value}>
-                  {f.options.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-              </div>
-            );
-          }
-          if (f.textarea) {
-            return (
-              <div key={f.key}>
-                <label className="mb-1 block text-sm font-medium text-gray-600">
-                  {f.label} {f.optional && <span className="text-slate-300">(optional)</span>}
-                </label>
-                <textarea
-                  name={f.key}
-                  rows={3}
-                  className="field-input font-mono text-xs"
-                  {...secretFieldGuards(f.secret)}
-                  placeholder={
-                    f.secret && current
-                        ? "•••••• (บันทึกไว้แล้ว — เว้นว่างถ้าไม่เปลี่ยน)"
-                        : f.placeholder
-                  }
-                />
-              </div>
-            );
-          }
-          return (
-            <div key={f.key}>
-              <label className="mb-1 block text-sm font-medium text-gray-600">
-                {f.label} {f.optional && <span className="text-slate-300">(optional)</span>}
-              </label>
-              <input
-                name={f.key}
-                type={f.secret ? "password" : "text"}
-                className="field-input"
-                defaultValue={f.secret ? "" : current ?? ""}
-                {...secretFieldGuards(f.secret)}
-                placeholder={
-                    f.secret && current
-                      ? `${maskSecret(current)} — เว้นว่างถ้าไม่เปลี่ยน`
-                      : f.placeholder
-                }
-              />
-            </div>
-          );
-        })}
+      {!stored.ok && (
+        <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-600">{UNREADABLE_CONNECTION_MESSAGE}</p>
+      )}
 
-        <div className="flex items-center justify-between pt-1">
+      {canManage ? (
+        <>
+          <form action={saveConnectionAction} className="mt-3 space-y-3">
+            <input type="hidden" name="projectId" value={projectId} />
+            <input type="hidden" name="type" value={type} />
+            {!stored.ok && (
+              <label className="flex items-start gap-2 text-xs text-gray-600">
+                <input type="checkbox" name="replaceUnreadable" required className="mt-0.5" />
+                <span>ทิ้งค่าเดิมที่อ่านไม่ได้ แล้วใช้ค่าที่กรอกด้านล่างแทน (ต้องกรอกให้ครบทุกช่อง)</span>
+              </label>
+            )}
+            {meta.fields.map((f) => {
+              const current = config[f.key];
+              if (f.options) {
+                return (
+                  <div key={f.key}>
+                    <label className="mb-1 block text-sm font-medium text-gray-600">
+                      {f.label} {f.optional && <span className="text-slate-300">(optional)</span>}
+                    </label>
+                    <select name={f.key} className="field-input" defaultValue={current || f.options[0].value}>
+                      {f.options.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              }
+              if (f.textarea) {
+                return (
+                  <div key={f.key}>
+                    <label className="mb-1 block text-sm font-medium text-gray-600">
+                      {f.label} {f.optional && <span className="text-slate-300">(optional)</span>}
+                    </label>
+                    <textarea
+                      name={f.key}
+                      rows={3}
+                      className="field-input font-mono text-xs"
+                      {...secretFieldGuards(f.secret)}
+                      placeholder={
+                        f.secret && current
+                            ? "•••••• (บันทึกไว้แล้ว — เว้นว่างถ้าไม่เปลี่ยน)"
+                            : f.placeholder
+                      }
+                    />
+                  </div>
+                );
+              }
+              return (
+                <div key={f.key}>
+                  <label className="mb-1 block text-sm font-medium text-gray-600">
+                    {f.label} {f.optional && <span className="text-slate-300">(optional)</span>}
+                  </label>
+                  <input
+                    name={f.key}
+                    type={f.secret ? "password" : "text"}
+                    className="field-input"
+                    defaultValue={f.secret ? "" : current ?? ""}
+                    {...secretFieldGuards(f.secret)}
+                    placeholder={
+                        f.secret && current
+                          ? "•••••• (บันทึกไว้แล้ว — เว้นว่างถ้าไม่เปลี่ยน)"
+                          : f.placeholder
+                    }
+                  />
+                </div>
+              );
+            })}
+
+            <div className="flex items-center justify-between pt-1">
+              <div className="text-xs text-slate-400">
+                {connection?.lastTestAt ? (
+                  <>
+                    Last test:{" "}
+                    <StatusBadge status={connection.lastTestStatus ?? "FAIL"} />{" "}
+                    <span>{fmtDate(connection.lastTestAt)}</span>
+                  </>
+                ) : (
+                  "ยังไม่เคยทดสอบการเชื่อมต่อ"
+                )}
+              </div>
+              <div className="flex gap-2">
+                <button type="submit" className="btn-primary text-sm">Save</button>
+              </div>
+            </div>
+          </form>
+
+          {/* ข้อความผลทดสอบเคยอยู่ข้างปุ่มพร้อม truncate — ตัดทิ้งตั้งแต่กลางประโยค
+              ทั้งที่มันคือคำอธิบายว่าต้องแก้อะไร ย้ายลงบรรทัดใหม่เต็มความกว้างและปล่อยให้ขึ้นบรรทัดเอง
+              สีแดงเก็บไว้ให้ ERROR จริง ส่วน "ยังยืนยันไม่ได้" (warnOnly → NOT_CONNECTED) ใช้สีเหลือง */}
+          <form action={testConnectionAction} className="mt-2 space-y-2">
+            <input type="hidden" name="projectId" value={projectId} />
+            <input type="hidden" name="type" value={type} />
+            <button type="submit" className="btn-secondary text-sm">Test Connection</button>
+            {connection?.lastError && (
+              <p
+                className={`rounded-lg px-3 py-2 text-xs leading-relaxed ${
+                  status === "ERROR" ? "bg-rose-50 text-rose-600" : "bg-amber-50 text-amber-700"
+                }`}
+              >
+                {connection.lastError}
+              </p>
+            )}
+          </form>
+        </>
+      ) : (
+        <div className="mt-3 space-y-2">
+          <p className="text-sm text-slate-500">เฉพาะผู้ดูแลระบบ (ADMIN) แก้การเชื่อมต่อได้</p>
           <div className="text-xs text-slate-400">
             {connection?.lastTestAt ? (
               <>
@@ -253,19 +307,6 @@ export async function ConnectionCard({
               "ยังไม่เคยทดสอบการเชื่อมต่อ"
             )}
           </div>
-          <div className="flex gap-2">
-            <button type="submit" className="btn-primary text-sm">Save</button>
-          </div>
-        </div>
-      </form>
-
-      {/* ข้อความผลทดสอบเคยอยู่ข้างปุ่มพร้อม truncate — ตัดทิ้งตั้งแต่กลางประโยค
-          ทั้งที่มันคือคำอธิบายว่าต้องแก้อะไร ย้ายลงบรรทัดใหม่เต็มความกว้างและปล่อยให้ขึ้นบรรทัดเอง
-          สีแดงเก็บไว้ให้ ERROR จริง ส่วน "ยังยืนยันไม่ได้" (warnOnly → NOT_CONNECTED) ใช้สีเหลือง */}
-      <form action={testConnectionAction} className="mt-2 space-y-2">
-        <input type="hidden" name="projectId" value={projectId} />
-        <input type="hidden" name="type" value={type} />
-        <button type="submit" className="btn-secondary text-sm">Test Connection</button>
         {connection?.lastError && (
           <p
             className={`rounded-lg px-3 py-2 text-xs leading-relaxed ${
@@ -275,7 +316,8 @@ export async function ConnectionCard({
             {connection.lastError}
           </p>
         )}
-      </form>
+        </div>
+      )}
     </CollapsibleCard>
   );
 }

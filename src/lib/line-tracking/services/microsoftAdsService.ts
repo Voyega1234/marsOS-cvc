@@ -1,6 +1,8 @@
 import { createHash } from "crypto";
 import type { MicrosoftAdsConfig } from "@/lib/line-tracking/connectors";
 import type { SendContext, SendResult } from "./senderTypes";
+import { saleSuffix } from "@/lib/line-tracking/saleId";
+import { conversionSeconds, sendSignal } from "./senderRuntime";
 
 // Microsoft Advertising Conversions API (CAPI).
 // Docs: https://learn.microsoft.com/en-us/advertising/guides/uet-conversion-api-integration
@@ -36,9 +38,9 @@ export function buildMicrosoftPayload(config: MicrosoftAdsConfig, ctx: SendConte
         eventType: "custom",
         // Shared with any UET JavaScript event for the same conversion so
         // Microsoft can de-duplicate instead of counting it twice.
-        eventId: `lead.${lead.id}.${eventName}`.slice(0, 256),
+        eventId: `lead.${lead.id}.${eventName}${saleSuffix(lead)}`.slice(0, 256),
         eventName: config.conversionName || eventName,
-        eventTime: Math.floor(Date.now() / 1000),
+        eventTime: conversionSeconds(ctx),
         userData: {
           msclkid,
           externalId: lineUserId
@@ -106,6 +108,7 @@ export async function sendMicrosoft(
   try {
     const res = await fetch(`${MICROSOFT_CAPI}/${encodeURIComponent(config.tagId!)}/events`, {
       method: "POST",
+      signal: sendSignal(),
       headers: {
         authorization: `Bearer ${config.apiToken}`,
         "content-type": "application/json",

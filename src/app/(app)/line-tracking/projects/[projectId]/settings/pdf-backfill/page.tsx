@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthSession } from "@/lib/session";
 import { isLineTrackingAdmin } from "@/lib/line-tracking/access";
 import { appliedPdfMessageIds, isAutoPaidProject, listLoggedPdfs } from "@/lib/line-tracking/services/salesDocumentService";
+import { withProjectFeatures } from "@/lib/line-tracking/services/projectFeatures";
 import PdfBackfillManager, { type BackfillRow } from "@/components/line-tracking/PdfBackfillManager";
 
 export const dynamic = "force-dynamic";
@@ -67,7 +68,7 @@ export default async function PdfBackfillPage({ params }: { params: Promise<{ pr
         </>}
       />
 
-      <PdfBackfillManager projectId={project.id} autoPaid={isAutoPaidProject(project)} rows={rows} />
+      <PdfBackfillManager projectId={project.id} autoPaid={isAutoPaidProject(await withProjectFeatures(project))} rows={rows} />
     </div>
   );
 }

@@ -3,7 +3,8 @@
 // it flows through rules, queue, UI and seed automatically — no schema change.
 
 import type { ConnectionType, LeadStatus } from "./enums";
-import type { SendContext, SendResult } from "./services/senderTypes";
+import { parseJson } from "./json";
+import type { ClickSignals, SendContext, SendResult } from "./services/senderTypes";
 import { sendGa4 } from "./services/ga4Service";
 import { sendGoogleAds } from "./services/googleAdsService";
 import { sendMeta } from "./services/metaAdsService";
@@ -38,6 +39,9 @@ export interface PlatformDef {
   /** Event name sent when a user BLOCKS the LINE OA (unfollow) — lets you measure
    *  which campaign/channel drives blocks. Omit for platforms where it doesn't apply. */
   blockEvent?: string;
+  /** For a platform that accepts only events carrying its own click id: does this lead have
+   *  one? Omit for platforms that can match a customer in other ways. */
+  canMatch?: (lead: SendContext["lead"], click?: ClickSignals) => boolean;
 }
 
 // ยิงทุกสถานะของ funnel ตั้งแต่ "แอด/ทัก" (NEW) ยาวไปจนปิดการขาย — ของเดิมเปิดให้
@@ -120,6 +124,7 @@ export const PLATFORMS: PlatformDef[] = [
     connectionType: "X_ADS",
     realImplemented: true,
     send: s(sendX as AnySend),
+    canMatch: (lead) => !!lead.twclid,
     events: { NEW: "Lead", CONTACTED: "Contact", QUALIFIED: "QualifiedLead", QUOTED: "Quote", BOOKED: "Booked", WON: "DealWon", PAID: "Purchase" },
     blockEvent: "line_block",
     defaultOn: ADS_DEFAULT_ON,
@@ -140,6 +145,7 @@ export const PLATFORMS: PlatformDef[] = [
     connectionType: "GOOGLE_ADS",
     realImplemented: true,
     send: s(sendGoogleAds as AnySend),
+    canMatch: (lead, click) => !!(lead.gclid || click?.gbraid || click?.wbraid),
     // Offline conversion import keys off the conversionAction resource, so the
     // event name here is only a human label carried alongside the upload.
     events: { NEW: "line_lead", CONTACTED: "line_contact", QUALIFIED: "qualified_lead", QUOTED: "quote_sent", BOOKED: "line_booked", WON: "deal_won", PAID: "purchase" },
@@ -236,7 +242,7 @@ export const PLATFORM_DATA_SENT: Record<PlatformId, string[]> = {
   microsoft: ["msclkid", "conversion value + currency", "conversion time"],
   x: ["twclid", "external_id (เข้ารหัส SHA-256)", "value + currency", "conversion id"],
   snapchat: ["sc_click_id (scclid)", "sc_cookie1 (cookie _scid ของเว็บ)", "client_user_agent + event_source_url (หน้าเว็บที่เข้ามา)", "external_id (เข้ารหัส SHA-256)", "value + currency", "order_id"],
-  google_ads: ["conversion action (ชื่อ event ที่ตั้งไว้ใน Google Ads — event ที่ส่งเป็นแค่ป้ายกำกับ)", "gclid (หรือ gbraid / wbraid) จากลิงก์โฆษณา", "value + currency", "order_id", "เวลาที่เกิด conversion"],
+  google_ads: ["conversion action (ของสถานะนั้น ถ้าใส่ ID ไว้ ไม่งั้นใช้ตัวในการ์ดเชื่อมต่อ — ชื่อ event เป็นแค่ป้ายกำกับ)", "gclid (หรือ gbraid / wbraid) จากลิงก์โฆษณา", "value + currency", "order_id", "เวลาที่เกิด conversion"],
   custom: ["event + sent_at", "project (id, name)", "lead (id, status, LINE id, click id, source/campaign/keyword)", "click ids + cookie ของเว็บ (gclid, fbclid, ttclid, msclkid, twclid, scclid, fbp, fbc, ttp, scid, GA client/session id)", "landing url, referrer, user agent, เวลาคลิก", "value + currency", "order_id"],
 };
 
@@ -245,8 +251,26 @@ export const PLATFORM_DATA_SENT: Record<PlatformId, string[]> = {
 export interface PlatformRule {
   enabled: boolean;
   eventName: string;
+  /** Google Ads only: the conversion action of this status. Empty means the one in the connection. */
+  conversionActionId?: string;
 }
 export type PlatformsConfig = Record<string, PlatformRule>;
+
+/** Digits of a Google Ads conversion action id, or null when the text holds something else. */
+export function parseGoogleActionId(raw: unknown): string | null {
+  const id = String(raw ?? "").trim();
+  return /^\d{1,20}$/.test(id) ? id : null;
+}
+
+/** A rule for another project: ids that belong to the source's ad account are left out. */
+export function withoutAccountIds(platformsJson: string): string {
+  const platforms = parseJson<PlatformsConfig>(platformsJson, {});
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.entries(platforms).map(([id, { enabled, eventName }]) => [id, { enabled, eventName }])
+    )
+  );
+}
 
 /**
  * Master on/off default per status (whole rule).

@@ -6,6 +6,7 @@
 import { prisma } from "@/lib/prisma";
 import { getAuthSession } from "@/lib/session";
 import { isLineTrackingAdmin } from "@/lib/line-tracking/access";
+import { withProjectFeatures } from "@/lib/line-tracking/services/projectFeatures";
 import { processQueue } from "@/lib/line-tracking/services/conversionQueueService";
 import {
   applySalesDocument,
@@ -36,7 +37,7 @@ async function loadContext(projectId: string, messageId: string) {
   if (!project) throw new Error("ไม่พบโปรเจกต์");
   const pdf = (await listLoggedPdfs(project.id)).find((p) => p.messageId === messageId);
   if (!pdf) throw new Error("ไม่พบไฟล์นี้ใน webhook log ของโปรเจกต์");
-  return { project, pdf };
+  return { project: await withProjectFeatures(project), pdf };
 }
 
 export async function backfillReadPdf(projectId: string, messageId: string): Promise<BackfillReadResult> {

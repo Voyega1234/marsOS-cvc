@@ -5,7 +5,9 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getAuthSession } from "@/lib/session";
+import { recordLeadChanges } from "@/lib/line-tracking/leadChangeLog";
 import { changeLeadStatus } from "@/lib/line-tracking/services/leadService";
+import { withProjectFeatures } from "@/lib/line-tracking/services/projectFeatures";
 import { processQueue } from "@/lib/line-tracking/services/conversionQueueService";
 import {
   IMPORT_LABEL, IMPORT_TARGET, MAX_IMPORT_BYTES, importApplies, isStatusImportProject, previewStatusImport,
@@ -19,7 +21,7 @@ async function requireImportProject(projectId: string) {
   const session = await getAuthSession();
   if (!session?.user?.id) throw new Error("ไม่มีสิทธิ์ — เฉพาะทีมงาน");
   const project = await prisma.ltProject.findUnique({ where: { id: projectId }, select: { id: true, name: true } });
-  if (!project || !isStatusImportProject(project)) throw new Error("โปรเจกต์นี้ไม่ได้เปิดใช้การนำเข้าสถานะ");
+  if (!project || !isStatusImportProject(await withProjectFeatures(project))) throw new Error("โปรเจกต์นี้ไม่ได้เปิดใช้การนำเข้าสถานะ");
   return { project, email: session.user.email ?? "staff" };
 }
 
@@ -27,18 +29,21 @@ const asKind = (v: unknown): ImportKind | null => (v === "survey" || v === "inst
 
 export async function previewStatusImportAction(
   formData: FormData,
-): Promise<{ ok: true; fileName: string; rows: ImportRow[] } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; fileName: string; rows: ImportRow[]; totalRows: number; truncated: boolean }
+  | { ok: false; error: string }
+> {
   try {
     const { project } = await requireImportProject(String(formData.get("projectId") ?? ""));
     const file = formData.get("file");
     if (!(file instanceof File) || file.size === 0) return { ok: false, error: "กรุณาเลือกไฟล์" };
     if (file.size > MAX_IMPORT_BYTES) return { ok: false, error: "ไฟล์ใหญ่เกิน 5MB" };
-    const rows = await previewStatusImport(
+    const preview = await previewStatusImport(
       project.id,
       { buf: Buffer.from(await file.arrayBuffer()), name: file.name },
       asKind(formData.get("defaultKind")),
     );
-    return { ok: true, fileName: file.name, rows };
+    return { ok: true, fileName: file.name, ...preview };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -54,6 +59,7 @@ export async function applyStatusImportAction(
     value?: number | null;
     fillName?: string | null;
     fillPhone?: string | null;
+    matchedBy?: string | null;
     survey?: string | null;
   }[],
 ): Promise<{ ok: true; changed: number; updated: number; skipped: number } | { ok: false; error: string }> {
@@ -86,7 +92,9 @@ export async function applyStatusImportAction(
       const value = Number(it.value);
       const atStage = moveStatus || lead.status === IMPORT_TARGET[kind];
       if (name && name !== lead.fullName) data.fullName = name;
-      if (phone.length >= 9 && phone !== lead.phone) data.phone = phone;
+      // Only a LINE id or phone match may replace a number the lead already has.
+      const strongMatch = it.matchedBy === "lineUserId" || it.matchedBy === "phone";
+      if (phone.length >= 9 && phone !== lead.phone && (strongMatch || !lead.phone)) data.phone = phone;
       if (atStage && Number.isFinite(value) && value >= 100 && value < 1e8 && value !== lead.value && lead.slipAmount == null && lead.currency === "THB") {
         data.value = value;
       }
@@ -105,10 +113,15 @@ export async function applyStatusImportAction(
       const surveyNote = survey ? ` · ${SURVEY_MARK} ${survey}` : "";
       const where = `จากไฟล์ ${safeName} แถว ${Number(it.row) || "?"}`;
       if (moveStatus) {
-        await changeLeadStatus(lead.id, IMPORT_TARGET[kind], {
+        const after = await changeLeadStatus(lead.id, IMPORT_TARGET[kind], {
           changedBy,
           note: `📥 ${IMPORT_LABEL[kind]} — ${where}${changes ? ` · ${changes}` : ""}${surveyNote}`,
         });
+        if (after.status !== lead.status) {
+          await recordLeadChanges(project.id, lead.id, { type: "staff", name: email }, [
+            { field: "status", oldValue: lead.status, newValue: after.status },
+          ]);
+        }
         changed++;
       } else {
         await prisma.leadStatusHistory.create({

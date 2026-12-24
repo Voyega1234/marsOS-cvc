@@ -8,7 +8,7 @@ export const maxDuration = 300;
 /**
  * Process the conversion queue. Optional ?projectId=... to scope to one project.
  * Intended to be triggered by a cron/scheduler; protect with CRON_SECRET in prod.
- * Retries failed events up to MAX_RETRY (handled inside processQueue).
+ * Failed events are sent again after a wait, up to MAX_RETRY attempts (see conversionRetry).
  */
 export async function POST(req: NextRequest) {
   const auth = checkCronAuth(req);

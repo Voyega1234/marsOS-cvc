@@ -3,6 +3,7 @@ import { parseJson } from "@/lib/line-tracking/json";
 import { CONNECTOR_META } from "@/lib/line-tracking/connectors";
 import { CONNECTION_TYPES, CONNECTION_LABEL } from "@/lib/line-tracking/enums";
 import type { ConnectionType } from "@/lib/line-tracking/enums";
+import { openConnectionConfig } from "./connectionSecrets";
 
 // Which per-lead click id each ad platform needs to attribute a conversion.
 const CLICK_ID_FIELD: Partial<Record<ConnectionType, keyof PrismaLeadClickIds>> = {
@@ -45,11 +46,11 @@ export async function getProjectReadiness(projectId: string): Promise<ConnectorR
       where: { projectId, createdAt: { gte: since } },
       select: { gclid: true, msclkid: true, fbclid: true, ttclid: true, twclid: true, scclid: true },
     }),
-    prisma.projectConnection.findMany({ where: { projectId } }),
+    prisma.projectConnection.findMany({ where: { projectId, type: { in: [...CONNECTION_TYPES] } } }),
   ]);
   const recentLeads = recent.length;
   const configByType = new Map<string, Record<string, unknown>>(
-    connections.map((c) => [c.type, parseJson<Record<string, unknown>>(c.configJson, {})])
+    connections.map((c) => [c.type, parseJson<Record<string, unknown>>(openConnectionConfig(c.configJson, `${projectId}/${c.type}`), {})])
   );
 
   const out: ConnectorReadiness[] = [];

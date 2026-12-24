@@ -44,6 +44,8 @@ export async function getGoogleAccessToken(
 
   const res = await fetch(tokenUri, {
     method: "POST",
+    // A hung Google call must not hold the request (or a lock) open.
+    signal: AbortSignal.timeout(15_000),
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",

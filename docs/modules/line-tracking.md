@@ -15,7 +15,7 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 182 ไฟล์ (unit test 25 ไฟล์)
+รวม 223 ไฟล์ (unit test 46 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
@@ -25,14 +25,14 @@
 | `src/app/api/line-tracking` | 3 |
 | `src/app/api/track` | 1 |
 | `src/app/api/webhooks/line` | 1 |
-| `src/app/embed.js` | 1 |
+| `src/app/embed.js` | 2 |
 | `src/app/go` | 1 |
 | `src/app/liff` | 1 |
 | `src/app/line` | 3 |
 | `src/app/s` | 1 |
 | `src/app/t` | 1 |
-| `src/components/line-tracking` | 38 |
-| `src/lib/line-tracking` | 103 |
+| `src/components/line-tracking` | 39 |
+| `src/lib/line-tracking` | 142 |
 
 ไฟล์ที่ไม่มีกฎใน registry และถูกจัดเข้ามาอัตโนมัติ เพราะมีแต่ module นี้ที่เรียกใช้:
 
@@ -108,7 +108,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (18)
 
 ### Environment variable
 
-อ่านในไฟล์ของ module นี้: `CRON_SECRET`, `DATABASE_URL`, `GOOGLE_ADS_API_VERSION`, `GOOGLE_SHEETS_CLIENT_EMAIL`, `GOOGLE_SHEETS_PRIVATE_KEY`, `LOOKER_CONNECTOR_DEPLOYMENT_ID`, `LOOKER_TEMPLATE_REPORT_ID`, `NEXT_PUBLIC_APP_URL`, `NODE_ENV`, `OCR_SPACE_API_KEY`, `OPENROUTER_API_KEY`, `TRACKING_BASE_URL`, `VERCEL_PROJECT_PRODUCTION_URL`, `VERCEL_URL`, `X_ADS_API_VERSION`
+อ่านในไฟล์ของ module นี้: `CRON_SECRET`, `DATABASE_URL`, `GOOGLE_ADS_API_VERSION`, `GOOGLE_SHEETS_CLIENT_EMAIL`, `GOOGLE_SHEETS_PRIVATE_KEY`, `LOOKER_CONNECTOR_DEPLOYMENT_ID`, `LOOKER_TEMPLATE_REPORT_ID`, `NEXT_PUBLIC_APP_URL`, `NODE_ENV`, `OCR_SPACE_API_KEY`, `OPENROUTER_API_KEY`, `TRACKING_BASE_URL`, `VERCEL_PROJECT_PRODUCTION_URL`, `VERCEL_URL`, `WP_ENCRYPTION_KEY`, `X_ADS_API_VERSION`
 
 อ่านในโค้ดส่วนอื่นที่ module นี้เรียกต่อ: `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, `OPENROUTER_MAX_CONCURRENCY`, `OPENROUTER_MIN_INTERVAL_MS`, `OPENROUTER_MODEL_DEFAULT`, `OPENROUTER_MODEL_KEYWORD`, `OPENROUTER_MODEL_TRANSLATE`, `OPENROUTER_MODEL_WRITER`, `VERCEL`, `VERCEL_ENV`
 
@@ -145,9 +145,10 @@ Prisma model ที่โค้ดของ module นี้เรียก (18)
 </details>
 
 <details>
-<summary>Core: ฐานข้อมูล (`core-data`) — import 1 ไฟล์</summary>
+<summary>Core: ฐานข้อมูล (`core-data`) — import 2 ไฟล์</summary>
 
-- `src/lib/prisma.ts` (ใช้ใน 53 ไฟล์)
+- `src/lib/crypto.ts` (ใช้ใน 1 ไฟล์)
+- `src/lib/prisma.ts` (ใช้ใน 60 ไฟล์)
 
 </details>
 
@@ -161,14 +162,14 @@ Prisma model ที่โค้ดของ module นี้เรียก (18)
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 30 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 31 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
 | [Activity Logs](activity-logs.md) | 1 |
 | [Core: AI](core-ai.md) | 3 |
 | [Core: Login และสิทธิ์](core-auth.md) | 7 |
-| [Core: ฐานข้อมูล](core-data.md) | 1 |
+| [Core: ฐานข้อมูล](core-data.md) | 2 |
 | [Core: โครงหน้าและ UI](core-shell.md) | 18 |
 
 ## ใครพึ่ง module นี้
@@ -207,7 +208,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (18)
 
 ## ทดสอบ
 
-unit test 25 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
+unit test 46 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```bash
 npx tsx --test $(node scripts/modules/build.mjs --tests line-tracking)

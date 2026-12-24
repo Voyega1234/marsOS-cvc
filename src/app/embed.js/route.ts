@@ -11,6 +11,9 @@
 // The snippet is a template literal: write no backtick and no dollar-brace inside it, and
 // double every backslash.
 
+import { prisma } from "@/lib/prisma";
+import { isTrackingPaused } from "@/lib/line-tracking/projectPause";
+
 const SNIPPET = `(function(){
   // Locate OUR script tag. document.currentScript is null when a tag manager injects
   // the snippet — GTM Custom HTML appends the <script> asynchronously — and the old
@@ -44,7 +47,10 @@ const SNIPPET = `(function(){
 
   function qp(name){
     var m = new RegExp('[?&]'+name+'=([^&#]*)').exec(location.search);
-    return m ? decodeURIComponent(m[1].replace(/\\+/g,' ')) : '';
+    if (!m) return '';
+    // A stray % (for example "?utm_campaign=50%off") makes decodeURIComponent throw,
+    // which would stop the whole script. Keep the text as it is written instead.
+    try { return decodeURIComponent(m[1].replace(/\\+/g,' ')); } catch(e){ return m[1]; }
   }
   function gaClientId(){
     var m = document.cookie.match(/_ga=GA\\d\\.\\d\\.(\\d+\\.\\d+)/);
@@ -96,12 +102,16 @@ const SNIPPET = `(function(){
   function isLineLink(h){ return /lin\\.ee|line\\.me|liff\\.line|line:\\/\\/|lineutm\\.com/i.test(h || ''); }
   function wire(clickId){
     // Remember the click; DO NOT change the LINE button — keep native 1-tap add.
-    try { localStorage.setItem(LS, clickId); } catch(e){}
-    window.LINEHubClickId = clickId;
+    // clickId is empty when the tracking call gave none: the buttons still have to work.
+    if (clickId){
+      try { localStorage.setItem(LS, clickId); } catch(e){}
+      window.LINEHubClickId = clickId;
+    }
 
     // Record when a visitor actually CLICKS an Add-LINE button (intent), from ANY
     // channel — ads, organic, direct. Fire-and-forget; the button still works.
     function trackLineClick(){
+      if (!clickId) return;
       try {
         // Pass via query string so sendBeacon works cross-origin (a JSON body
         // would need a CORS preflight that beacons can't do → silently dropped).
@@ -134,13 +144,23 @@ const SNIPPET = `(function(){
     // /line/start (no LINE Login screen — customer notices nothing).
     var els = document.querySelectorAll('[data-line-add]');
     if (els.length){
-      var url = hub + '/line/start?project=' + encodeURIComponent(project) + '&click_id=' + encodeURIComponent(clickId);
+      var url = hub + '/line/start?project=' + encodeURIComponent(project) +
+        (clickId ? '&click_id=' + encodeURIComponent(clickId) : '');
       for (var i=0;i<els.length;i++){
         var el = els[i];
-        if (el.tagName === 'A'){ el.setAttribute('href', url); }
+        if (el.tagName !== 'A') continue;
+        // Without a click id there is nothing to carry, so a button that already goes to
+        // LINE is left alone: it keeps working even when the hub cannot be reached.
+        if (!clickId && isLineLink(el.getAttribute('href'))) continue;
+        el.setAttribute('href', url);
       }
     }
   }
+
+  // The server switches this on for a paused project: nothing is sent or stored, links to
+  // LINE stay as they are, and other [data-line-add] buttons still lead to LINE.
+  var paused = false;
+  if (paused){ wire(''); return; }
 
   var existing = null; try { existing = localStorage.getItem(LS); } catch(e){}
   var hasAd = payload.gclid || payload.fbclid || payload.ttclid || payload.msclkid || payload.twclid || payload.scclid ||
@@ -153,20 +173,46 @@ const SNIPPET = `(function(){
     body: JSON.stringify(payload)
   })
   .then(function(r){ return r.json(); })
-  .then(function(d){ if (d && d.clickId) wire(d.clickId); })
-  .catch(function(e){ console.warn('[LINEHub] track failed', e); });
+  .then(function(d){ return (d && d.clickId) || ''; })
+  .catch(function(e){ console.warn('[LINEHub] track failed', e); return ''; })
+  .then(wire);
 })();
 `;
 
-export function GET() {
-  return new Response(SNIPPET, {
+const PAUSED_SNIPPET = SNIPPET.replace("var paused = false;", "var paused = true;");
+
+function script(body: string, cacheControl: string): Response {
+  return new Response(body, {
     headers: {
       "content-type": "application/javascript; charset=utf-8",
-      // Browser: 60 s, as before. Shared cache (CDN): 1 hour, and it may keep serving the
-      // old copy while it fetches a new one. The script is the same for every project, so
-      // one cached copy serves every website that embeds it.
-      "cache-control": "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400",
+      "cache-control": cacheControl,
       "access-control-allow-origin": "*",
     },
   });
+}
+
+// Browser: 60 s, as before. Shared cache (CDN): 1 hour, and it may keep serving the old
+// copy while it fetches a new one.
+const CACHE = "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400";
+// Short and with no stale copy, so that Resume works within about a minute.
+const PAUSED_CACHE = "public, max-age=60, s-maxage=60";
+
+async function forProject(slug: string): Promise<Response> {
+  try {
+    const project = await prisma.ltProject.findUnique({ where: { slug }, select: { status: true } });
+    if (project && isTrackingPaused(project)) return script(PAUSED_SNIPPET, PAUSED_CACHE);
+  } catch (err) {
+    // The normal script is safe to serve: /api/track checks the pause again.
+    console.error("[embed] could not read the project status", err);
+  }
+  return script(SNIPPET, CACHE);
+}
+
+export function GET(): Response;
+export function GET(req: Request): Response | Promise<Response>;
+export function GET(req?: Request): Response | Promise<Response> {
+  // Installs that name the project only in data-project send no ?project= and always get the
+  // normal script; a pause still holds for them through /api/track and /line/start.
+  const slug = req ? new URL(req.url).searchParams.get("project") : null;
+  return slug ? forProject(slug) : script(SNIPPET, CACHE);
 }

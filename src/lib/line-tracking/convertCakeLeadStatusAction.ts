@@ -9,6 +9,7 @@ import { getAuthSession } from "@/lib/session";
 import { changedByLabel } from "@/lib/line-tracking/leadChangeDiff";
 import type { LeadActor } from "@/lib/line-tracking/leadChangeDiff";
 import { recordLeadChanges } from "@/lib/line-tracking/leadChangeLog";
+import { withProjectFeatures } from "@/lib/line-tracking/services/projectFeatures";
 import { changeLeadStatus } from "@/lib/line-tracking/services/leadService";
 import { processQueue } from "@/lib/line-tracking/services/conversionQueueService";
 import {
@@ -32,11 +33,11 @@ export async function setCcLeadStatusAction(formData: FormData) {
   const actor = await requireAccess(projectId);
 
   const [project, lead, cfg] = await Promise.all([
-    prisma.ltProject.findUnique({ where: { id: projectId }, select: { name: true } }),
+    prisma.ltProject.findUnique({ where: { id: projectId }, select: { id: true, name: true } }),
     prisma.lead.findUnique({ where: { id: leadId }, select: { projectId: true, status: true } }),
     prisma.ccSheetSync.findUnique({ where: { projectId }, select: { statusMap: true } }),
   ]);
-  if (!project || !isConvertCakeProject(project)) throw new Error("ใช้ได้เฉพาะโปรเจกต์ Convert Cake");
+  if (!project || !isConvertCakeProject(await withProjectFeatures(project))) throw new Error("ใช้ได้เฉพาะโปรเจกต์ Convert Cake");
   if (!lead || lead.projectId !== projectId) throw new Error(DENIED);
   const target = parseStatusMap(cfg?.statusMap)[label];
   if (!target) throw new Error("สถานะนี้ยังไม่ได้เทียบกับสถานะ MarsOS");

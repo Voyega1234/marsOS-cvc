@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   bkkMonthKey,
+  capWindowAtNow,
   costPerLead,
+  returnOnAdSpend,
   parseOverviewMode,
   parseOverviewSettings,
   parseSpendInput,
@@ -98,4 +100,20 @@ test("cost per lead", () => {
   assert.equal(costPerLead(1000, 4), 250);
   assert.equal(costPerLead(1000, 0), null);
   assert.equal(costPerLead(null, 4), null);
+});
+
+test("spend stops at now for a range that ends in the future", () => {
+  const window = { from: bkk("2026-11-01"), to: endOfBkkDay("2026-11-30") };
+  const now = endOfBkkDay("2026-11-15");
+  assert.equal(Math.round(spendForWindow({ "2026-11": 30000 }, capWindowAtNow(window, now)).amount ?? 0), 15000);
+  // A range that has not started yet has no spend figure at all.
+  assert.equal(spendForWindow({ "2026-11": 30000 }, capWindowAtNow(window, bkk("2026-10-15"))).amount, null);
+  assert.equal(capWindowAtNow(window, bkk("2026-12-15")), window);
+});
+
+test("return on ad spend", () => {
+  assert.equal(returnOnAdSpend(5000, 1000), 5);
+  assert.equal(returnOnAdSpend(0, 1000), 0);
+  assert.equal(returnOnAdSpend(5000, 0), null);
+  assert.equal(returnOnAdSpend(5000, null), null);
 });

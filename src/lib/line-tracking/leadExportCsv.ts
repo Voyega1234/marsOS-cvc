@@ -17,6 +17,8 @@ export const LEAD_EXPORT_HEADERS = [
   "sales_owner",
   "conversion_state",
   "line_stage",
+  "purchased_at",
+  "earlier_sales",
 ] as const;
 
 export type LeadExportRow = {
@@ -34,6 +36,9 @@ export type LeadExportRow = {
   slipAmount: unknown;
   salesOwner: string | null;
   conversionState: string;
+  purchasedAt: Date | null;
+  /** Total of the sales before the one in `value`, for a customer who bought again. */
+  earlierSales?: number;
   lineUser: { displayName: string | null; friendStatus: string | null; lastMessageAt: Date | null } | null;
 };
 
@@ -57,11 +62,16 @@ export function lineStage(lineUser: LeadExportRow["lineUser"]): string {
   return lineUser.lastMessageAt ? "messaged" : "added";
 }
 
+/** "YYYY-MM-DD HH:mm" in Bangkok time (fixed +07:00), which is what staff compare with. */
+function bangkokDateTime(date: Date): string {
+  return new Date(date.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 16).replace("T", " ");
+}
+
 /** The whole file: UTF-8 with BOM so Thai opens correctly in Excel. */
 export function leadsCsv(leads: LeadExportRow[]): string {
   const rows = leads.map((l) =>
     [
-      l.createdAt.toISOString(),
+      bangkokDateTime(l.createdAt),
       l.fullName ?? "",
       l.displayName ?? l.lineUser?.displayName ?? "",
       l.phone ?? "",
@@ -76,6 +86,8 @@ export function leadsCsv(leads: LeadExportRow[]): string {
       l.salesOwner ?? "",
       l.conversionState,
       lineStage(l.lineUser),
+      l.purchasedAt ? bangkokDateTime(l.purchasedAt) : "",
+      l.earlierSales || "",
     ]
       .map(csvCell)
       .join(","),
@@ -87,7 +99,7 @@ export function leadsCsv(leads: LeadExportRow[]): string {
 export function leadExportFilename(projectSlug: string, channel: string | null, date: Date): string {
   const slug = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const suffix = channel ? `-${slug(channel)}` : "";
-  return `${projectSlug}-leads${suffix}-${date.toISOString().slice(0, 10)}.csv`;
+  return `${projectSlug}-leads${suffix}-${bangkokDateTime(date).slice(0, 10)}.csv`;
 }
 
 /**

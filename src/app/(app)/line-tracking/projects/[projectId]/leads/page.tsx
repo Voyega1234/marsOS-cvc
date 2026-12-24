@@ -10,9 +10,12 @@ import { prisma } from "@/lib/prisma";
 import { LeadStatusSelect } from "@/components/line-tracking/LeadStatusSelect";
 import { ConvertCakeLeadStatusSelect } from "@/components/line-tracking/ConvertCakeLeadStatusSelect";
 import { projectLeadStatuses } from "@/lib/line-tracking/services/autoPaidProjects";
-import { LeadEdit } from "@/components/line-tracking/LeadEdit";
+import { LeadEdit, RepeatSaleForm } from "@/components/line-tracking/LeadEdit";
 import { StatusBadge, EmptyRow } from "@/components/line-tracking/ui";
 import { fmtDate, fmtMoney } from "@/lib/line-tracking/format";
+import { paginate } from "@/lib/line-tracking/pagination";
+import { CONVERSION_STATE_LABEL, type ConversionState } from "@/lib/line-tracking/enums";
+import { platformLabel } from "@/lib/line-tracking/platforms";
 import { resolveRange, rangeLabel } from "@/lib/line-tracking/date-range";
 import { DateRangeFilter } from "@/components/line-tracking/DateRangeFilter";
 import { ChannelFilter } from "@/components/line-tracking/ChannelFilter";
@@ -27,6 +30,7 @@ import { ALL_CHANNELS, activeChannelKey, channelGroupLabel } from "@/lib/line-tr
 import { compareParams, resolveCompare, windowLabel } from "@/lib/line-tracking/compare";
 import { CompareFilter, CompareTile } from "@/components/line-tracking/CompareFilter";
 import { listLeadSummaryRows, summarizeLeads } from "@/lib/line-tracking/services/compareService";
+import { withProjectFeatures } from "@/lib/line-tracking/services/projectFeatures";
 import { guardProjectPage } from "@/lib/line-tracking/pageGuard";
 
 export const dynamic = "force-dynamic";
@@ -58,7 +62,7 @@ export default async function LeadsPage({
   searchParams,
 }: {
   params: Promise<{ projectId: string }>;
-  searchParams: Promise<{ q?: string; range?: string; from?: string; to?: string; channel?: string; status?: string; chat?: string; sheet?: string; cmp?: string; cfrom?: string; cto?: string }>;
+  searchParams: Promise<{ q?: string; range?: string; from?: string; to?: string; channel?: string; status?: string; chat?: string; sheet?: string; cmp?: string; cfrom?: string; cto?: string; page?: string }>;
 }) {
   const { projectId } = await params;
   await guardProjectPage(projectId, { clientAllowed: true });
@@ -81,7 +85,7 @@ export default async function LeadsPage({
   const cmpExtra = compareParams(sp);
   // project lookup + leads + ตัวเลือก channel วิ่งพร้อมกัน (ทุกอันอิง projectId เดียวกัน)
   const [project, allLeads, channels, statusCounts, compareLeads] = await Promise.all([
-    prisma.ltProject.findUnique({ where: { id: projectId } }),
+    prisma.ltProject.findUnique({ where: { id: projectId } }).then((p) => p && withProjectFeatures(p)),
     listLeads(projectId, { q, range, channel, status, chat }),
     listLeadChannels(projectId, { q, range, status, chat }),
     listLeadStatuses(projectId, { q, range, channel, chat }),
@@ -108,6 +112,8 @@ export default async function LeadsPage({
     const prevSheet = await sheetStatusByLead(project.id, comparedLeads.map((l) => l.id));
     comparedLeads = comparedLeads.filter((l) => (prevSheet.get(l.id)?.status || CC_NO_SHEET) === sheet);
   }
+  // Only the table is paged: counts, summaries and the export cover every filtered lead.
+  const paged = paginate(leads, sp.page);
   const summary = summarizeLeads(leads);
   const compared = comparedLeads ? summarizeLeads(comparedLeads) : null;
   const comparedLabel = compareWindow ? windowLabel(compareWindow) : "";
@@ -116,7 +122,7 @@ export default async function LeadsPage({
   const importProject = isStatusImportProject(project);
   const canImport = importProject && Boolean((await getAuthSession())?.user?.id);
   // วันนัดสำรวจจากไฟล์ลูกค้า (MFactors) — แสดงใต้ Status
-  const surveys = importProject ? await latestSurveyDates(project.id, leads.map((l) => l.id)) : new Map<string, string>();
+  const surveys = importProject ? await latestSurveyDates(project.id, paged.rows.map((l) => l.id)) : new Map<string, string>();
 
   const base = `/line-tracking/projects/${project.id}/leads`;
   // ตัวกรองชุดเดียวกันนี้ส่งต่อให้ปุ่ม Export ด้วย — ไฟล์ที่ลูกค้าได้ต้องตรงกับที่เห็นบนจอ
@@ -134,6 +140,16 @@ export default async function LeadsPage({
     const out = qs.toString();
     return out ? `${base}?${out}` : base;
   };
+
+  /** The same view on another page: every current filter is kept. */
+  const pageHref = (page: number) => {
+    const qs = new URLSearchParams(
+      Object.entries({ q, range: sp.range, from: sp.from, to: sp.to, channel: channelOn ? channel : undefined, status, chat, sheet, ...cmpExtra, page: String(page) })
+        .filter(([, v]) => v != null && v !== "") as [string, string][],
+    );
+    return `${base}?${qs.toString()}`;
+  };
+  const pagerClass = "rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium";
 
   return (
     <div className="min-w-0 space-y-6">
@@ -234,7 +250,7 @@ export default async function LeadsPage({
             <CompareTile label="คุณภาพผ่าน (สะสม)" value={summary.qualified.toLocaleString()} cur={summary.qualified} prev={compared.qualified} prevLabel={comparedLabel} />
             <CompareTile label="ปิดการขาย" value={summary.purchases.toLocaleString()} cur={summary.purchases} prev={compared.purchases} prevLabel={comparedLabel} />
             <CompareTile
-              label="ยอดขาย"
+              label="ยอดขายของ Lead ในรายการ"
               value={fmtMoney(summary.revenue, project.currency)}
               cur={summary.revenue}
               prev={compared.revenue}
@@ -246,10 +262,11 @@ export default async function LeadsPage({
       </div>
 
       <TopScrollbar className="overflow-x-auto rounded-2xl border border-gray-200 bg-white p-0">
-        <ResizableTable storageKey="lt-leads-col-widths" className="min-w-full">
+        <ResizableTable storageKey="lt-leads-col-widths-2" className="min-w-full">
           <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
             <tr>
               <th className="px-3 py-3 text-left font-semibold">Lead / LINE</th>
+              <th className="px-3 py-3 text-left font-semibold">Status</th>
               <th className="px-3 py-3 text-left font-semibold">Channel</th>
               <th className="px-3 py-3 text-left font-semibold">LINE</th>
               <th className="px-3 py-3 text-left font-semibold">Campaign</th>
@@ -258,7 +275,6 @@ export default async function LeadsPage({
               <th className="px-3 py-3 text-left font-semibold">ชื่อ/เบอร์ (เซลส์กรอก)</th>
               <th className="px-3 py-3 text-left font-semibold">Conversion</th>
               <th className="px-3 py-3 text-left font-semibold">Last event</th>
-              <th className="px-3 py-3 text-left font-semibold">Status</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -272,7 +288,7 @@ export default async function LeadsPage({
                 }
               />
             )}
-            {leads.map((l) => {
+            {paged.rows.map((l) => {
               const lastEvent = l.conversionEvents[0];
               return (
                 <tr key={l.id} className="align-middle hover:bg-gray-50">
@@ -282,40 +298,6 @@ export default async function LeadsPage({
                       {l.displayName ? `LINE: ${l.displayName}` : ""}{l.phone ? ` · ${l.phone}` : ""}
                     </div>
                     <div className="text-xs text-gray-500">{fmtDate(l.createdAt)}</div>
-                  </td>
-                  <td className="px-3 py-3 text-sm text-gray-700">
-                    {/* กดที่ป้ายเพื่อกรองเฉพาะ channel นี้ กดซ้ำเพื่อเอาตัวกรองออก */}
-                    <a
-                      href={channelHref(l.channelGroup ?? "Direct")}
-                      title={
-                        (l.channelGroup ?? "Direct") === channel
-                          ? "เอาตัวกรอง channel ออก"
-                          : `ดูเฉพาะ ${channelGroupLabel(l.channelGroup ?? "Direct")}`
-                      }
-                      className="inline-block rounded-full hover:opacity-80"
-                    >
-                      <StatusBadge status={l.channelGroup ?? "Direct"} label={l.channelGroup ?? "Direct"} />
-                    </a>
-                    <div className="text-xs text-gray-500">{l.channel ?? l.source ?? "-"}</div>
-                  </td>
-                  <td className="px-3 py-3 text-sm text-gray-700"><LineStage lineUser={l.lineUser} /></td>
-                  <td className="px-3 py-3 text-sm text-gray-700 text-gray-500">{l.campaign ?? "-"}</td>
-                  <td className="px-3 py-3 text-sm text-gray-700"><ClickIdChips lead={l} /></td>
-                  <td className="px-3 py-3 text-sm text-gray-700">
-                    {fmtMoney(l.value, l.currency)}
-                    {l.slipAmount != null && (
-                      <div className="mt-0.5 text-xs font-medium text-green-700" title="OCR อ่านจากสลิป — ยืนยันก่อนกด PAID">
-                        📎 สลิป: {fmtMoney(l.slipAmount, l.currency)}
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-3 text-sm text-gray-700">
-                    {/* key remounts the form when the saved values change (e.g. after a file import) */}
-                    <LeadEdit key={`${l.id}:${l.fullName ?? ""}:${l.phone ?? ""}:${l.value}`} projectId={project.id} leadId={l.id} fullName={l.fullName} phone={l.phone} salesOwner={l.salesOwner} value={l.value} currency={l.currency} />
-                  </td>
-                  <td className="px-3 py-3 text-sm text-gray-700"><StatusBadge status={l.conversionState} /></td>
-                  <td className="px-3 py-3 text-xs text-gray-500">
-                    {lastEvent ? `${lastEvent.eventName} · ${lastEvent.platform}` : "—"}
                   </td>
                   <td className="px-3 py-3 text-sm text-gray-700">
                     {/* Convert Cake: status names from the sheet; each maps to a MarsOS status that drives conversions. */}
@@ -338,12 +320,69 @@ export default async function LeadsPage({
                       <div className="mt-1 whitespace-nowrap text-xs text-gray-500">📊 ชีท {sheetStatuses.get(l.id)!.sheetLeadId}</div>
                     )}
                   </td>
+                  <td className="px-3 py-3 text-sm text-gray-700">
+                    {/* กดที่ป้ายเพื่อกรองเฉพาะ channel นี้ กดซ้ำเพื่อเอาตัวกรองออก */}
+                    <a
+                      href={channelHref(l.channelGroup ?? "Direct")}
+                      title={
+                        (l.channelGroup ?? "Direct") === channel
+                          ? "เอาตัวกรอง channel ออก"
+                          : `ดูเฉพาะ ${channelGroupLabel(l.channelGroup ?? "Direct")}`
+                      }
+                      className="inline-block rounded-full hover:opacity-80"
+                    >
+                      <StatusBadge status={l.channelGroup ?? "Direct"} label={channelGroupLabel(l.channelGroup ?? "Direct")} />
+                    </a>
+                    <div className="text-xs text-gray-500">{l.channel ?? l.source ?? "-"}</div>
+                  </td>
+                  <td className="px-3 py-3 text-sm text-gray-700"><LineStage lineUser={l.lineUser} /></td>
+                  <td className="px-3 py-3 text-sm text-gray-700 text-gray-500">{l.campaign ?? "-"}</td>
+                  <td className="px-3 py-3 text-sm text-gray-700"><ClickIdChips lead={l} /></td>
+                  <td className="px-3 py-3 text-sm text-gray-700">
+                    {fmtMoney(l.value, l.currency)}
+                    {l.slipAmount != null && (
+                      <div className="mt-0.5 text-xs font-medium text-green-700" title="OCR อ่านจากสลิป — ยืนยันก่อนกด PAID">
+                        📎 สลิป: {fmtMoney(l.slipAmount, l.currency)}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-3 py-3 text-sm text-gray-700">
+                    {/* key remounts the form when the saved values change (e.g. after a file import) */}
+                    <LeadEdit key={`${l.id}:${l.fullName ?? ""}:${l.phone ?? ""}:${l.value}`} projectId={project.id} leadId={l.id} fullName={l.fullName} phone={l.phone} salesOwner={l.salesOwner} value={l.value} currency={l.currency} />
+                    {(l.status === "WON" || l.status === "PAID") && (
+                      <RepeatSaleForm key={`sale:${l.id}:${l.purchaseId ?? ""}`} projectId={project.id} leadId={l.id} currentSaleId={l.purchaseId} currency={l.currency} />
+                    )}
+                  </td>
+                  <td className="px-3 py-3 text-sm text-gray-700"><StatusBadge status={l.conversionState} label={CONVERSION_STATE_LABEL[l.conversionState as ConversionState]} /></td>
+                  <td className="px-3 py-3 text-xs text-gray-500">
+                    {lastEvent ? `${lastEvent.eventName} · ${platformLabel(lastEvent.platform)}` : "—"}
+                  </td>
                 </tr>
               );
             })}
           </tbody>
         </ResizableTable>
       </TopScrollbar>
+
+      {paged.pages > 1 && (
+        <nav className="flex flex-wrap items-center justify-between gap-3" aria-label="หน้าของรายการ lead">
+          <span className="text-sm text-gray-500">
+            แสดง {paged.from.toLocaleString()}-{paged.to.toLocaleString()} จาก {leads.length.toLocaleString()}
+          </span>
+          <div className="flex gap-2">
+            {paged.page > 1 ? (
+              <a href={pageHref(paged.page - 1)} className={`${pagerClass} text-gray-700 hover:bg-gray-50`}>ก่อนหน้า</a>
+            ) : (
+              <span className={`${pagerClass} text-gray-500 opacity-50`}>ก่อนหน้า</span>
+            )}
+            {paged.page < paged.pages ? (
+              <a href={pageHref(paged.page + 1)} className={`${pagerClass} text-gray-700 hover:bg-gray-50`}>ถัดไป</a>
+            ) : (
+              <span className={`${pagerClass} text-gray-500 opacity-50`}>ถัดไป</span>
+            )}
+          </div>
+        </nav>
+      )}
     </div>
   );
 }

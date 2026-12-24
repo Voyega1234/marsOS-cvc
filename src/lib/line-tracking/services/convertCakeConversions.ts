@@ -15,7 +15,7 @@ export function ccPlatformsForStatus(status: LeadStatus, rulePlatforms: Platform
   for (const def of PLATFORMS) {
     const eventName =
       rulePlatforms[def.id]?.eventName || def.events[status] || (status === "LOST" ? CC_LOST_EVENT : "");
-    if (eventName) out[def.id] = { enabled: true, eventName };
+    if (eventName) out[def.id] = { ...rulePlatforms[def.id], enabled: true, eventName };
   }
   return out;
 }

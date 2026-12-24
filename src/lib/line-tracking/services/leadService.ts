@@ -5,9 +5,29 @@ import type { Lead } from "@prisma/client";
 import { createdAtFilter, type ResolvedRange } from "@/lib/line-tracking/date-range";
 import { activeChannelKey, ALL_CHANNELS, channelGroupLabel } from "./channelService";
 import { isAutoPaidProject } from "./autoPaidProjects";
+import { withProjectFeatures } from "./projectFeatures";
+import { archivedSaleData } from "./sales";
+import { loadValueStatus } from "./saleSettings";
+import { firstSaleId, nextSaleId } from "@/lib/line-tracking/saleId";
 import type { ChatFilter } from "./leadFilters";
 
 const PURCHASE_STATUSES = new Set<LeadStatus>(["WON", "PAID"]);
+
+/** A repeated status only looks for lost events while the change is this recent. */
+const REQUEUE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Queue the lead's events, with one more try after a database error. The status is already
+ * saved by then, so a lost queue write would mean a conversion that is never sent.
+ */
+async function enqueueWithRetry(lead: Lead): Promise<void> {
+  try {
+    await enqueueForLead(lead);
+  } catch (err) {
+    console.error("[lead-status] queueing failed, trying again", lead.id, err instanceof Error ? err.message : err);
+    await enqueueForLead(lead);
+  }
+}
 
 /**
  * Change a lead's status: write history, set purchase fields if applicable,
@@ -18,30 +38,106 @@ export async function changeLeadStatus(
   newStatus: LeadStatus,
   opts: { changedBy?: string; note?: string } = {}
 ): Promise<Lead> {
-  const lead = await prisma.lead.findUniqueOrThrow({ where: { id: leadId }, include: { project: { select: { name: true } } } });
-  // KOWA has no WON: every closed deal is PAID (one purchase conversion, not two).
-  if (newStatus === "WON" && isAutoPaidProject(lead.project)) newStatus = "PAID";
-  if (lead.status === newStatus) return lead;
+  const lead = await prisma.lead.findUniqueOrThrow({ where: { id: leadId }, include: { project: { select: { id: true, name: true } } } });
+  // A project with auto-paid has no WON: every closed deal is PAID (one purchase conversion, not two).
+  if (newStatus === "WON" && isAutoPaidProject(await withProjectFeatures(lead.project))) newStatus = "PAID";
+  if (lead.status === newStatus) {
+    // Setting the same status again is how staff recover a change whose events were lost to
+    // an error. Queueing skips every event that already exists, so nothing goes out twice.
+    // Older changes are left alone: a connector added since would get old conversions.
+    const last = await prisma.leadStatusHistory.findFirst({
+      where: { leadId, newStatus },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+    if (last && Date.now() - last.createdAt.getTime() < REQUEUE_WINDOW_MS) await enqueueWithRetry(lead);
+    return lead;
+  }
 
   const data: Record<string, unknown> = { status: newStatus };
   if (PURCHASE_STATUSES.has(newStatus) && !lead.purchasedAt) {
     data.purchasedAt = new Date();
-    data.purchaseId = lead.purchaseId || `ord_${lead.id.slice(-8)}`;
+    data.purchaseId = lead.purchaseId || firstSaleId(lead.id);
   }
 
-  const updated = await prisma.lead.update({ where: { id: leadId }, data });
+  const [updated] = await prisma.$transaction([
+    prisma.lead.update({ where: { id: leadId }, data }),
+    prisma.leadStatusHistory.create({
+      data: {
+        leadId,
+        oldStatus: lead.status,
+        newStatus,
+        changedBy: opts.changedBy ?? "Agency Admin",
+        note: opts.note,
+      },
+    }),
+  ]);
 
-  await prisma.leadStatusHistory.create({
-    data: {
-      leadId,
-      oldStatus: lead.status,
-      newStatus,
-      changedBy: opts.changedBy ?? "Agency Admin",
-      note: opts.note,
-    },
+  await enqueueWithRetry(updated);
+  return updated;
+}
+
+/**
+ * A further sale to a customer who already bought. The sale on the lead row moves to the
+ * archive and the lead takes the new one, with an order id of its own, so the ad platforms
+ * count a second purchase instead of dropping it as a repeat.
+ *
+ * `currentSaleId` is the order id staff saw when they filled in the form. It must still be
+ * the current one: a double click or a second tab then changes nothing (returns null).
+ */
+export async function recordRepeatSale(
+  leadId: string,
+  sale: { value: number; currentSaleId: string | null; changedBy: string }
+): Promise<Lead | null> {
+  if (!Number.isFinite(sale.value) || sale.value <= 0) throw new Error("ยอดขายซ้ำต้องมากกว่า 0");
+  const lead = await prisma.lead.findUniqueOrThrow({
+    where: { id: leadId },
+    include: { project: { select: { id: true, name: true } } },
   });
+  if (!PURCHASE_STATUSES.has(lead.status as LeadStatus)) {
+    throw new Error("บันทึกการขายซ้ำได้เฉพาะ Lead ที่ปิดการขายแล้ว");
+  }
+  if (lead.purchaseId !== sale.currentSaleId) return null;
 
-  await enqueueForLead(updated);
+  // The sale is finished, so it goes to the status that carries the money.
+  const status = lead.status === "PAID" ? "PAID" : (await loadValueStatus(lead.projectId)).effective;
+  const updated = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.lead.updateMany({
+      where: { id: leadId, purchaseId: sale.currentSaleId },
+      data: {
+        status,
+        value: sale.value,
+        purchaseId: nextSaleId(lead.purchaseId, leadId),
+        purchasedAt: new Date(),
+      },
+    });
+    if (count === 0) return null;
+    await tx.ltLeadChange.create({
+      data: archivedSaleData(
+        lead.projectId,
+        {
+          leadId,
+          purchaseId: lead.purchaseId || firstSaleId(leadId),
+          value: lead.value,
+          soldAt: lead.purchasedAt ?? lead.createdAt,
+        },
+        sale.changedBy.slice(0, 200)
+      ),
+    });
+    await tx.leadStatusHistory.create({
+      data: {
+        leadId,
+        oldStatus: lead.status,
+        newStatus: status,
+        changedBy: sale.changedBy,
+        note: `ขายซ้ำ ${sale.value} ${lead.currency} (ยอดก่อนหน้า ${lead.value})`,
+      },
+    });
+    return tx.lead.findUniqueOrThrow({ where: { id: leadId } });
+  });
+  if (!updated) return null;
+
+  await enqueueWithRetry(updated);
   return updated;
 }
 
@@ -67,6 +163,9 @@ export async function upsertLeadFromClick(params: {
     : null;
   // An explicit click id must belong to this project.
   if (click && click.projectId !== params.projectId) click = null;
+  // How the click was found. Kept in the lead's history: the last two are a guess from
+  // timing, and on a busy page they can name another visitor's click.
+  let matchedBy = click ? "exact click" : "";
 
   // LIFF / LINE-Login entry points stamp the user's click on the LineUser row
   // BEFORE the follow event arrives — prefer that exact click (1:1 per person)
@@ -80,7 +179,10 @@ export async function upsertLeadFromClick(params: {
         where: { projectId: params.projectId, clickId: rememberedId },
       });
       if (!used) {
-        click = await prisma.adClick.findUnique({ where: { clickId: rememberedId } });
+        click = await prisma.adClick.findFirst({
+          where: { clickId: rememberedId, projectId: params.projectId },
+        });
+        if (click) matchedBy = "exact click from LINE Login / LIFF";
       }
     }
   }
@@ -122,7 +224,7 @@ export async function upsertLeadFromClick(params: {
     // ตัวเลือกใน 30 นาที — เดิมแทบไม่เจอเพราะกลุ่ม 1 ว่างตลอด (ไม่มีใครประทับ
     // lineClickedAt ให้) พอ /line/start เริ่มประทับแล้วเคสนี้จะเกิดจริง จึงต้อง
     // ไล่ต่อจนกว่าจะเจอคลิกที่ยังไม่มีใครจอง
-    for (const loadPool of pools) {
+    for (const [index, loadPool] of Array.from(pools.entries())) {
       const pool = await loadPool();
       if (pool.length === 0) continue;
       // One lookup for the whole pool (was one per click): which of these clicks already
@@ -133,7 +235,13 @@ export async function upsertLeadFromClick(params: {
       });
       const used = new Set(taken.map((l) => l.clickId));
       click = pool.find((c) => !used.has(c.clickId)) ?? null;
-      if (click) break;
+      if (click) {
+        matchedBy =
+          index === 0
+            ? "guess: latest LINE button press within 3 hours"
+            : "guess: latest visit within 30 minutes";
+        break;
+      }
     }
   }
 
@@ -158,7 +266,8 @@ export async function upsertLeadFromClick(params: {
       data: {
         projectId: params.projectId,
         lineUserId: params.lineUserId ?? undefined,
-        clickId: params.clickId ?? click?.clickId ?? undefined,
+        // Only the click the attribution below comes from, never an id of another project.
+        clickId: click?.clickId,
         displayName: params.displayName ?? undefined,
         source: click?.source,
         campaign: click?.campaign,
@@ -186,11 +295,11 @@ export async function upsertLeadFromClick(params: {
   const lead = result.lead;
 
   await prisma.leadStatusHistory.create({
-    data: { leadId: lead.id, newStatus: "NEW", changedBy: "System", note: "Lead created from LINE add" },
+    data: { leadId: lead.id, newStatus: "NEW", changedBy: "System", note: `Lead created from LINE add (${matchedBy || "no click found, Direct"})` },
   });
 
   // Run NEW-status rule (GA4 generate_lead enabled by default).
-  await enqueueForLead(lead);
+  await enqueueWithRetry(lead);
 
   return { lead, created: true };
 }

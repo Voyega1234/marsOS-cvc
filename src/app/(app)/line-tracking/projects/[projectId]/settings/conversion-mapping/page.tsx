@@ -8,7 +8,10 @@ import type { LeadStatus } from "@/lib/line-tracking/enums";
 import { PLATFORMS, PLATFORM_DATA_SENT } from "@/lib/line-tracking/platforms";
 import { syncRulePlatforms } from "@/lib/line-tracking/services/conversionRuleService";
 import { projectLeadStatuses } from "@/lib/line-tracking/services/autoPaidProjects";
+import { withProjectFeatures } from "@/lib/line-tracking/services/projectFeatures";
 import { ResizableTable } from "@/components/line-tracking/ResizableTable";
+import { saveValueStatusAction } from "@/lib/line-tracking/actions";
+import { loadValueStatus } from "@/lib/line-tracking/services/saleSettings";
 import { guardProjectPage } from "@/lib/line-tracking/pageGuard";
 
 export const dynamic = "force-dynamic";
@@ -32,7 +35,8 @@ export default async function ConversionMappingSettingsPage({
     include: { conversionRules: { orderBy: { leadStatus: "asc" } } },
   });
   if (!project) notFound();
-  const statuses = projectLeadStatuses(project);
+  const statuses = projectLeadStatuses(await withProjectFeatures(project));
+  const valueStatus = await loadValueStatus(projectId);
 
   return (
     <div className="space-y-4">
@@ -101,12 +105,42 @@ export default async function ConversionMappingSettingsPage({
         </div>
       </div>
 
+      {/* One sale passes WON and PAID: only one of them may carry the money. */}
+      {statuses.includes("WON") && statuses.includes("PAID") && (
+        <div className="card p-5">
+          <h2 className="text-base font-semibold">💰 สถานะไหนส่งยอดเงิน</h2>
+          <p className="mb-3 text-sm text-slate-500">
+            WON กับ PAID เป็นการขายครั้งเดียวกัน ระบบจึงส่งยอดเงินแค่สถานะเดียว อีกสถานะยังส่ง event แต่ยอดเป็น 0
+            เพื่อไม่ให้รายได้ถูกนับสองรอบ · ตอนนี้ส่งยอดที่ <b>{valueStatus.effective}</b>
+          </p>
+          <form action={saveValueStatusAction} className="flex flex-wrap items-center gap-2">
+            <input type="hidden" name="projectId" value={project.id} />
+            <select
+              name="valueStatus"
+              key={valueStatus.choice ?? "auto"}
+              defaultValue={valueStatus.choice ?? ""}
+              aria-label="สถานะที่ส่งยอดเงิน"
+              className="rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-700"
+            >
+              <option value="">อัตโนมัติ (PAID ถ้าโปรเจกต์เคยใช้ PAID ไม่งั้น WON)</option>
+              <option value="WON">WON</option>
+              <option value="PAID">PAID</option>
+            </select>
+            <button type="submit" className="btn-secondary text-sm">บันทึก</button>
+          </form>
+        </div>
+      )}
+
       {/* Editable rules */}
       <div className="card p-5 space-y-3">
         <h2 className="text-base font-semibold">Conversion Mapping (เปิด/ปิด + แก้ชื่อ event ต่อสถานะ)</h2>
         <p className="text-sm text-slate-500">
           กำหนดว่าแต่ละสถานะ Lead จะส่ง event ไปแพลตฟอร์มไหนบ้าง — เลือก Standard event จาก dropdown
           หรือพิมพ์ Custom event เอง (ช่องพิมพ์เองจะชนะ dropdown เมื่อกรอก) เพื่อให้ตรงกับ event ที่มีอยู่แล้วในบัญชีแพลตฟอร์มนั้น ไม่ให้ซ้ำกัน
+        </p>
+        <p className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+          Google Ads แยกแต่ละสถานะด้วย <b>Conversion Action ID</b> ไม่ใช่ชื่อ event — สถานะที่เว้นช่องนี้ว่างจะไปรวมกันที่
+          Conversion Action ในการ์ดเชื่อมต่อ Google Ads ถ้าอยากเห็นแยกกันให้สร้าง action ใน Google Ads แล้วใส่ ID ของแต่ละสถานะ
         </p>
         {project.conversionRules.filter((rule) => statuses.includes(rule.leadStatus as LeadStatus)).map((rule) => (
           <ConversionRuleRow key={rule.id} projectId={project.id} rule={rule} />

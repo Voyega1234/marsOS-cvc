@@ -213,7 +213,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 
 </details>
 
-เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 233 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
+เมื่อไล่ import ต่อจนสุด module นี้ใช้ไฟล์นอกตัวเอง 246 ไฟล์ (ชุดเดียวกับที่ `scripts/modules/export.mjs` คัดลอกออกไป):
 
 | มาจาก | ไฟล์ |
 | --- | --- |
@@ -227,7 +227,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (9):
 | [Core: Login และสิทธิ์](core-auth.md) | 7 |
 | [Core: ฐานข้อมูล](core-data.md) | 2 |
 | [Core: โครงหน้าและ UI](core-shell.md) | 23 |
-| [LINE Tracking](line-tracking.md) | 45 |
+| [LINE Tracking](line-tracking.md) | 58 |
 | [Local SEO](local-seo.md) | 16 |
 | [PBN Backlinks](pbn-backlinks.md) | 1 |
 | [Shared: ข้อมูล Google และ DataForSEO](seo-data.md) | 2 |

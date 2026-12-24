@@ -10,7 +10,7 @@ export function DuplicateProjectButton({ projectName, className }: { projectName
       className={className ?? "btn-secondary text-xs"}
       type="submit"
       onClick={(e) => {
-        if (!window.confirm(`Duplicate โปรเจกต์ "${projectName}"?\n\nจะสร้างโปรเจกต์ใหม่ชื่อ "${projectName} (Copy)" พร้อมคัดลอกการเชื่อมต่อและ conversion rules (ไม่รวม leads)`)) {
+        if (!window.confirm(`Duplicate โปรเจกต์ "${projectName}"?\n\nจะสร้างโปรเจกต์ใหม่ชื่อ "${projectName} (Copy)" พร้อมคัดลอกค่าตั้งค่าที่ไม่ใช่รหัสลับและ conversion rules (ไม่รวม leads)\n\nต้องเชื่อมต่อ connector ใหม่ทุกตัว: token/รหัสลับ และ Google Sheet จะไม่ถูกคัดลอก`)) {
           e.preventDefault();
         }
       }}

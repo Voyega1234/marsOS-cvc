@@ -4,6 +4,7 @@ import { checkCronAuth } from "@/lib/line-tracking/cron";
 import {
   isConvertCakeProject, recordCcSyncError, runCcSheetSync,
 } from "@/lib/line-tracking/services/convertCakeSheetSync";
+import { withProjectFeaturesList } from "@/lib/line-tracking/services/projectFeatures";
 
 // Sheet read + up to 300 status changes.
 export const maxDuration = 60;
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
     select: { id: true, name: true },
   });
   const results: { projectId: string; ok: boolean; counts?: unknown; error?: string }[] = [];
-  for (const p of projects.filter(isConvertCakeProject)) {
+  for (const p of (await withProjectFeaturesList(projects)).filter(isConvertCakeProject)) {
     try {
       const r = await runCcSheetSync(p.id, { apply: true });
       results.push({ projectId: p.id, ok: true, counts: r.counts });

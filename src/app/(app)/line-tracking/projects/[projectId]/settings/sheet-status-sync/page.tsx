@@ -6,6 +6,7 @@ import { guardProjectPage } from "@/lib/line-tracking/pageGuard";
 import {
   getCcConfig, isConvertCakeProject, parseStatusMap, serviceAccountEmail,
 } from "@/lib/line-tracking/services/convertCakeSheetSync";
+import { withProjectFeatures } from "@/lib/line-tracking/services/projectFeatures";
 import ConvertCakeSheetSyncManager from "@/components/line-tracking/ConvertCakeSheetSyncManager";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ export default async function SheetStatusSyncPage({ params }: { params: Promise<
   const { projectId } = await params;
   await guardProjectPage(projectId, { clientAllowed: false });
   const project = await prisma.ltProject.findUnique({ where: { id: projectId }, select: { id: true, name: true } });
-  if (!project || !isConvertCakeProject(project)) notFound();
+  if (!project || !isConvertCakeProject(await withProjectFeatures(project))) notFound();
 
   const cfg = await getCcConfig(project.id);
   const saEmail = await serviceAccountEmail(project.id);
@@ -24,7 +25,7 @@ export default async function SheetStatusSyncPage({ params }: { params: Promise<
   return (
     <div className="space-y-6">
       <PageHeader title={<>📊 ซิงก์สถานะจากชีท · {project.name}</>} subtitle={<>
-          อ่านสถานะ Lead จาก Google Sheet ของ Convert Cake ทุก 10 นาที แล้วอัปเดตสถานะ Lead ในระบบตามตารางเทียบสถานะ
+          อ่านสถานะ Lead จาก Google Sheet ของ Convert Cake เมื่อกดซิงก์ แล้วอัปเดตสถานะ Lead ในระบบตามตารางเทียบสถานะ
         </>} />
 
       <ConvertCakeSheetSyncManager

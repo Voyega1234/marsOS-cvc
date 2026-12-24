@@ -19,7 +19,7 @@ const OUTCOME: Record<ImportRow['outcome'], { label: string; cls: string }> = {
   duplicate: { label: 'Lead ซ้ำกับแถวอื่นในไฟล์ — ข้าม', cls: 'text-slate-500' },
   ambiguous: { label: 'ตรงหลาย Lead — ข้าม (แก้เองในหน้า Leads)', cls: 'text-amber-700' },
   notfound: { label: 'ไม่พบ Lead', cls: 'text-red-600' },
-  nostage: { label: 'ไม่รู้ว่าเป็นขั้นไหน — เลือกขั้นด้านบน', cls: 'text-amber-700' },
+  nostage: { label: 'ไม่มีขั้นให้อัปเดต — ข้าม', cls: 'text-amber-700' },
 }
 const MATCHED_BY: Record<string, string> = {
   lineUserId: 'LINE ID',
@@ -31,6 +31,7 @@ const MATCHED_BY: Record<string, string> = {
 export default function StatusImportManager({ projectId }: { projectId: string }) {
   const [rows, setRows] = useState<ImportRow[] | null>(null)
   const [fileName, setFileName] = useState('')
+  const [leftOut, setLeftOut] = useState<{ total: number; shown: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -46,6 +47,7 @@ export default function StatusImportManager({ projectId }: { projectId: string }
     setError(null)
     setResult(null)
     setRows(null)
+    setLeftOut(null)
     if (!f) return
     if (!/\.(xlsx|csv)$/i.test(f.name)) {
       setError('รองรับเฉพาะไฟล์ .xlsx หรือ .csv')
@@ -60,6 +62,7 @@ export default function StatusImportManager({ projectId }: { projectId: string }
     if (res.ok) {
       setRows(res.rows)
       setFileName(res.fileName)
+      setLeftOut(res.truncated ? { total: res.totalRows, shown: res.rows.length } : null)
       setSelected(new Set(res.rows.filter((r) => r.outcome === 'ready').map((r) => r.row)))
     } else setError(res.error)
     setBusy(false)
@@ -106,6 +109,7 @@ export default function StatusImportManager({ projectId }: { projectId: string }
         value: r.value,
         fillName: r.fillName,
         fillPhone: r.fillPhone,
+        matchedBy: r.matchedBy,
         survey: r.survey,
       }))
     )
@@ -114,6 +118,7 @@ export default function StatusImportManager({ projectId }: { projectId: string }
         `เปลี่ยนสถานะแล้ว ${res.changed} Lead · อัปเดตข้อมูลอย่างเดียว ${res.updated} Lead${res.skipped ? ` · ข้าม ${res.skipped}` : ''}`
       )
       setRows(null)
+      setLeftOut(null)
       router.refresh()
       setFile(null)
       if (inputRef.current) inputRef.current.value = ''
@@ -158,7 +163,7 @@ export default function StatusImportManager({ projectId }: { projectId: string }
                 ✕
               </button>
               <label className="flex items-center gap-2 text-xs text-slate-500">
-                สถานะว่าง / ไม่รู้จัก ให้นับเป็น
+                สถานะว่าง ให้นับเป็น
                 <select
                   value={defaultKind}
                   onChange={(e) => {
@@ -218,7 +223,7 @@ export default function StatusImportManager({ projectId }: { projectId: string }
             <p className="text-xs text-slate-500">
               จับคู่ด้วยชื่อไลน์จาก “Line@:ชื่อ//” ใน “รายละเอียดการตาม” / “รายละเอียดการตามล่าสุด”
               (หรือ LINE user ID) → เบอร์โทร (ทุกเบอร์ในช่อง) → ชื่อลูกค้า. ช่อง “สถานะ”: ติดตั้ง =
-              WON, รอพิจรณา = QUALIFIED. value: “ยอด … บาท” (มี “= …” ใช้ยอดรวม vat),
+              WON, รอพิจรณา = QUALIFIED, รอ/นัดติดตั้ง = QUALIFIED เท่านั้น ส่วนข้อความยกเลิกหรือที่ไม่รู้จักจะข้าม. แถวที่มี LINE user ID หรือเบอร์ที่ไม่ตรง Lead ใดเลย จะไม่จับคู่ด้วยชื่อ. value: “ยอด … บาท” (มี “= …” ใช้ยอดรวม vat),
               แถวรอพิจรณาใช้ราคาที่เสนอตัวแรก. ชื่อ / เบอร์ / value ที่ต่างจาก Lead จะถูกอัปเดต
               (อัปโหลดไฟล์ใหม่ซ้ำได้) — ติ๊กเฉพาะแถวที่ต้องการ. แถวที่ไม่แน่ใจจะข้าม ไม่เดา
             </p>
@@ -227,6 +232,12 @@ export default function StatusImportManager({ projectId }: { projectId: string }
 
             {rows && (
               <>
+                {leftOut && (
+                  <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-700">
+                    ไฟล์มี {leftOut.total.toLocaleString()} แถว แต่ตรวจได้ครั้งละ {leftOut.shown.toLocaleString()} แถว
+                    — อีก {(leftOut.total - leftOut.shown).toLocaleString()} แถวยังไม่ได้ตรวจ แยกไฟล์แล้วอัปโหลดส่วนที่เหลือ
+                  </p>
+                )}
                 <p className="text-sm text-slate-600">
                   {fileName} · {rows.length} แถว
                   {counts &&
@@ -320,7 +331,7 @@ export default function StatusImportManager({ projectId }: { projectId: string }
                             {r.value == null && !r.fillName && !r.fillPhone && !r.survey && '—'}
                           </td>
                           <td className={`py-2 pr-3 ${OUTCOME[r.outcome].cls}`}>
-                            {OUTCOME[r.outcome].label}
+                            {r.outcome === 'nostage' && r.reason ? r.reason : OUTCOME[r.outcome].label}
                           </td>
                         </tr>
                       ))}

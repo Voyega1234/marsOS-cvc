@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { getProjectBySlug } from "@/lib/line-tracking/services/projectService";
-import { recordAdClick, extractParams } from "@/lib/line-tracking/services/trackingService";
+import { capCapturedParams, recordAdClick, extractParams } from "@/lib/line-tracking/services/trackingService";
+import { isBotRequest, requestPurpose } from "@/lib/line-tracking/botRequest";
+import { isTrackingPaused } from "@/lib/line-tracking/projectPause";
 
 /**
  * Direct "Add LINE" tracking link — captures the click server-side then
@@ -25,14 +27,22 @@ export async function GET(
   }
 
   const h = await headers();
-  const captured = extractParams(searchParams);
-  const click = await recordAdClick(project.id, {
-    ...captured,
-    landingUrl: `/go/${project.slug}?${searchParams.toString()}`,
-    referrer: h.get("referer") ?? undefined,
-    userAgent: h.get("user-agent") ?? undefined,
-    ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? undefined,
-  });
+  // A link preview or prefetch gets the same redirect but is not an ad click. A paused
+  // project records none either.
+  if (isTrackingPaused(project) || isBotRequest({ userAgent: h.get("user-agent"), method: req.method, purpose: requestPurpose(h) })) {
+    return NextResponse.redirect(`${origin}/line/start?project=${project.slug}`);
+  }
+
+  const click = await recordAdClick(
+    project.id,
+    capCapturedParams({
+      ...extractParams(searchParams),
+      landingUrl: `/go/${project.slug}?${searchParams.toString()}`,
+      referrer: h.get("referer") ?? undefined,
+      userAgent: h.get("user-agent") ?? undefined,
+      ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? undefined,
+    })
+  );
 
   // Straight to the LINE start step, carrying the click_id for attribution.
   return NextResponse.redirect(

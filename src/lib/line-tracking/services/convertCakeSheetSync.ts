@@ -6,9 +6,11 @@
 // never guessed. Every function here refuses a project that is not Convert Cake.
 import { prisma } from "@/lib/prisma";
 import type { LeadStatus } from "@/lib/line-tracking/enums";
+import { recordLeadChanges } from "@/lib/line-tracking/leadChangeLog";
 import { getGoogleAccessToken, SHEETS_SCOPE } from "./googleAuth";
 import { getEffectiveConfig } from "./connectionStore";
 import { changeLeadStatus } from "./leadService";
+import { withProjectFeatures } from "./projectFeatures";
 import {
   ccManualId, isConvertCakeProject, parseCcSheet, parseStatusMap, planCcSync, type CcColumns, type CcOutcome,
 } from "./convertCakeSheetPlan";
@@ -43,7 +45,11 @@ export async function serviceAccountEmail(projectId: string): Promise<string | n
 }
 
 async function sheetsFetch(url: string, token: string) {
-  const res = await fetch(url, { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
+  const res = await fetch(url, {
+    headers: { authorization: `Bearer ${token}` },
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  });
   if (res.status === 403 || res.status === 404) {
     throw new Error(`เปิดชีทไม่ได้ (${res.status}) — แชร์ชีทให้อีเมล service account แบบ Viewer แล้วลองใหม่`);
   }
@@ -100,7 +106,7 @@ export type CcSyncReport = {
 
 async function requireCcProject(projectId: string) {
   const project = await prisma.ltProject.findUnique({ where: { id: projectId }, select: { id: true, name: true } });
-  if (!project || !isConvertCakeProject(project)) throw new Error("ใช้ได้เฉพาะโปรเจกต์ Convert Cake");
+  if (!project || !isConvertCakeProject(await withProjectFeatures(project))) throw new Error("ใช้ได้เฉพาะโปรเจกต์ Convert Cake");
   return project;
 }
 
@@ -154,21 +160,35 @@ export async function runCcSheetSync(projectId: string, opts: { apply: boolean; 
   }
 
   if (opts.apply) {
+    const changedBy = opts.changedBy ?? "Convert Cake Sheet";
     for (const p of plan) {
       if (p.outcome !== "change") continue;
-      await changeLeadStatus(p.lead!.id, p.target!, {
-        changedBy: opts.changedBy ?? "Convert Cake Sheet",
+      const after = await changeLeadStatus(p.lead!.id, p.target!, {
+        changedBy,
         note: `ชีท Convert Cake: ${p.r.status} (${p.r.sheetLeadId})`,
       });
+      if (after.status !== p.lead!.status) {
+        await recordLeadChanges(project.id, p.lead!.id, { type: "staff", name: changedBy }, [
+          { field: "status", oldValue: p.lead!.status, newValue: after.status },
+        ]);
+      }
+      // Saved per row, so a run that stops half way does not apply the same row again.
+      const { sheetLeadId, ...data } = p.next;
+      await prisma.ccSheetLead.upsert({
+        where: { projectId_sheetLeadId: { projectId: project.id, sheetLeadId } },
+        create: { projectId: project.id, sheetLeadId, ...data },
+        update: data,
+      });
     }
-    const fresh = plan.filter((p) => p.isNew);
+    const rest = plan.filter((p) => p.outcome !== "change");
+    const fresh = rest.filter((p) => p.isNew);
     if (fresh.length) {
       await prisma.ccSheetLead.createMany({
         data: fresh.map((p) => ({ projectId: project.id, ...p.next })),
         skipDuplicates: true,
       });
     }
-    for (const p of plan.filter((p) => !p.isNew && p.dirty)) {
+    for (const p of rest.filter((p) => !p.isNew && p.dirty)) {
       const { sheetLeadId, ...data } = p.next;
       await prisma.ccSheetLead.update({
         where: { projectId_sheetLeadId: { projectId: project.id, sheetLeadId } },

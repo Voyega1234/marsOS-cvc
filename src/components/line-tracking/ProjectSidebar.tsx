@@ -6,13 +6,16 @@ import { usePathname } from 'next/navigation'
 import { useState } from 'react'
 import { BarChart3, Users, Filter, MessagesSquare, Settings, ChevronDown, ChevronRight, ArrowLeft, Pencil } from 'lucide-react'
 import { isConvertCakeProject } from '@/lib/line-tracking/services/convertCakeSheetPlan'
+import type { ProjectFeature } from '@/lib/line-tracking/projectFeatures'
 
 export default function ProjectSidebar({
   projectId,
   projectName,
+  features,
 }: {
   projectId: string
   projectName: string
+  features: ProjectFeature[]
 }) {
   const pathname = usePathname()
   const base = `/line-tracking/projects/${projectId}`
@@ -36,7 +39,7 @@ export default function ProjectSidebar({
     { href: `${base}/settings/conversion-mapping`, label: 'Conversion Mapping' },
     { href: `${base}/settings/lead-changes`, label: 'ประวัติการแก้ไข Lead' },
     // Convert Cake only: status sync from its own lead sheet
-    ...(isConvertCakeProject({ name: projectName })
+    ...(isConvertCakeProject({ name: projectName, features })
       ? [{ href: `${base}/settings/sheet-status-sync`, label: 'ซิงก์สถานะจากชีท' }]
       : []),
   ]

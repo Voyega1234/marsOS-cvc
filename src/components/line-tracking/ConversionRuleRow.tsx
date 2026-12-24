@@ -78,6 +78,17 @@ export function ConversionRuleRow({
                 autoComplete="off"
                 className="mt-1 w-full rounded border border-dashed border-slate-200 px-1.5 py-1 text-xs text-slate-600 placeholder:text-slate-300"
               />
+              {p.id === "google_ads" && (
+                <input
+                  name="action_google_ads"
+                  defaultValue={cfg?.conversionActionId ?? ""}
+                  placeholder="Conversion Action ID ของสถานะนี้"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  title="เว้นว่าง = ใช้ Conversion Action ในการ์ดเชื่อมต่อ Google Ads"
+                  className="mt-1 w-full rounded border border-slate-200 px-1.5 py-1 text-xs text-slate-600 placeholder:text-slate-300"
+                />
+              )}
             </div>
           );
         })}

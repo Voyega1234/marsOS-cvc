@@ -28,6 +28,10 @@ export interface SendContext {
   currency: string;
   projectId: string;
   projectName: string;
+  /** When the event entered the queue. Senders state this as the time of the conversion. */
+  occurredAt?: Date;
+  /** Google Ads: the conversion action of the lead's status, when it has its own. */
+  conversionActionId?: string;
   /** Absent when the lead has no click, or when the click row is gone. */
   click?: ClickSignals;
 }

@@ -45,7 +45,7 @@ export type DailyWindow = {
   to: Date;
   /** The page's window is longer than DAILY_MAX_DAYS, or has no start: only its last days are shown. */
   capped: boolean;
-  /** The first day is not a whole day (a rolling window such as "7 วัน" starts at the current time of day). */
+  /** The first day is not a whole day (a window that starts at a time of day, not at midnight). */
   partialStart: boolean;
   /** The last day is not a whole day (it is still today). */
   partialEnd: boolean;
@@ -75,7 +75,7 @@ export type DailyPoint = {
   leads: number;
   /** Of those leads, how many are closed now. */
   purchases: number;
-  /** Value of those closed leads. */
+  /** Value of the sales closed on that day, whenever the lead came in. */
   revenue: number;
 };
 
@@ -91,12 +91,13 @@ export type DailySeries = Pick<DailyWindow, "capped" | "partialStart" | "partial
 export const EMPTY_DAILY: DailySeries = { points: [], spanDays: 0, capped: false, partialStart: false, partialEnd: false };
 
 /**
- * Folds lead rows into one point per Bangkok day, oldest first, with empty days kept as zeros.
- * A capped window starts at the first day that has a lead, so a young project does not get a
+ * Folds leads and sales into one point per Bangkok day, oldest first, with empty days kept as zeros.
+ * A capped window starts at the first day that has a lead or a sale, so a young project does not get a
  * long run of empty days in front of its data.
  */
 export function bucketDailyLeads(
-  rows: { createdAt: Date; status: string; value: number | null }[],
+  rows: { createdAt: Date; status: string }[],
+  sales: { soldAt: Date; value: number }[],
   window: DailyWindow,
   purchasedStatuses: readonly string[],
 ): DailySeries {
@@ -104,17 +105,24 @@ export function bucketDailyLeads(
   const last = dayIndex(window.to);
   const byDay = new Map<number, DailyPoint>();
   let earliest = Infinity;
-  for (const r of rows) {
-    const i = dayIndex(r.createdAt);
-    if (i < first || i > last) continue;
+  /** The point of a day, or null when the day is outside the window. */
+  const pointOf = (at: Date): DailyPoint | null => {
+    const i = dayIndex(at);
+    if (i < first || i > last) return null;
     earliest = Math.min(earliest, i);
     const p = byDay.get(i) ?? { day: dayKey(i), leads: 0, purchases: 0, revenue: 0 };
-    p.leads += 1;
-    if (purchasedStatuses.includes(r.status)) {
-      p.purchases += 1;
-      p.revenue += r.value ?? 0;
-    }
     byDay.set(i, p);
+    return p;
+  };
+  for (const r of rows) {
+    const p = pointOf(r.createdAt);
+    if (!p) continue;
+    p.leads += 1;
+    if (purchasedStatuses.includes(r.status)) p.purchases += 1;
+  }
+  for (const s of sales) {
+    const p = pointOf(s.soldAt);
+    if (p) p.revenue += s.value;
   }
   const { capped } = window;
   if (capped && earliest === Infinity) return { ...EMPTY_DAILY, capped };

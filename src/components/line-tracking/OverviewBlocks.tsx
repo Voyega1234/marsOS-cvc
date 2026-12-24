@@ -12,7 +12,16 @@ import { DAILY_MAX_DAYS, dayLabel, rateDialMax, type DailySeries } from "@/lib/l
  * through props, so the real page and its sample-data preview render the same markup.
  */
 
-export type PeriodMetrics = { leads: number; purchases: number; revenue: number };
+export type PeriodMetrics = {
+  leads: number;
+  purchases: number;
+  revenue: number;
+  /**
+   * How many sales `revenue` adds up, by the day of the sale. Missing in Mars Reports saved
+   * before revenue moved to the sale date: those counted it by the day the lead came in.
+   */
+  sales?: number;
+};
 
 const CARD = "rounded-2xl border border-gray-200 bg-white p-4 sm:p-5";
 const BLUE = "#1d48f3";
@@ -69,7 +78,11 @@ export function PeriodPerformance({
   currency: string;
 }) {
   const money = (n: number) => fmtMoney(n, currency);
-  const bill = (m: PeriodMetrics) => (m.purchases > 0 ? m.revenue / m.purchases : null);
+  const bill = (m: PeriodMetrics) => {
+    const count = m.sales ?? m.purchases;
+    return count > 0 ? m.revenue / count : null;
+  };
+  const bySaleDate = current.sales !== undefined;
   const rate = (m: PeriodMetrics) => (m.leads > 0 ? (m.purchases / m.leads) * 100 : null);
 
   // The longer of the two revenue bars ends at 80% of the track, so both ends stay visible.
@@ -95,7 +108,7 @@ export function PeriodPerformance({
     },
     {
       label: "ยอดเฉลี่ยต่อบิล",
-      title: "ยอดขาย ÷ จำนวนที่ปิดการขาย",
+      title: bySaleDate ? "ยอดขาย ÷ จำนวนรายการขายในช่วงนี้" : "ยอดขาย ÷ จำนวนที่ปิดการขาย",
       value: curBill != null ? money(curBill) : "—",
       delta: curBill != null && prevBill != null && <Delta cur={curBill} prev={prevBill} />,
       prev: compared ? (prevBill != null ? money(prevBill) : "—") : undefined,
@@ -125,6 +138,11 @@ export function PeriodPerformance({
             <div className="mt-2 text-xs text-gray-500">{notCompared}</div>
           </div>
         )}
+        <p className="mt-2 text-xs text-gray-500">
+          {bySaleDate
+            ? "ยอดขายนับตามวันที่ขาย รวมการซื้อซ้ำ · Leads และปิดการขายนับตามวันที่ lead เข้า"
+            : "ยอดขายนับตามวันที่ lead เข้า ไม่ใช่วันที่ขาย"}
+        </p>
         <div className="mt-5 grid grid-cols-1 gap-x-6 gap-y-4 border-t border-gray-100 pt-4 sm:grid-cols-3">
           {figures.map((f) => (
             <div key={f.label} title={f.title}>
@@ -244,7 +262,7 @@ export function ChannelTable({
       <div className="border-b border-gray-100 px-5 py-4">
         <h2 className="text-base font-semibold text-gray-900">Leads และ ปิดการขาย แยกตามช่องทาง</h2>
         <p className="mt-0.5 text-xs text-gray-500">
-          แถบเทียบกับช่องทางที่มากที่สุดในคอลัมน์เดียวกัน — Leads และ ปิดการขาย ใช้สเกลคนละชุด
+          แถบเทียบกับช่องทางที่มากที่สุดในคอลัมน์เดียวกัน — Leads และ ปิดการขาย ใช้สเกลคนละชุด · Sales นับตามวันที่ lead เข้า ไม่ใช่วันที่ขาย
         </p>
       </div>
       <div className="overflow-x-auto">
@@ -335,8 +353,8 @@ export function LeadPeriodPerformance({
       value: spend != null ? money(spend) : "—",
     },
     {
-      label: "CPA (ต้นทุนต่อ Lead)",
-      title: "งบโฆษณา ÷ จำนวน Leads",
+      label: "CPA (ต่อ lead ทุกช่องทาง)",
+      title: "งบโฆษณา ÷ จำนวน Leads ทุกช่องทาง รวมช่องทางที่ไม่ได้มาจากโฆษณา",
       value: cpa != null ? cpaText(cpa) : "—",
       delta: cpa != null && comparedCpa != null && <Delta cur={cpa} prev={comparedCpa} downIsGood />,
       prev: comparedLeads != null ? (comparedCpa != null ? cpaText(comparedCpa) : "—") : undefined,

@@ -83,6 +83,25 @@ export const LEAD_STATUS_LABEL: Record<LeadStatus, string> = {
   LOST: "หลุด/ไม่สนใจ",
 };
 
+export const CONVERSION_EVENT_STATUS_LABEL: Record<ConversionEventStatus, string> = {
+  PENDING: "รอส่ง",
+  SENT: "ส่งแล้ว",
+  FAILED: "ส่งไม่สำเร็จ",
+  SKIPPED: "ข้าม",
+};
+
+export const CONVERSION_STATE_LABEL: Record<ConversionState, string> = {
+  NOT_READY: "ยังไม่ส่ง",
+  QUEUED: "รอส่ง",
+  SENT: "ส่งแล้ว",
+  FAILED: "ส่งไม่สำเร็จ",
+  SKIPPED: "ข้าม",
+};
+
+// Shown before pausing, from the Overview button and the projects list.
+export const PAUSE_PROJECT_CONFIRM =
+  "Pause โปรเจกต์นี้?\n\nระหว่าง Pause ระบบไม่บันทึกคลิกและ Lead ใหม่ ไม่อ่านแชทหรือสลิป ไม่ส่ง Conversion และ Looker Studio ดึงข้อมูลไม่ได้ (ลิงก์ยังพาลูกค้าไป LINE ได้ตามปกติ)\n\nข้อมูลช่วงที่ Pause ย้อนกลับมาเก็บไม่ได้";
+
 export const PROJECT_STATUS_LABEL: Record<ProjectStatus, string> = {
   DRAFT: "ร่าง",
   SETUP: "กำลังตั้งค่า",

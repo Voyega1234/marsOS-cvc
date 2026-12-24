@@ -22,7 +22,7 @@ export function PayloadViewer({
   return (
     <>
       <button type="button" className="btn-secondary text-xs" onClick={() => setOpen((v) => !v)}>
-        {open ? "ซ่อน payload" : "View payload"}
+        {open ? "ซ่อน payload" : "ดู payload"}
       </button>
       {open && (
         <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-2">

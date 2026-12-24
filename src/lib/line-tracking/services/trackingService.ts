@@ -4,7 +4,7 @@ import type { TrackingPlatform } from "@/lib/line-tracking/enums";
 import type { AdClick } from "@prisma/client";
 import { classifyChannel } from "./channelService";
 import { saveBrowserIds } from "./clickSignalService";
-import { cleanGoogleBraid, cleanLineClickId, hasBrowserIds, isPlausibleClickId, type BrowserIds } from "@/lib/line-tracking/browserIds";
+import { cleanGoogleBraid, cleanLineClickId, coerceTrackBody, hasBrowserIds, isPlausibleClickId, type BrowserIds } from "@/lib/line-tracking/browserIds";
 
 export function getTrackingBaseUrl(): string {
   // Tracking links / embed must point at the PUBLIC production domain (where the embed
@@ -135,6 +135,8 @@ export interface CapturedParams {
   gaClientId?: string;
   /** Ids read from a redirect link (gbraid, wbraid, ldtag_cl); stored with the click as browser ids. */
   browserIds?: BrowserIds;
+  /** Ids that only help to pick the channel; for callers that store the browser ids themselves. */
+  channelIds?: BrowserIds;
   landingUrl?: string;
   referrer?: string;
   userAgent?: string;
@@ -152,6 +154,7 @@ export async function recordAdClick(
   params: CapturedParams
 ): Promise<AdClick> {
   const clickId = `clk_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+  const adIds = params.channelIds ?? params.browserIds;
   const { channel, channelGroup } = classifyChannel({
     source: params.source,
     medium: params.medium,
@@ -161,6 +164,9 @@ export async function recordAdClick(
     msclkid: params.msclkid,
     twclid: params.twclid,
     scclid: params.scclid,
+    gbraid: adIds?.gbraid,
+    wbraid: adIds?.wbraid,
+    lineClickId: adIds?.lineClickId,
     referrer: params.referrer,
   });
   const click = await prisma.adClick.create({
@@ -257,5 +263,36 @@ export function extractParams(sp: URLSearchParams): CapturedParams {
     scclid: c("scclid", "sc_click_id", "ScCid"),
     gaClientId: c("ga_client_id", "_ga"),
     browserIds,
+  };
+}
+
+/**
+ * The same length limits as the public tracking body, for the redirect links (/go, /t)
+ * whose values also come from whoever wrote the URL. An over-long value is dropped.
+ */
+export function capCapturedParams(params: CapturedParams): CapturedParams {
+  const { browserIds, channelIds, lineClickedAt, landingUrl, ...text } = params;
+  const capped = coerceTrackBody({ ...text, landing_url: landingUrl });
+  return {
+    source: capped.source,
+    medium: capped.medium,
+    campaign: capped.campaign,
+    adset: capped.adset,
+    content: capped.content,
+    keyword: capped.keyword,
+    gclid: capped.gclid,
+    fbclid: capped.fbclid,
+    ttclid: capped.ttclid,
+    msclkid: capped.msclkid,
+    twclid: capped.twclid,
+    scclid: capped.scclid,
+    gaClientId: capped.gaClientId,
+    referrer: capped.referrer,
+    userAgent: capped.userAgent,
+    ip: capped.ip,
+    landingUrl: capped.landing_url,
+    browserIds,
+    channelIds,
+    lineClickedAt,
   };
 }

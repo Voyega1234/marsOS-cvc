@@ -9,6 +9,8 @@ import { ChartLegend } from "@/components/line-tracking/chart-legend";
 import { LazyDonutChart as DonutChart } from "@/components/line-tracking/LazyDonutChart";
 import { fmtMoney } from "@/lib/line-tracking/format";
 import { DATE_RANGES, resolveRange, activeRangeKey } from "@/lib/line-tracking/date-range";
+import { overviewQuery } from "@/lib/line-tracking/overview";
+import { conversionPercent } from "@/lib/line-tracking/funnelStages";
 import { compareParams, delta, resolveCompare } from "@/lib/line-tracking/compare";
 import { CompareFilter, DeltaBadge } from "@/components/line-tracking/CompareFilter";
 import { guardProjectPage } from "@/lib/line-tracking/pageGuard";
@@ -17,17 +19,18 @@ export const dynamic = "force-dynamic";
 
 // Warm funnel palette (top → bottom) matching the reference infographic.
 // น้ำเงิน → ฟ้า → ฟ้าอ่อน (blue → sky → light sky)
-const COLORS = ["#0618df", "#1d48f3", "#1d48f3", "#0ea5e9", "#38bdf8", "#7dd3fc", "#bae6fd"];
-const ICONS = ["📢", "👉", "💬", "✍️", "⭐", "🧾", "💰"];
-const DESC = [
-  "คนเข้าเว็บ (นับ 1 ต่อคน ไม่ใช่ต่อครั้ง)",
-  "กดปุ่ม Add LINE (ทุกช่องทาง)",
-  "เพิ่มเพื่อนสำเร็จ",
-  "เริ่มทักแชตกับเรา",
-  "Lead คุณภาพผ่านเกณฑ์",
-  "เสนอราคาแล้ว",
-  "ปิดการขาย / จ่ายเงิน",
-];
+// Keyed by stage, not position: some projects have the extra "booked" stage.
+type StageStyle = { color: string; darkText: boolean; icon: string; desc: string };
+const STAGE_STYLE: Record<string, StageStyle> = {
+  click: { color: "#0618df", darkText: false, icon: "📢", desc: "คนเข้าเว็บ (นับ 1 ต่อคน ไม่ใช่ต่อครั้ง)" },
+  lineclick: { color: "#1d48f3", darkText: false, icon: "👉", desc: "กดปุ่ม Add LINE (ทุกช่องทาง)" },
+  add: { color: "#1d48f3", darkText: false, icon: "💬", desc: "เพิ่มเพื่อนสำเร็จ" },
+  contact: { color: "#0ea5e9", darkText: false, icon: "✍️", desc: "เริ่มทักแชตกับเรา" },
+  qualified: { color: "#38bdf8", darkText: true, icon: "⭐", desc: "Lead คุณภาพผ่านเกณฑ์" },
+  quote: { color: "#7dd3fc", darkText: true, icon: "🧾", desc: "เสนอราคาแล้ว" },
+  booked: { color: "#7dd3fc", darkText: true, icon: "📅", desc: "จองสำเร็จ" },
+  purchase: { color: "#bae6fd", darkText: true, icon: "💰", desc: "ปิดการขาย / จ่ายเงิน" },
+};
 
 /** The comparison period's value under a table cell's own number. Nothing when no comparison is on. */
 function Was({ cur, prev, text }: { cur: number; prev: number | undefined; text?: string }) {
@@ -48,7 +51,8 @@ export default async function FunnelPage({
 }) {
   const { projectId } = await params;
   await guardProjectPage(projectId, { clientAllowed: true });
-  const query = await searchParams;
+  // Opens on the last 7 days, the same default as the Overview.
+  const query = overviewQuery(await searchParams);
   const range = resolveRange(query);
   // "เทียบกับ": off until a comparison is picked. Then the same numbers are read for that window too.
   const compare = resolveCompare(query, range, { fallback: "off" });
@@ -64,12 +68,12 @@ export default async function FunnelPage({
   ]);
   if (!project) notFound();
 
-  const top = funnel.stages[0].count || 1;
   const purchase = funnel.stages[funnel.stages.length - 1];
-  const cvr = top > 0 ? (purchase.count / top) * 100 : 0;
+  const cvr = conversionPercent(purchase.count, funnel.stages[0].count);
+  const percentText = (value: number | null) => (value == null ? "—" : `${value.toFixed(2)}%`);
   const channelDonut = channels.map((c) => ({ name: c.channelGroup, value: c.leads }));
   const bestCvrChannel = [...channelFunnel]
-    .filter((c) => c.visits > 0 && c.purchases > 0)
+    .filter((c) => c.visits > 0 && c.purchases > 0 && c.purchases <= c.visits)
     .sort((a, b) => b.purchases / b.visits - a.purchases / a.visits)[0]?.channel;
   const activeRange = activeRangeKey(query);
   const N = funnel.stages.length;
@@ -82,7 +86,7 @@ export default async function FunnelPage({
   const cmpQs = cmpKeep.length ? `&${new URLSearchParams(cmpKeep).toString()}` : "";
   const prevStage = (key: string) => prevFunnel?.stages.find((s) => s.key === key)?.count;
   const prevPurchase = prevFunnel ? prevFunnel.stages[prevFunnel.stages.length - 1].count : undefined;
-  const prevCvr = prevFunnel && prevFunnel.stages[0].count > 0 ? ((prevPurchase ?? 0) / prevFunnel.stages[0].count) * 100 : 0;
+  const prevCvr = prevFunnel ? conversionPercent(prevPurchase ?? 0, prevFunnel.stages[0].count) : null;
   const was = (cur: number, prev: number | undefined, text?: string) =>
     prev === undefined ? undefined : `ช่วงเทียบ ${text ?? prev.toLocaleString()} · ${delta(cur, prev).text}`;
   const prevByChannel = new Map((prevChannelFunnel ?? []).map((c) => [c.channel, c]));
@@ -139,14 +143,15 @@ export default async function FunnelPage({
         <TintTile label="ปิดการขาย" value={purchase.count.toLocaleString()} sub={was(purchase.count, prevPurchase)} />
         <TintTile tint="mint" label="ยอดขายรวม" value={fmtMoney(funnel.revenue, project.currency)} sub={was(funnel.revenue, prevFunnel?.revenue, prevFunnel ? fmtMoney(prevFunnel.revenue, project.currency) : undefined)} />
       </div>
+      <p className="text-xs text-gray-500">ยอดขาย (รวมคอลัมน์ Sales) นับตามวันที่ขาย รวมการซื้อซ้ำ · ตัวเลขอื่นนับตามวันที่ lead เข้า</p>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Trapezoid funnel */}
         <div className="lg:col-span-2">
           <div className="card p-4 sm:p-5">
             <div className="mx-auto mb-5 w-fit max-w-full rounded-2xl bg-blue-600 px-4 py-2 text-center sm:rounded-full sm:px-6 text-sm font-bold text-white">
-              Marketing Funnel · conversion {cvr.toFixed(2)}%
-              {prevFunnel && <span className="font-medium"> (ช่วงเทียบ {prevCvr.toFixed(2)}%)</span>}
+              Marketing Funnel · conversion {percentText(cvr)}
+              {prevFunnel && <span className="font-medium"> (ช่วงเทียบ {percentText(prevCvr)})</span>}
             </div>
             <div>
               {funnel.stages.map((s, i) => {
@@ -154,17 +159,20 @@ export default async function FunnelPage({
                 const botW = widthAt(i + 1);
                 const clip = `polygon(${(100 - topW) / 2}% 0, ${(100 + topW) / 2}% 0, ${(100 + botW) / 2}% 100%, ${(100 - botW) / 2}% 100%)`;
                 const prev = i === 0 ? null : funnel.stages[i - 1].count;
-                const stepRate = prev && prev > 0 ? (s.count / prev) * 100 : null;
+                // More than the step before: they reached this one another way, so no rate.
+                const overStep = prev !== null && s.count > prev;
+                const stepRate = prev !== null ? conversionPercent(s.count, prev) : null;
+                const style = STAGE_STYLE[s.key];
                 const before = prevStage(s.key);
                 return (
                   <div key={s.key} className="flex items-stretch">
                     {/* funnel band */}
                     <div className="w-1/2">
                       <div
-                        className={`-mt-px flex h-full min-h-[62px] items-center justify-center gap-1 sm:gap-2 ${i >= 4 ? "text-blue-950" : "text-white"}`}
-                        style={{ background: COLORS[i], clipPath: clip }}
+                        className={`-mt-px flex h-full min-h-[62px] items-center justify-center gap-1 sm:gap-2 ${style.darkText ? "text-blue-950" : "text-white"}`}
+                        style={{ background: style.color, clipPath: clip }}
                       >
-                        <span className="text-base sm:text-lg">{ICONS[i]}</span>
+                        <span className="text-base sm:text-lg">{style.icon}</span>
                         <span className="text-base font-extrabold sm:text-lg">{s.count.toLocaleString()}</span>
                       </div>
                     </div>
@@ -172,13 +180,19 @@ export default async function FunnelPage({
                     <div className="flex min-w-0 flex-1 flex-col justify-center pl-3 sm:pl-4">
                       <div className="break-words text-sm font-bold text-gray-800">
                         {s.label}
+                        {overStep && (
+                          <span className="ml-2 align-middle">
+                            <DotPill tone="amber">—</DotPill>
+                          </span>
+                        )}
                         {stepRate !== null && (
                           <span className="ml-2 align-middle">
                             <DotPill tone={stepRate < 60 ? "red" : stepRate < 100 ? "amber" : "green"}>↓ {stepRate.toFixed(0)}%</DotPill>
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-gray-500">{DESC[i]}</div>
+                      <div className="text-xs text-gray-500">{style.desc}</div>
+                      {overStep && <div className="text-xs text-amber-700">บางคนแอด LINE โดยไม่ผ่านเว็บไซต์</div>}
                       {before !== undefined && (
                         <div className="text-xs text-gray-400">
                           ช่วงเทียบ: {before.toLocaleString()}{" "}
@@ -248,7 +262,7 @@ export default async function FunnelPage({
             <tbody className="divide-y divide-gray-100">
               {channelRows.length === 0 && <EmptyRow colSpan={10} text="ยังไม่มีข้อมูลในช่วงนี้" />}
               {channelRows.map((c) => {
-                const rate = c.visits > 0 ? (c.purchases / c.visits) * 100 : 0;
+                const rate = conversionPercent(c.purchases, c.visits) ?? 0;
                 // With a comparison on, a channel the other period does not have counts as zero there.
                 const p = prevChannelFunnel ? prevByChannel.get(c.channel) : undefined;
                 const z = prevChannelFunnel ? 0 : undefined;

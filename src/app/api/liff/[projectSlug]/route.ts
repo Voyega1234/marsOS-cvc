@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isTrackingPaused } from "@/lib/line-tracking/projectPause";
 import { getProjectBySlug } from "@/lib/line-tracking/services/projectService";
 import { getConnectionConfig } from "@/lib/line-tracking/services/connectionStore";
 import { recordAdClick } from "@/lib/line-tracking/services/trackingService";
 import { upsertLineUser } from "@/lib/line-tracking/services/lineService";
 import type { LineConfig } from "@/lib/line-tracking/connectors";
+import { asBodyObject, coerceTrackBody } from "@/lib/line-tracking/browserIds";
 
 /**
  * LIFF tracking endpoint — supports "LINE-domain-only" links:
@@ -35,13 +37,6 @@ export async function GET(
   });
 }
 
-interface LiffTrackBody {
-  accessToken?: string;
-  query?: Record<string, string>;
-  landingUrl?: string;
-  referrer?: string;
-}
-
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ projectSlug: string }> }
@@ -50,13 +45,21 @@ export async function POST(
   const project = await getProjectBySlug(projectSlug);
   if (!project) return NextResponse.json({ error: "project not found" }, { status: 404 });
 
-  let body: LiffTrackBody = {};
+  // A paused project records nothing; the LIFF page still forwards to the add-friend address.
+  if (isTrackingPaused(project)) {
+    const { addFriendUrl } = await getConnectionConfig<LineConfig>(project.id, "LINE");
+    return NextResponse.json({ ok: true, clickId: null, addFriendUrl: addFriendUrl ?? null });
+  }
+
+  let raw: unknown = {};
   try {
-    body = (await req.json()) as LiffTrackBody;
+    raw = await req.json();
   } catch {
     /* keep empty body */
   }
-  if (!body.accessToken) {
+  const body = asBodyObject(raw);
+  const accessToken = typeof body.accessToken === "string" ? body.accessToken : "";
+  if (!accessToken) {
     return NextResponse.json({ error: "accessToken required" }, { status: 400 });
   }
 
@@ -70,41 +73,46 @@ export async function POST(
   //    the verify checks pass; a failure is held back until then, so every answer below is
   //    the same as when the two calls ran one after the other.
   const profilePending = fetch("https://api.line.me/v2/profile", {
-    headers: { Authorization: `Bearer ${body.accessToken}` },
+    headers: { Authorization: `Bearer ${accessToken}` },
     signal: AbortSignal.timeout(10_000),
   }).then(
     (res) => ({ res, error: null as unknown }),
     (error: unknown) => ({ res: null, error })
   );
-  const verifyRes = await fetch(
-    `https://api.line.me/oauth2/v2.1/verify?access_token=${encodeURIComponent(body.accessToken)}`,
-    { signal: AbortSignal.timeout(10_000) }
-  );
-  if (!verifyRes.ok) {
-    return NextResponse.json({ error: "invalid access token" }, { status: 401 });
-  }
-  const verify = (await verifyRes.json()) as { client_id?: string };
-  if (config.loginChannelId && verify.client_id !== config.loginChannelId) {
-    return NextResponse.json({ error: "token belongs to another channel" }, { status: 401 });
-  }
+  // A LIFF id starts with the id of the Login channel it belongs to.
+  const expectedChannelId = config.loginChannelId || config.liffId?.split("-")[0];
+  let profile: { userId?: string; displayName?: string; pictureUrl?: string };
+  try {
+    const verifyRes = await fetch(
+      `https://api.line.me/oauth2/v2.1/verify?access_token=${encodeURIComponent(accessToken)}`,
+      { signal: AbortSignal.timeout(10_000) }
+    );
+    if (!verifyRes.ok) {
+      return NextResponse.json({ error: "invalid access token" }, { status: 401 });
+    }
+    const verify = (await verifyRes.json()) as { client_id?: string };
+    if (!expectedChannelId || verify.client_id !== expectedChannelId) {
+      return NextResponse.json({ error: "token belongs to another channel" }, { status: 401 });
+    }
 
-  const profileOutcome = await profilePending;
-  if (!profileOutcome.res) throw profileOutcome.error;
-  const profileRes = profileOutcome.res;
-  if (!profileRes.ok) {
-    return NextResponse.json({ error: "profile fetch failed" }, { status: 401 });
+    const profileOutcome = await profilePending;
+    if (!profileOutcome.res) throw profileOutcome.error;
+    if (!profileOutcome.res.ok) {
+      return NextResponse.json({ error: "profile fetch failed" }, { status: 401 });
+    }
+    profile = await profileOutcome.res.json();
+  } catch (err) {
+    console.error("[liff] LINE call failed", err);
+    return NextResponse.json({ error: "LINE request failed" }, { status: 502 });
   }
-  const profile = (await profileRes.json()) as {
-    userId?: string;
-    displayName?: string;
-    pictureUrl?: string;
-  };
   if (!profile.userId) {
     return NextResponse.json({ error: "no userId in profile" }, { status: 401 });
   }
 
   // 2) Record the click (source defaults keep LIFF traffic identifiable).
-  const q = body.query ?? {};
+  // Same type, length and click-id checks as the public tracking endpoint.
+  const q = coerceTrackBody(body.query);
+  const page = coerceTrackBody({ landing_url: body.landingUrl, referrer: body.referrer });
   const click = await recordAdClick(project.id, {
     source: q.utm_source || q.src || "line-liff",
     medium: q.utm_medium || "liff",
@@ -118,8 +126,8 @@ export async function POST(
     msclkid: q.msclkid,
     twclid: q.twclid,
     scclid: q.scclid,
-    landingUrl: body.landingUrl,
-    referrer: body.referrer,
+    landingUrl: page.landing_url,
+    referrer: page.referrer,
     userAgent: req.headers.get("user-agent") ?? undefined,
     ip: req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? undefined,
     // Opening the LIFF link IS an add-LINE intent — mark it so the 3h-window

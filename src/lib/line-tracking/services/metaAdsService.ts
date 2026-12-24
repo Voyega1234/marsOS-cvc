@@ -1,6 +1,8 @@
 import { createHash } from "crypto";
 import type { MetaAdsConfig } from "@/lib/line-tracking/connectors";
 import type { SendContext, SendResult } from "./senderTypes";
+import { saleSuffix } from "@/lib/line-tracking/saleId";
+import { conversionSeconds, sendSignal } from "./senderRuntime";
 import { fbcFor } from "@/lib/line-tracking/browserIds";
 
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
@@ -26,7 +28,7 @@ export function normalizePhoneForMeta(raw: string, defaultCountry = "66"): strin
  */
 export function buildMetaPayload(config: MetaAdsConfig, ctx: SendContext) {
   const { lead, eventName, value, currency, click } = ctx;
-  const eventTime = Math.floor(Date.now() / 1000);
+  const eventTime = conversionSeconds(ctx);
   // fbc ต้องใส่ "เวลาที่คลิกโฆษณา" ไม่ใช่เวลาที่ยิง event เข้ามา — ใช้เวลาที่คลิกถูกบันทึก
   // (ไม่มีคลิกก็ใช้เวลาที่ lead ถูกสร้าง) ถ้าใส่เวลาส่ง Meta จะอ่าน recency ของคลิกผิดและ match แย่ลง
   // หน่วยต้องเป็น "มิลลิวินาที" ตามเอกสาร Meta — ของเดิมส่งเป็นวินาที Meta อ่านเป็นปี 1970
@@ -51,7 +53,7 @@ export function buildMetaPayload(config: MetaAdsConfig, ctx: SendContext) {
         event_name: eventName,
         event_time: eventTime,
         action_source: "chat",
-        event_id: `lead.${lead.id}.${eventName}`,
+        event_id: `lead.${lead.id}.${eventName}${saleSuffix(lead)}`,
         event_source_url: sourceUrl,
         user_data: {
           fbc,
@@ -88,6 +90,7 @@ export async function sendMetaTestEvent(
   try {
     const res = await fetch(url, {
       method: "POST",
+      signal: sendSignal(),
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         data: [
@@ -144,6 +147,7 @@ export async function sendMeta(
   try {
     const res = await fetch(url, {
       method: "POST",
+      signal: sendSignal(),
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         data: (request as { data: unknown[] }).data,
@@ -154,13 +158,14 @@ export async function sendMeta(
       events_received?: number;
       error?: { message?: string };
     };
-    const ok = res.ok && !json.error;
+    // Meta can answer 200 and take nothing; only a counted event was received.
+    const ok = res.ok && !json.error && (json.events_received ?? 0) >= 1;
     return {
       ok,
       mock: false,
       request,
       response: { status: res.status, ...json },
-      error: ok ? undefined : json.error?.message || `Meta responded ${res.status}`,
+      error: ok ? undefined : json.error?.message || `Meta ตอบกลับ ${res.status} แต่ไม่ได้รับ event (events_received = ${json.events_received ?? 0})`,
     };
   } catch (err) {
     return {

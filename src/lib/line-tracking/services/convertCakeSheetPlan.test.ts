@@ -146,3 +146,68 @@ test("changes per run are capped; the rest wait", () => {
   assert.deepEqual(plan.map((p) => p.outcome), ["change", "deferred"]);
   assert.equal(plan[1].next.appliedStatus, null);
 });
+
+test("the first key that hits several leads ends the search as ambiguous", () => {
+  const rows = parseCcSheet([["Lead ID", "Status", "Phone", "Name"], ["LD-1", "S", "0811111111", "Somchai"]])!.rows;
+  const leads = [
+    lead("a", "NEW", { phone: "0811111111" }),
+    lead("b", "NEW", { phone: "0811111111" }),
+    lead("c", "NEW", { fullName: "Somchai" }),
+  ];
+  const [p] = planCcSync({ rows, leads, links: [], map: { S: "WON" } });
+  assert.equal(p.outcome, "ambiguous");
+  assert.equal(p.next.leadId, null);
+});
+
+test("an unknown phone or LINE id never falls through to a name match", () => {
+  const rows = parseCcSheet([
+    ["Lead ID", "Status", "Phone", "LINE user id", "Name"],
+    ["LD-1", "S", "0811111111", "", "Somchai"],
+    ["LD-2", "S", "", UID, "Somsri"],
+    ["LD-3", "S", "", "", "Somying"],
+  ])!.rows;
+  const leads = [
+    lead("a", "NEW", { fullName: "Somchai" }),
+    lead("b", "NEW", { fullName: "Somsri" }),
+    lead("c", "NEW", { fullName: "Somying" }),
+  ];
+  const plan = planCcSync({ rows, leads, links: [], map: { S: "WON" } });
+  assert.deepEqual(plan.map((p) => p.outcome), ["notfound", "notfound", "change"]);
+  assert.equal(plan[2].matchedBy, "name");
+});
+
+test("a LINE id column wins over ids written elsewhere in the row", () => {
+  const rows = parseCcSheet([["Lead ID", "Status", "LINE user id", "Note"], ["LD-1", "S", "", `friend of ${UID}`]])!.rows;
+  assert.equal(rows[0].lineUserId, "");
+});
+
+test("a stored link is not used when the row now points at another lead", () => {
+  const rows = parseCcSheet([["Lead ID", "Status", "Phone"], ["LD-1", "J. Signed", "0822222222"]])!.rows;
+  const link: LinkLite = { sheetLeadId: "LD-1", leadId: "a", matchedBy: "phone", sheetStatus: "C", appliedStatus: "CONTACTED", note: null };
+  const leads = [lead("a", "CONTACTED", { phone: "0811111111" }), lead("b", "NEW", { phone: "0822222222" })];
+  const [p] = planCcSync({ rows, leads, links: [link], map: { "J. Signed": "WON" } });
+  assert.equal(p.outcome, "ambiguous");
+  assert.equal(p.lead, null);
+  assert.deepEqual(p.next, link);
+  assert.equal(p.dirty, false);
+});
+
+test("WON is never lowered but may move to PAID", () => {
+  const rows = parseCcSheet([["Lead ID", "Status", "Phone"], ["LD-1", "S", "0811111111"]])!.rows;
+  const run = (status: string, target: "LOST" | "QUOTED" | "PAID") =>
+    planCcSync({ rows, leads: [lead("a", status, { phone: "0811111111" })], links: [], map: { S: target } })[0].outcome;
+  assert.equal(run("WON", "LOST"), "paid");
+  assert.equal(run("WON", "QUOTED"), "paid");
+  assert.equal(run("WON", "PAID"), "change");
+  assert.equal(run("PAID", "QUOTED"), "paid");
+});
+
+test("negated or waiting statuses get no success suggestion", () => {
+  for (const label of [
+    "Won't buy", "Not signed", "Not qualified", "Disqualified", "Unsigned", "Wonderful", "ยังไม่เซ็น", "ไม่ won",
+    "ยกเลิก won", "รอ signed", "Pending signed",
+  ]) {
+    assert.equal(suggestStatus(label), "", label);
+  }
+  assert.equal(suggestStatus("Won"), "WON");
+});

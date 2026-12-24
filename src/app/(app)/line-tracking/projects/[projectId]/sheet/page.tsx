@@ -40,16 +40,22 @@ export default async function SheetPage({ params }: { params: Promise<{ projectI
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <SectionCard title="การตั้งค่า Sheet">
           <dl className="space-y-2 text-sm">
-            <Row label="Sheet URL" value={config.sheetUrl || "— (ยังไม่ตั้งค่า)"} />
-            <Row label="Sheet ID" value={config.sheetId || "—"} />
-            <Row label="Tab name" value={config.tabName || "Leads"} />
-            <Row label="Service account" value={config.serviceAccountJson ? "✓ ตั้งค่าแล้ว (ซ่อน)" : "— ยังไม่ตั้งค่า"} />
-            <Row label="Last sync" value={lastSync ? fmtDate(lastSync.createdAt) : "ยังไม่เคยซิงก์"} />
+            <Row label="ลิงก์ชีท" value={config.sheetUrl || "— (ยังไม่ตั้งค่า)"} />
+            <Row label="รหัสชีท" value={config.sheetId || "—"} />
+            <Row label="ชื่อแท็บ" value={config.tabName || "Leads"} />
+            <Row label="บัญชีบริการ (Service account)" value={config.serviceAccountJson ? "✓ ตั้งค่าแล้ว (ซ่อน)" : "— ยังไม่ตั้งค่า"} />
+            <Row label="ซิงก์ล่าสุด" value={lastSync ? fmtDate(lastSync.createdAt) : "ยังไม่เคยซิงก์"} />
             <div className="flex items-center gap-2 pt-1">
-              <span className="text-slate-400">Sync status:</span>
+              <span className="text-slate-400">สถานะการซิงก์:</span>
               {lastSync ? <StatusBadge status={lastSync.status} /> : <span className="text-slate-400">—</span>}
             </div>
           </dl>
+          {lastSync && (
+            <p className="mt-3 rounded-lg bg-slate-100 p-2 text-xs text-slate-600">
+              ผลล่าสุด ({directionLabel(lastSync.direction)}): {lastSync.details}
+              {lastSync.errorMessage && <span className="block text-rose-500">{lastSync.errorMessage}</span>}
+            </p>
+          )}
           {!real && (
             <p className="mt-3 rounded-lg bg-amber-50 p-2 text-xs text-amber-700">
               โหมด Mock — ตั้งค่า Service Account JSON + Sheet ID ที่ Setup → Connect Google Sheet เพื่อใช้งานจริง
@@ -57,44 +63,44 @@ export default async function SheetPage({ params }: { params: Promise<{ projectI
           )}
         </SectionCard>
 
-        <SectionCard title="Column mapping">
+        <SectionCard title="คอลัมน์ในชีท">
           <div className="flex flex-wrap gap-1">
             {SHEET_COLUMNS.map((c) => (
               <span key={c} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium bg-slate-100 text-slate-600">{c}</span>
             ))}
           </div>
-          <div className="mt-4 flex flex-wrap gap-2">
+          <p className="mt-4 text-xs text-slate-500">
+            การส่งเข้าชีทจะเพิ่มเฉพาะ Lead ที่ยังไม่มีในชีทเท่านั้น ส่วนการดึงสถานะจะไม่ถอยสถานะ Lead กลับ
+            และไม่แตะ Lead ที่ WON หรือ PAID (ยกเว้น WON เลื่อนเป็น PAID)
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
             <form action={sheetPushAction}>
               <input type="hidden" name="projectId" value={project.id} />
-              <button className="btn-primary text-sm" type="submit">⬆ Push leads to Sheet</button>
-            </form>
-            <form action={sheetPushAction}>
-              <input type="hidden" name="projectId" value={project.id} />
-              <button className="btn-secondary text-sm" type="submit">Push sample lead</button>
+              <button className="btn-primary text-sm" type="submit">⬆ ส่ง Lead เข้าชีท</button>
             </form>
             <form action={sheetPullAction}>
               <input type="hidden" name="projectId" value={project.id} />
-              <button className="btn-secondary text-sm" type="submit">⬇ Import statuses</button>
+              <button className="btn-secondary text-sm" type="submit">⬇ ดึงสถานะจากชีท</button>
             </form>
           </div>
         </SectionCard>
       </div>
 
-      <SectionCard title="Sync logs">
+      <SectionCard title="ประวัติการซิงก์">
         <div className="overflow-x-auto"><ResizableTable storageKey="lt-sheet" className="min-w-full">
           <thead>
             <tr className="border-b border-slate-100">
-              <th className="th">Direction</th>
-              <th className="th">Status</th>
-              <th className="th">Details</th>
-              <th className="th">Time</th>
+              <th className="th">ทิศทาง</th>
+              <th className="th">สถานะ</th>
+              <th className="th">รายละเอียด</th>
+              <th className="th">เวลา</th>
             </tr>
           </thead>
           <tbody>
             {logs.length === 0 && <EmptyRow colSpan={4} text="ยังไม่มี log การซิงก์" />}
             {logs.map((log) => (
               <tr key={log.id} className="border-b border-slate-50">
-                <td className="td">{log.direction}</td>
+                <td className="td">{directionLabel(log.direction)}</td>
                 <td className="td"><StatusBadge status={log.status} /></td>
                 <td className="td text-slate-500">
                   {log.details}
@@ -108,6 +114,10 @@ export default async function SheetPage({ params }: { params: Promise<{ projectI
       </SectionCard>
     </div>
   );
+}
+
+function directionLabel(direction: string): string {
+  return direction === "PUSH" ? "ส่งเข้าชีท" : "ดึงจากชีท";
 }
 
 function Row({ label, value }: { label: string; value: string }) {

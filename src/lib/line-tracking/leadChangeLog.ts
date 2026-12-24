@@ -55,7 +55,8 @@ export async function recentLeadChanges(
 ): Promise<LeadChangeRow[] | null> {
   try {
     return await prisma.ltLeadChange.findMany({
-      where: { projectId, ...(opts.actorType ? { actorType: opts.actorType } : {}) },
+      // "sale" rows keep earlier sales (services/sales.ts), they are not edits.
+      where: { projectId, field: { not: 'sale' }, ...(opts.actorType ? { actorType: opts.actorType } : {}) },
       orderBy: { createdAt: 'desc' },
       take: opts.take ?? 100,
     })

@@ -39,6 +39,8 @@ export type ImportRow = {
   leadStatus: string | null;
   kind: ImportKind | null;
   outcome: ImportOutcome;
+  /** Why the stage cell gives no stage (Thai, shown to staff); null otherwise. */
+  reason: string | null;
   /** Moves the lead to IMPORT_TARGET[kind] (false when it is already there or past it). */
   changeStatus: boolean;
   /**
@@ -176,11 +178,35 @@ export function surveyText(dateCell: string, timeCell: string): string {
   return out.replace(/[\r\n]/g, " ");
 }
 
-// MFactors' "สถานะ" column: "ติดตั้ง" = WON, "รอพิจรณา" (pending decision) = QUALIFIED.
-function stageOf(text: string): ImportKind | null {
-  if (/ติดตั้ง|install/i.test(text)) return "install";
-  if (/พิจ(า)?รณา|สำรวจ|survey|นัด/i.test(text)) return "survey";
-  return null;
+/** Cancelled or negative: no stage at all. */
+const STAGE_NEGATIVE = /ยกเลิก|ไม่|cancel|uninstall|\bnot\b|n['’]t\b|\bno\b|\bnever\b/i;
+const STAGE_INSTALL = /ติดตั้ง|\binstall/i;
+const STAGE_SURVEY = /พิจ(า)?รณา|สำรวจ|survey|นัด/i;
+const INSTALL_POSTPONED = /เลื่อน|postpone|reschedul/i;
+/** Install is only booked, awaited or being considered: survey-level progress at most. */
+const INSTALL_AHEAD =
+  /(รอ|นัด|กำลัง|จะ|เตรียม|กำหนด|คิว|พิจ(า)?รณา|สำรวจ|ก่อน|สนใจ|ต้องการ)[^\n]{0,12}?ติดตั้ง|pending|waiting|schedul|appoint|before|plan/i;
+const INSTALL_DONE = /ติดตั้ง\s*(แล้ว|เสร็จ|เรียบร้อย)|\binstalled\b/i;
+const INSTALL_AWAITED = /(รอ|นัด|จะ)[^\n]{0,6}?ติดตั้ง|pending|waiting/i;
+
+export type StageReading = { kind: ImportKind | null; reason: string | null };
+
+/**
+ * MFactors' "สถานะ" column: "ติดตั้ง" = WON, "รอพิจรณา" (pending decision) = QUALIFIED.
+ * An empty cell takes the stage staff picked; text that says something else never does.
+ */
+export function stageOf(text: string, defaultKind: ImportKind | null): StageReading {
+  const t = text.trim();
+  if (!t) return { kind: defaultKind, reason: null };
+  const shown = `“${t.slice(0, 40)}”`;
+  if (STAGE_NEGATIVE.test(t)) return { kind: null, reason: `สถานะ ${shown} เป็นการยกเลิก / ปฏิเสธ — ข้าม` };
+  if (STAGE_INSTALL.test(t)) {
+    if (INSTALL_POSTPONED.test(t)) return { kind: null, reason: `สถานะ ${shown} เลื่อนการติดตั้ง — ข้าม` };
+    if (INSTALL_DONE.test(t) && !INSTALL_AWAITED.test(t)) return { kind: "install", reason: null };
+    return { kind: INSTALL_AHEAD.test(t) ? "survey" : "install", reason: null };
+  }
+  if (STAGE_SURVEY.test(t)) return { kind: "survey", reason: null };
+  return { kind: null, reason: `ไม่รู้จักสถานะ ${shown} — ข้าม` };
 }
 
 const phoneKey = (v: string | null | undefined) => {
@@ -189,15 +215,22 @@ const phoneKey = (v: string | null | undefined) => {
   return d.length >= 9 ? d.slice(-9) : "";
 };
 /**
+ * A deposit or balance ("ยอดมัดจำ 5,000", "คงเหลือ = 20,000") is only part of the deal.
+ * The label and the amount after it are removed, without reaching into a later "ยอด".
+ */
+const PART_PAYMENT =
+  /(?:ยอด\s*)?(?:เงิน\s*)?(?:มัดจำ|มัดจํา|คงเหลือ|ที่เหลือ|ค้างชำระ|ค้างจ่าย)(?:(?!ยอด)[^\n])*?\d[\d,]{2,}(?:\.\d+)?(?:\s*บาท)?/g;
+
+/**
  * Value from the newest notes column first: the closed amount ("ยอด …") for any stage,
  * else, for a survey-stage (QUALIFIED) row, the first quoted price.
  */
-function dealValueOf(notes: string[], kind: ImportKind | null): number | null {
+export function dealValueOf(notes: string[], kind: ImportKind | null): number | null {
   const num = (s: string | undefined) => {
     const v = Number((s ?? "").replace(/,/g, ""));
     return Number.isFinite(v) && v >= 100 && v < 1e8 ? v : null;
   };
-  const newest = [...notes].reverse();
+  const newest = notes.map((t) => t.replace(PART_PAYMENT, " ")).reverse();
   for (const t of newest) {
     const m = t.match(DEAL_IN_TEXT);
     const v = m && num(m[2] ?? m[1]);
@@ -219,13 +252,46 @@ const phoneDigits = (v: string) => {
 
 const nameKey = (v: string | null | undefined) => (v ?? "").toLowerCase().replace(/^\s*(คุณ|k\.|khun)\s*/i, "").replace(/\s+/g, "");
 
+// ── Matching ───────────────────────────────────────────────────────────────────
+
+export type ImportIndex<T> = {
+  byLineId: Map<string, T>;
+  byPhone: Map<string, T[]>;
+  byName: Map<string, T[]>;
+  /** Phone key of a lead, "" when it has none. */
+  phoneOf: (lead: T) => string;
+};
+
+/** LINE user id, then LINE name, phone, customer name. More than one result = ambiguous. */
+export function matchImportRow<T>(
+  keys: { lineId: string; lineName: string; phones: string[]; name: string },
+  index: ImportIndex<T>,
+): { matches: T[]; matchedBy: ImportRow["matchedBy"] } {
+  const lineId = LINE_USER_ID.test(keys.lineId) ? keys.lineId : "";
+  const byId = lineId ? index.byLineId.get(lineId) : undefined;
+  if (byId) return { matches: [byId], matchedBy: "lineUserId" };
+  const byPhones = Array.from(new Set(keys.phones.flatMap((k) => index.byPhone.get(k) ?? [])));
+  // A row that names a LINE id nobody has is not matched by any name: a namesake is too
+  // likely. A phone nobody has still allows the LINE name, because most leads have no phone
+  // yet, but only a lead whose own phone does not contradict the row.
+  const phoneUnknown = keys.phones.length > 0 && byPhones.length === 0;
+  const namesAllowed = !lineId && !phoneUnknown;
+  const sameLineName = (!lineId && nameKey(keys.lineName) && index.byName.get(nameKey(keys.lineName))) || [];
+  const lineNames = phoneUnknown ? sameLineName.filter((l) => !index.phoneOf(l)) : sameLineName;
+  if (lineNames.length) return { matches: lineNames, matchedBy: "lineName" };
+  if (byPhones.length) return { matches: byPhones, matchedBy: "phone" };
+  const names = namesAllowed && nameKey(keys.name) ? index.byName.get(nameKey(keys.name)) : undefined;
+  if (names) return { matches: names, matchedBy: "name" };
+  return { matches: [], matchedBy: null };
+}
+
 // ── Preview ────────────────────────────────────────────────────────────────────
 
 export async function previewStatusImport(
   projectId: string,
   file: { buf: Buffer; name: string },
   defaultKind: ImportKind | null,
-): Promise<ImportRow[]> {
+): Promise<{ rows: ImportRow[]; totalRows: number; truncated: boolean }> {
   const rows = await readTable(file.buf, file.name);
   const { headerRow, cols } = findHeader(rows);
   if (cols.lineId < 0 && cols.phone < 0 && cols.name < 0 && !cols.lineText.length) {
@@ -254,8 +320,9 @@ export async function previewStatusImport(
 
   const surveys = await latestSurveyDates(projectId);
   const out: ImportRow[] = [];
+  let totalRows = 0;
   const cell = (r: string[], c: number) => (c >= 0 ? (r[c] ?? "").trim() : "");
-  for (let i = headerRow + 1; i < rows.length && out.length < MAX_ROWS; i++) {
+  for (let i = headerRow + 1; i < rows.length; i++) {
     const r = rows[i];
     // LINE user id: its own column, else the first one found in the follow-up notes.
     const lineId = cell(r, cols.lineId) || (cols.lineText.map((c) => cell(r, c).match(LINE_USER_ID_IN_TEXT)?.[0]).find(Boolean) ?? "");
@@ -266,16 +333,13 @@ export async function previewStatusImport(
     const lineName = notes.map((t) => t.match(LINE_NAME_IN_TEXT)?.[1]?.trim()).find(Boolean) ?? "";
     const name = cell(r, cols.name);
     if (!lineId && !lineName && !phones.length && !name) continue;
+    totalRows++;
+    // Past the cap rows are only counted, so staff are told how much was left out.
+    if (out.length >= MAX_ROWS) continue;
     const source = cell(r, cols.source);
-    const kind = cols.stage >= 0 ? stageOf(cell(r, cols.stage)) ?? defaultKind : defaultKind;
+    const { kind, reason } = stageOf(cell(r, cols.stage), defaultKind);
 
-    let matches: (typeof leads)[number][] = [];
-    let matchedBy: ImportRow["matchedBy"] = null;
-    const byPhones = Array.from(new Set(phones.flatMap((k) => byPhone.get(k) ?? [])));
-    if (LINE_USER_ID.test(lineId) && byLineId.has(lineId)) { matches = [byLineId.get(lineId)!]; matchedBy = "lineUserId"; }
-    else if (nameKey(lineName) && byName.has(nameKey(lineName))) { matches = byName.get(nameKey(lineName))!; matchedBy = "lineName"; }
-    else if (byPhones.length) { matches = byPhones; matchedBy = "phone"; }
-    else if (nameKey(name) && byName.has(nameKey(name))) { matches = byName.get(nameKey(name))!; matchedBy = "name"; }
+    const { matches, matchedBy } = matchImportRow({ lineId, lineName, phones, name }, { byLineId, byPhone, byName, phoneOf: (l) => phoneKey(l.phone) });
 
     const lead = matches.length === 1 ? matches[0] : null;
     const changeStatus = Boolean(lead && kind && importApplies(kind, lead.status));
@@ -290,7 +354,9 @@ export async function previewStatusImport(
     const fillName = lead && fileName && nameKey(fileName) !== nameKey(lead.fullName) ? fileName : null;
     const fileSurvey = surveyText(cell(r, cols.surveyDate), cell(r, cols.surveyTime));
     const survey = lead && fileSurvey && fileSurvey !== surveys.get(lead.id) ? fileSurvey : null;
-    const fillPhone = lead && filePhone && phoneKey(filePhone) !== phoneKey(lead.phone) ? filePhone : null;
+    // A name alone is not proof enough to change a phone number.
+    const byNameOnly = matchedBy === "name" || matchedBy === "lineName";
+    const fillPhone = lead && !byNameOnly && filePhone && phoneKey(filePhone) !== phoneKey(lead.phone) ? filePhone : null;
     const outcome: ImportOutcome =
       matches.length > 1 ? "ambiguous"
         : !lead ? "notfound"
@@ -306,6 +372,7 @@ export async function previewStatusImport(
       leadStatus: lead?.status ?? null,
       kind,
       outcome,
+      reason,
       changeStatus,
       value,
       fillName,
@@ -327,5 +394,5 @@ export async function previewStatusImport(
     else if (row.kind === "install" && prev.kind !== "install") { prev.outcome = "duplicate"; best.set(row.leadId, row); }
     else row.outcome = "duplicate";
   }
-  return out;
+  return { rows: out, totalRows, truncated: totalRows > out.length };
 }

@@ -5,19 +5,29 @@ import { prisma } from "@/lib/prisma";
 import { stringifyJson } from "@/lib/line-tracking/json";
 import { upsertLineUser, verifyLineSignature, fetchLineProfile, downloadLineContent } from "@/lib/line-tracking/services/lineService";
 import { upsertLeadFromClick, changeLeadStatus } from "@/lib/line-tracking/services/leadService";
-import { processQueue, enqueueBlockConversion } from "@/lib/line-tracking/services/conversionQueueService";
+import { processQueue, enqueueBlockConversion, refreshUnsentValue } from "@/lib/line-tracking/services/conversionQueueService";
 import { ocrSlip } from "@/lib/line-tracking/services/ocrService";
 import { readQuotationPdf, MAX_QUOTATION_PDF_BYTES } from "@/lib/line-tracking/services/quotationService";
-import { applySalesDocument, isAutoPaidProject, kowaSlipTargetStatus } from "@/lib/line-tracking/services/salesDocumentService";
+import { AUTO_PAID_MAX_AMOUNT, applySalesDocument, isAutoPaidProject, isDocumentValue, kowaSlipTargetStatus } from "@/lib/line-tracking/services/salesDocumentService";
+import { withProjectFeatures } from "@/lib/line-tracking/services/projectFeatures";
 import { LEAD_STATUS_LABEL, type LeadStatus } from "@/lib/line-tracking/enums";
+import { repeatSaleHint, slipSetsValue } from "@/lib/line-tracking/leadValueRules";
+import { safeFetch } from "@/lib/line-tracking/safeFetch";
 import { getConnectionConfig } from "@/lib/line-tracking/services/connectionStore";
 import { claimOnce, pruneClaims, CLAIM_RETENTION_SECONDS } from "@/lib/line-tracking/services/claim";
+import { isTrackingPaused } from "@/lib/line-tracking/projectPause";
+import { isAiReadLimitReached, takeAiRead } from "@/lib/line-tracking/services/aiReadLimit";
 import type { LineConfig } from "@/lib/line-tracking/connectors";
 import type { LtProject as Project } from "@prisma/client";
 
 // The answer to LINE goes out at once; the work that follows (profile, AI reading of slips
 // and PDFs, conversions) keeps running under waitUntil and needs the time.
 export const maxDuration = 300;
+
+/** No new event is started after this long, so the run can still record what was left. */
+const EVENTS_BUDGET_MS = 220_000;
+/** Everything, the conversion queue included, is over by then. */
+const RUN_BUDGET_MS = 280_000;
 
 /**
  * LINE Messaging webhook endpoint (per project).
@@ -216,11 +226,16 @@ async function processAfterAck(
   body: unknown,
   headers: { signature: string | null; retryKey: string | null }
 ) {
+  const startedAt = Date.now();
   const fresh = await claimEvent(project.id, rawBody);
   if (!fresh) {
     await logWebhook(project.id, { note: "duplicate/loop — ข้ามรอบนี้" }, "SUCCESS");
     return;
   }
+
+  // The events are stored before anything is done with them. A run that is cut off half
+  // way leaves this row at PROCESSING with the full payload, instead of no trace at all.
+  const logId = await logWebhook(project.id, body, "PROCESSING");
 
   // Option 2 (relay): the customer already ran a bot on this channel before we
   // took over the (single) webhook slot — pass every verified event through to
@@ -233,7 +248,13 @@ async function processAfterAck(
     await forwardToClientBot(project.id, relayCfg.forwardUrl, rawBody, headers);
   }
 
-  await handleEvents(project, lineConfig, body);
+  // A paused project still passes events on to the client's own bot (above), and nothing else.
+  if (isTrackingPaused(project)) {
+    await finishWebhookLog(logId, project.id, body, "SUCCESS", "โปรเจกต์หยุดชั่วคราว (paused) — ไม่ได้บันทึกลูกค้า/ลีด และไม่ได้อ่านไฟล์");
+    return;
+  }
+
+  await handleEvents(project, lineConfig, body, logId, startedAt);
 }
 
 /** How long the same raw payload is treated as already-seen. */
@@ -304,7 +325,9 @@ async function forwardToClientBot(
   }
 
   const post = (url: URL) =>
-    fetch(url, {
+    // The address is typed in by staff, so it goes through the check that refuses
+    // addresses inside our own network.
+    safeFetch(url.href, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -312,23 +335,25 @@ async function forwardToClientBot(
         ...(headers.retryKey ? { "x-line-retry-key": headers.retryKey } : {}),
       },
       body: rawBody,
-      // Never let fetch follow a redirect on its own: 301/302/303 downgrade POST
+      // Never let a redirect be followed automatically: 301/302/303 downgrade POST
       // to GET, which drops the body and with it the signature. 307/308 are the
       // two that MUST preserve method + body, so we re-POST those ourselves (once)
       // — that alone covers the single most common misconfiguration, an http→https
       // or apex→www hop. Confirmed live: https://lineutm.com/main_webhook answers
       // 308 to https://www.lineutm.com/... and every forward failed until the URL
       // was corrected.
-      redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
+      followRedirects: false,
+      timeoutMs: 10_000,
+      // An answer over the limit is an error, and an error sends the events a second time.
+      maxResponseBytes: 5 * 1024 * 1024,
     });
 
   let lastError = "";
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       let res = await post(target);
-      if ((res.status === 307 || res.status === 308) && res.headers.get("location")) {
-        const next = new URL(res.headers.get("location")!, target);
+      if ((res.status === 307 || res.status === 308) && res.headers.location) {
+        const next = new URL(res.headers.location, target);
         if (next.protocol === "https:" && !next.pathname.includes("/api/webhooks/line")) {
           res = await post(next);
         }
@@ -346,15 +371,17 @@ async function forwardToClientBot(
     `Forward ไป webhook เดิมของลูกค้าไม่สำเร็จ (${lastError}) — บอทลูกค้าไม่ได้รับ event รอบนี้ (ฝั่ง tracking ของเราได้รับปกติ)`);
 }
 
-/** Best-effort webhook audit row — never throws into the request path. */
+type WebhookLogStatus = "PROCESSING" | "SUCCESS" | "FAILED" | "REJECTED";
+
+/** Best-effort webhook audit row — never throws into the request path. Returns the row id, or null when it could not be written. */
 async function logWebhook(
   projectId: string,
   payload: unknown,
-  status: "SUCCESS" | "FAILED" | "REJECTED",
+  status: WebhookLogStatus,
   errorMessage?: string
-) {
+): Promise<string | null> {
   try {
-    await prisma.webhookLog.create({
+    const row = await prisma.webhookLog.create({
       data: {
         projectId,
         source: "LINE",
@@ -362,9 +389,32 @@ async function logWebhook(
         status,
         ...(errorMessage ? { errorMessage } : {}),
       },
+      select: { id: true },
     });
-  } catch {
+    return row.id;
+  } catch (err) {
     // Logging must never break webhook handling.
+    console.error("[line-webhook] could not write the webhook log row:", err, { projectId });
+    return null;
+  }
+}
+
+/** Write the outcome on the row stored before the run; create it now if that write had failed. */
+async function finishWebhookLog(
+  logId: string | null,
+  projectId: string,
+  payload: unknown,
+  status: WebhookLogStatus,
+  errorMessage?: string
+): Promise<void> {
+  if (!logId) {
+    await logWebhook(projectId, payload, status, errorMessage);
+    return;
+  }
+  try {
+    await prisma.webhookLog.update({ where: { id: logId }, data: { status, errorMessage: errorMessage ?? null } });
+  } catch (err) {
+    console.error("[line-webhook] could not update the webhook log row:", err, { projectId, logId, status });
   }
 }
 
@@ -372,18 +422,34 @@ async function logWebhook(
  * Everything that used to run inline before the 200. Runs after the response
  * via waitUntil, so its duration no longer counts against LINE's timeout.
  */
-async function handleEvents(project: Project, lineConfig: LineConfig, body: unknown) {
+async function handleEvents(
+  project: Project,
+  lineConfig: LineConfig,
+  body: unknown,
+  logId: string | null,
+  startedAt: number
+) {
   const events = (body as { events?: LineEvent[] })?.events ?? [];
   let processed = 0;
   const failures: string[] = [];
+  // Read once, and only when an event needs it. A failed read fails that event.
+  let featured: ReturnType<typeof withProjectFeatures<Project>> | null = null;
+  const loadFeatured = () => (featured ??= withProjectFeatures(project));
 
   try {
-    for (const event of events) {
+    for (let i = 0; i < events.length; i++) {
+      const event = events[i];
+      if (Date.now() - startedAt > EVENTS_BUDGET_MS) {
+        failures.push(`หมดเวลา: ยังไม่ได้ประมวลผล ${events.length - i} จาก ${events.length} event`);
+        break;
+      }
       // Each event is isolated: one failure (OCR error, DB conflict) used to abort the
       // rest of the batch, and since LINE was already ACKed those events were lost.
       try {
         const lineUserId = event?.source?.userId;
         if (!lineUserId) continue;
+        // Someone talking in a group or room the OA is in has not added the OA as a friend.
+        if (event.source?.type && event.source.type !== "user") continue;
 
         // unfollow / block → mark blocked, keep the lead + history for reporting.
         if (event.type === "unfollow") {
@@ -395,8 +461,6 @@ async function handleEvents(project: Project, lineConfig: LineConfig, body: unkn
             where: { projectId: project.id, lineUserId },
             data: { friendStatus: "BLOCKED", blockedAt: new Date() },
           });
-          // Fire a `line_block` event to GA4 so the full funnel (add→…→block) is
-          // visible. Block is a churn signal — GA4 only, not ad platforms.
           const lead = lu?.leads[0];
           if (lead) {
             await prisma.leadStatusHistory.create({
@@ -455,14 +519,20 @@ async function handleEvents(project: Project, lineConfig: LineConfig, body: unkn
             console.error("[line-webhook] slip OCR: image message missing message.id", { projectId: project.id });
           } else if (!lineConfig.messagingAccessToken) {
             console.error("[line-webhook] slip OCR: no messagingAccessToken configured for project", { projectId: project.id, messageId: event.message.id });
-          } else if (!(await claimMessageRead(project.id, event.message.id))) {
-            console.warn("[line-webhook] slip OCR: message already read, skipped", { projectId: project.id, messageId: event.message.id });
+          } else if (await isAiReadLimitReached(project.id, lineUserId)) {
+            // Over the daily cap: no download, no AI call.
+            if (await claimMessageRead(project.id, event.message.id)) await takeAiRead(project.id, lineUserId, lead.id);
           } else {
             const img = await downloadLineContent(lineConfig.messagingAccessToken, event.message.id);
             if (!img) {
               console.error("[line-webhook] slip OCR: image download failed", { projectId: project.id, messageId: event.message.id });
             } else if (img.length > MAX_SLIP_IMAGE_BYTES) {
               console.error("[line-webhook] slip OCR: image too large, skipped", { projectId: project.id, messageId: event.message.id, bytes: img.length });
+            } else if (!(await claimMessageRead(project.id, event.message.id))) {
+              // Claimed only once the file is here: a failed download must not use up the one read.
+              console.warn("[line-webhook] slip OCR: message already read, skipped", { projectId: project.id, messageId: event.message.id });
+            } else if (!(await takeAiRead(project.id, lineUserId, lead.id))) {
+              console.warn("[line-webhook] slip OCR: daily read limit reached, skipped", { projectId: project.id, messageId: event.message.id });
             } else {
               const ocr = await ocrSlip(img, "slip.jpg", { projectId: project.id });
               if (!ocr.ok) {
@@ -473,19 +543,31 @@ async function handleEvents(project: Project, lineConfig: LineConfig, body: unkn
                 const data: Record<string, unknown> = {};
                 const notes: string[] = [];
                 // KOWA: the slip also moves the lead (900 → BOOKED, other amounts → PAID).
-                // Re-read the status: the first-message bump above may have changed it.
-                const kowa = isAutoPaidProject(project);
-                const currentStatus = kowa
-                  ? ((await prisma.lead.findUnique({ where: { id: lead.id }, select: { status: true } }))?.status ?? lead.status) as LeadStatus
-                  : null;
+                const kowa = isAutoPaidProject(await loadFeatured());
+                // Re-read the lead: the first-message bump above may have changed it, and
+                // staff may have edited it while the slip was being read.
+                const current = (await prisma.lead.findUnique({ where: { id: lead.id } })) ?? lead;
+                const currentStatus = current.status as LeadStatus;
                 if (ocr.amount) {
                   data.slipAmount = ocr.amount; data.slipCheckedAt = new Date();
-                  // A KOWA quotation already set the deal value (lead is PAID) — keep it.
-                  if (currentStatus !== "PAID") data.value = ocr.amount;
+                  // KOWA: a very large amount is only noted; sales checks it first.
+                  const overMax = kowa && ocr.amount > AUTO_PAID_MAX_AMOUNT;
+                  const setsValue = !overMax && slipSetsValue({
+                    status: current.status,
+                    value: current.value,
+                    slipAmount: current.slipAmount,
+                    defaultValue: project.defaultConversionValue,
+                    valueFromDocument: await isDocumentValue(lead.id, current.value),
+                  }, ocr.amount);
+                  if (setsValue) data.value = ocr.amount;
+                  if (overMax) notes.push(`⚠️ ยอดเกิน ${AUTO_PAID_MAX_AMOUNT.toLocaleString()} ${lead.currency} ระบบไม่เปลี่ยนสถานะและมูลค่าให้`);
                   notes.push(`ยอด ${ocr.amount.toLocaleString()} ${lead.currency}`);
+                  if (!setsValue && current.value !== ocr.amount) {
+                    notes.push(`คงมูลค่า lead เดิม ${current.value.toLocaleString()} ${lead.currency}`);
+                  }
                 }
-                if (ocr.phone && !lead.phone) { data.phone = ocr.phone; notes.push(`เบอร์ ${ocr.phone}`); }
-                if (ocr.name && !lead.fullName) { data.fullName = ocr.name; notes.push(`ชื่อ ${ocr.name}`); }
+                if (ocr.phone && !current.phone) { data.phone = ocr.phone; notes.push(`เบอร์ ${ocr.phone}`); }
+                if (ocr.name && !current.fullName) { data.fullName = ocr.name; notes.push(`ชื่อ ${ocr.name}`); }
                 // Soft signal from Gemini only — not a real authenticity check, just
                 // an extra flag so sales looks twice before confirming PAID.
                 if (ocr.suspicious) {
@@ -493,10 +575,12 @@ async function handleEvents(project: Project, lineConfig: LineConfig, body: unkn
                   console.error("[line-webhook] slip OCR: suspicious slip flagged", { projectId: project.id, messageId: event.message.id, reason: ocr.suspiciousReason });
                 }
                 if (Object.keys(data).length) {
-                  await prisma.lead.update({ where: { id: lead.id }, data });
+                  const saved = await prisma.lead.update({ where: { id: lead.id }, data });
+                  // Events of the current status that have not gone out yet carry the new value.
+                  if (saved.value !== current.value) await refreshUnsentValue(saved);
                 }
-                const target = currentStatus && ocr.amount ? kowaSlipTargetStatus(currentStatus, ocr.amount, Boolean(ocr.suspicious)) : null;
-                const slipNote = `📎 ได้รับสลิป — อ่านให้อัตโนมัติ: ${notes.join(" · ")}`;
+                const target = kowa && ocr.amount ? kowaSlipTargetStatus(currentStatus, ocr.amount, Boolean(ocr.suspicious)) : null;
+                const slipNote = `📎 ได้รับสลิป — อ่านให้อัตโนมัติ: ${notes.join(" · ")}${repeatSaleHint(current.status, current.value, ocr.amount)}`;
                 if (target) {
                   // Value is already written, so the queued conversion carries the slip amount.
                   await changeLeadStatus(lead.id, target, {
@@ -506,14 +590,16 @@ async function handleEvents(project: Project, lineConfig: LineConfig, body: unkn
                 } else if (notes.length) {
                   await prisma.leadStatusHistory.create({
                     data: {
-                      leadId: lead.id, newStatus: currentStatus ?? lead.status, changedBy: "OCR (Gemini)",
+                      leadId: lead.id, newStatus: currentStatus, changedBy: "OCR (Gemini)",
                       note: kowa && ocr.suspicious
                         ? `${slipNote} (สลิปน่าสงสัย ระบบไม่เปลี่ยนสถานะให้ — ทีมตรวจสอบแล้วเปลี่ยนสถานะเอง)`
-                        : `${slipNote} (เซลส์ตรวจสอบก่อนกด PAID)`,
+                        : kowa && (ocr.amount ?? 0) > AUTO_PAID_MAX_AMOUNT
+                          ? `${slipNote} (เซลส์ตรวจสอบก่อนเปลี่ยนสถานะ)`
+                          : `${slipNote} (เซลส์ตรวจสอบก่อนกด PAID)`,
                     },
                   });
                 } else {
-                  console.error("[line-webhook] slip OCR ok but extracted nothing usable", { projectId: project.id, messageId: event.message.id, text: ocr.text?.slice(0, 300) });
+                  console.error("[line-webhook] slip OCR ok but extracted nothing usable", { projectId: project.id, messageId: event.message.id });
                 }
               }
             }
@@ -533,12 +619,16 @@ async function handleEvents(project: Project, lineConfig: LineConfig, body: unkn
             console.error("[line-webhook] sales PDF: no messagingAccessToken configured for project", { projectId: project.id, messageId: event.message.id });
           } else if ((event.message.fileSize ?? 0) > MAX_QUOTATION_PDF_BYTES) {
             console.error("[line-webhook] sales PDF: file too large, skipped", { projectId: project.id, messageId: event.message.id, fileSize: event.message.fileSize });
-          } else if (!(await claimMessageRead(project.id, event.message.id))) {
-            console.warn("[line-webhook] sales PDF: message already read, skipped", { projectId: project.id, messageId: event.message.id });
+          } else if (await isAiReadLimitReached(project.id, lineUserId)) {
+            if (await claimMessageRead(project.id, event.message.id)) await takeAiRead(project.id, lineUserId, lead.id);
           } else {
             const pdf = await downloadLineContent(lineConfig.messagingAccessToken, event.message.id);
             if (!pdf) {
               console.error("[line-webhook] sales PDF: download failed", { projectId: project.id, messageId: event.message.id });
+            } else if (!(await claimMessageRead(project.id, event.message.id))) {
+              console.warn("[line-webhook] sales PDF: message already read, skipped", { projectId: project.id, messageId: event.message.id });
+            } else if (!(await takeAiRead(project.id, lineUserId, lead.id))) {
+              console.warn("[line-webhook] sales PDF: daily read limit reached, skipped", { projectId: project.id, messageId: event.message.id });
             } else {
               const q = await readQuotationPdf(pdf, fileName, { projectId: project.id });
               if (!q.ok) {
@@ -548,7 +638,7 @@ async function handleEvents(project: Project, lineConfig: LineConfig, body: unkn
               } else {
                 // Re-read: the first-message bump or a slip in this batch may have changed the lead.
                 const fresh = (await prisma.lead.findUnique({ where: { id: lead.id } })) ?? lead;
-                await applySalesDocument({ project, lead: fresh, q, fileName, messageId: event.message.id });
+                await applySalesDocument({ project: await loadFeatured(), lead: fresh, q, fileName, messageId: event.message.id });
               }
             }
           }
@@ -562,12 +652,13 @@ async function handleEvents(project: Project, lineConfig: LineConfig, body: unkn
     }
 
     // Flush the queue so generate_lead / contact are sent right away.
-    await processQueue({ projectId: project.id });
+    await processQueue({ projectId: project.id, budgetMs: Math.max(0, RUN_BUDGET_MS - (Date.now() - startedAt)) });
 
-    await logWebhook(project.id, body, failures.length ? "FAILED" : "SUCCESS", failures.length ? failures.join(" | ") : undefined);
+    await finishWebhookLog(logId, project.id, body, failures.length ? "FAILED" : "SUCCESS", failures.length ? failures.join(" | ") : undefined);
     return processed;
   } catch (err) {
-    await logWebhook(
+    await finishWebhookLog(
+      logId,
       project.id,
       body,
       "FAILED",
@@ -581,6 +672,6 @@ async function handleEvents(project: Project, lineConfig: LineConfig, body: unkn
 
 interface LineEvent {
   type?: string;
-  source?: { userId?: string };
+  source?: { type?: string; userId?: string };
   message?: { type?: string; id?: string; text?: string; fileName?: string; fileSize?: number };
 }

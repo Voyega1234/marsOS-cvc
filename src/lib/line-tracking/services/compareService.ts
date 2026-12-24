@@ -2,27 +2,32 @@
 // Kept apart from projectService / leadService so those stay as they are; the status lists and the
 // lead filter come from them, so both sides of a comparison count exactly like the rest of the page.
 import { prisma } from "@/lib/prisma";
-import { createdAtWhere, type ResolvedRange } from "@/lib/line-tracking/date-range";
+import { createdAtFilter, createdAtWhere, type ResolvedRange } from "@/lib/line-tracking/date-range";
 import { leadWhere, type LeadFilter } from "./leadService";
 import { PURCHASED, REACHED_QUALIFIED } from "./projectService";
+import { listSales, sumSales } from "./sales";
 
-export type LeadMetrics = { leads: number; purchases: number; revenue: number };
+export type LeadMetrics = {
+  /** Leads created in the window. */
+  leads: number;
+  /** Of those leads, how many are closed now. */
+  purchases: number;
+  /** Value of the sales closed in the window, whenever the lead came in. */
+  revenue: number;
+  /** How many sales `revenue` adds up. */
+  sales: number;
+};
 
-/** Leads created in the window, how many of them are closed, and the value of the closed ones. */
+/** Leads created in the window and how many of them are closed, and the sales closed in it. */
 export async function getLeadMetrics(projectId: string, range: ResolvedRange): Promise<LeadMetrics> {
-  const rows = await prisma.lead.groupBy({
-    by: ["status"],
-    where: { projectId, ...createdAtWhere(range) },
-    _count: true,
-    _sum: { value: true },
-  });
-  const out: LeadMetrics = { leads: 0, purchases: 0, revenue: 0 };
+  const [rows, sales] = await Promise.all([
+    prisma.lead.groupBy({ by: ["status"], where: { projectId, ...createdAtWhere(range) }, _count: true }),
+    listSales(projectId, createdAtFilter(range)),
+  ]);
+  const out: LeadMetrics = { leads: 0, purchases: 0, revenue: sumSales(sales), sales: sales.length };
   for (const r of rows) {
     out.leads += r._count;
-    if (PURCHASED.includes(r.status)) {
-      out.purchases += r._count;
-      out.revenue += r._sum.value ?? 0;
-    }
+    if (PURCHASED.includes(r.status)) out.purchases += r._count;
   }
   return out;
 }

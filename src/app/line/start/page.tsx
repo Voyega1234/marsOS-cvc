@@ -1,4 +1,7 @@
 import { redirect, notFound } from "next/navigation";
+import { headers } from "next/headers";
+import { isBotRequest, requestPurpose } from "@/lib/line-tracking/botRequest";
+import { isTrackingPaused } from "@/lib/line-tracking/projectPause";
 import { getProjectBySlug } from "@/lib/line-tracking/services/projectService";
 import { getConnectionConfig } from "@/lib/line-tracking/services/connectionStore";
 import { buildLineLoginUrl } from "@/lib/line-tracking/services/lineService";
@@ -19,15 +22,20 @@ export default async function LineStartPage({
   if (!project) notFound();
 
   const clickId = searchParams.click_id;
+  // A link preview or prefetch is not somebody pressing the button, so it is not stamped.
+  const h = await headers();
+  const isBot = isBotRequest({ userAgent: h.get("user-agent"), purpose: requestPurpose(h) });
   // ต้องประทับก่อนเด้งออกไป — จุดนี้คือที่เดียวที่ระบบรู้ว่า "คลิกไหน" กำลังจะกลาย
   // เป็นคนแอด LINE พอ redirect ไปแล้ว LINE ไม่ส่งอะไรกลับมาให้ผูกได้อีกเลย
   // (โหมด SMOOTH เดิมทิ้ง click_id ตรงนี้ทิ้งไปเฉย ๆ lead จากโฆษณาเลยจับคู่ไม่ติด)
   // ทำก่อนทุกทางออก รวมโหมด login ด้วย ตัวเลข "กดปุ่มแอดไลน์" จะได้ตรงความจริง
+  // A paused project records nothing.
+  const paused = isTrackingPaused(project);
   // Both only need project.id, so they run together: one round trip less on every click.
   // The stamp is still finished before any redirect.
   const [config] = await Promise.all([
     getConnectionConfig<LineConfig>(project.id, "LINE"),
-    markLineClicked(project.id, clickId),
+    markLineClicked(project.id, isBot || paused ? undefined : clickId),
   ]);
   // `next` comes from the URL, so anyone can write it. Only a LINE address is followed;
   // anything else is dropped and the project's own add-friend link is used.
@@ -37,7 +45,8 @@ export default async function LineStartPage({
   const realLineDest = next || config.addFriendUrl;
 
   // Default = SMOOTH: straight to LINE add-friend (one tap, no login page).
-  if (!wantLogin && realLineDest) redirect(realLineDest);
+  // A paused project skips LINE Login too: there is nothing to attribute.
+  if ((!wantLogin || paused) && realLineDest) redirect(realLineDest);
 
   // Opt-in = PRECISE: LINE Login (carries click_id in state for per-person attr).
   const realLoginUrl = buildLineLoginUrl(config, {

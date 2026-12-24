@@ -24,7 +24,10 @@ import type { LeadStatus } from "@/lib/line-tracking/enums";
 export interface LineTrackingMetrics {
   leads: number;
   purchases: number;
+  /** by the day of the sale, not the day the lead came in */
   revenue: number;
+  /** how many sales `revenue` adds up; missing in reports saved before it was kept */
+  sales?: number;
 }
 
 export interface LineTrackingData {
@@ -240,6 +243,7 @@ export async function collectLineTracking(
   ];
 
   const notes: string[] = [];
+  if (mode === "SALE") notes.push("ยอดขายนับตามวันที่ขาย รวมการซื้อซ้ำ ส่วน Leads และจำนวนปิดการขายนับตามวันที่ lead เข้า");
   if (daily.capped) notes.push("กราฟรายวันแสดงไม่เกิน 90 วันล่าสุดของช่วงเวลา");
   if (daily.partialEnd) notes.push("วันสุดท้ายของช่วงยังไม่จบวัน ตัวเลขของวันนั้นยังไม่ครบ");
   if (mode === "LEAD" && spendHint) notes.push(`${spendHint} จึงยังคิด CPA ไม่ได้`);

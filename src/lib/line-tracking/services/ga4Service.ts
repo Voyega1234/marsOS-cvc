@@ -1,9 +1,13 @@
 import type { Ga4Config } from "@/lib/line-tracking/connectors";
 import type { SendContext, SendResult } from "./senderTypes";
+import { conversionTime, sendSignal } from "./senderRuntime";
 import { gaSessionFor } from "@/lib/line-tracking/browserIds";
 
 // Statuses that represent a monetary purchase and need a transaction_id.
 const PURCHASE_EVENTS = new Set(["purchase", "deal_won"]);
+
+/** From this age an event is dated by us and not by its arrival at GA4. */
+const LATE_EVENT_MS = 60_000;
 
 /** GA4 cuts an event parameter value at 100 characters on a standard property. */
 const GA4_VALUE_MAX = 100;
@@ -195,6 +199,11 @@ export function buildGa4Payload(ctx: SendContext, measurementId?: string, now: D
   };
   // user_id from lineUserId when available (pseudonymous, not PII).
   if (lead.lineUserId) payload.user_id = lead.lineUserId;
+  // Only an event that waited states its own time; a fresh one is dated by GA4 on arrival.
+  const occurred = conversionTime(ctx, now);
+  if (now.getTime() - occurred.getTime() > LATE_EVENT_MS) {
+    payload.timestamp_micros = occurred.getTime() * 1000;
+  }
 
   return payload;
 }
@@ -227,6 +236,7 @@ export async function sendGa4(
   try {
     const res = await fetch(url, {
       method: "POST",
+      signal: sendSignal(),
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
@@ -265,6 +275,7 @@ export async function testGa4(config: Ga4Config): Promise<{ ok: boolean; message
   try {
     const res = await fetch(url, {
       method: "POST",
+      signal: sendSignal(),
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         client_id: "test.connection",

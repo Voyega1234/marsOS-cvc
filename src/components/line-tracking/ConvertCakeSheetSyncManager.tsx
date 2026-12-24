@@ -1,6 +1,6 @@
 'use client'
 
-// Convert Cake sheet status sync: share sheet → paste link → map statuses → review → apply + auto-sync.
+// Convert Cake sheet status sync: share sheet → paste link → map statuses → review → apply.
 import { useState, useTransition } from 'react'
 import {
   applyCcSyncAction,
@@ -33,7 +33,7 @@ const COUNT_LABEL: Record<CcOutcome, string> = {
   change: 'จะเปลี่ยนสถานะ',
   same: 'ตรงอยู่แล้ว',
   kept: 'ใช้แล้ว (คงค่าที่แก้ใน MarsOS)',
-  paid: 'PAID ไม่แตะ',
+  paid: 'WON/PAID ไม่ลดขั้น',
   unmapped: 'สถานะยังไม่เทียบ',
   nostatus: 'ไม่มีสถานะ',
   notfound: 'หา lead ไม่เจอ',
@@ -122,7 +122,7 @@ export default function ConvertCakeSheetSyncManager(props: Props) {
     const n = report?.counts.change ?? 0
     if (
       !confirm(
-        `จะเปลี่ยนสถานะ ${n} lead และเปิดซิงก์อัตโนมัติทุก 10 นาที\nระบบจะส่ง conversion ตามกฎของโปรเจกต์นี้ ยืนยันหรือไม่?`,
+        `จะเปลี่ยนสถานะ ${n} lead\nระบบจะส่ง conversion ตามกฎของโปรเจกต์นี้ ยืนยันหรือไม่?`,
       )
     )
       return
@@ -319,7 +319,7 @@ export default function ConvertCakeSheetSyncManager(props: Props) {
               อ่านชีทใหม่
             </button>
             <button type="button" className="btn-primary text-sm" disabled={pending} onClick={apply}>
-              อัปเดตสถานะและเปิดซิงก์อัตโนมัติ
+              อัปเดตสถานะ
             </button>
           </div>
           {applied && (
@@ -332,7 +332,7 @@ export default function ConvertCakeSheetSyncManager(props: Props) {
       )}
 
       <section className="card space-y-2 p-4">
-        <h2 className="font-semibold text-slate-900">สถานะซิงก์อัตโนมัติ</h2>
+        <h2 className="font-semibold text-slate-900">สถานะการซิงก์</h2>
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <span className="chip chip-muted">{enabled ? 'เปิดอยู่' : 'ปิดอยู่'}</span>
           <span className="text-slate-600">
@@ -348,7 +348,7 @@ export default function ConvertCakeSheetSyncManager(props: Props) {
           </p>
         )}
         <p className="text-xs text-slate-500">
-          ระบบเช็กชีททุก 10 นาที · เปลี่ยนสถานะเฉพาะเมื่อสถานะในชีทเปลี่ยน — ถ้าแก้สถานะใน MarsOS เอง จะคงไว้จนกว่าชีทจะเปลี่ยน · lead ที่ PAID แล้วจะไม่ถูกแตะ
+          ซิงก์ทำงานเมื่อทีมงานกดปุ่ม “อัปเดตสถานะ” · เปลี่ยนสถานะเฉพาะเมื่อสถานะในชีทเปลี่ยน — ถ้าแก้สถานะใน MarsOS เอง จะคงไว้จนกว่าชีทจะเปลี่ยน · lead ที่ WON หรือ PAID แล้วจะไม่ถูกลดสถานะ
         </p>
       </section>
     </div>

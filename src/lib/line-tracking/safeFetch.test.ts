@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isBlockedAddress, safeFetch, SafeFetchError } from "./safeFetch";
+import { isBlockedAddress, requestAfterRedirect, safeFetch, SafeFetchError } from "./safeFetch";
 
 test("blocks private, loopback, link-local and metadata IPv4 addresses", () => {
   for (const ip of [
@@ -52,4 +52,40 @@ test("safeFetch refuses non-http schemes and malformed URLs", async () => {
   await assert.rejects(() => safeFetch("file:///etc/passwd"), SafeFetchError);
   await assert.rejects(() => safeFetch("ftp://example.com/"), SafeFetchError);
   await assert.rejects(() => safeFetch("not a url"), SafeFetchError);
+});
+
+test("blocks NAT64, 6to4 and site-local IPv6", () => {
+  for (const ip of ["64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "2002:7f00:1::", "2002:c0a8:101::1", "fec0::1", "feff::1"]) {
+    assert.equal(isBlockedAddress(ip, 6), true, ip);
+  }
+});
+
+const signed = { "x-marsos-signature": "abc", authorization: "Bearer token" };
+const from = new URL("https://example.com/hook");
+
+test("a redirect on the same origin keeps headers and body", () => {
+  const request = { method: "POST", headers: signed, body: Buffer.from("{}") };
+  assert.deepEqual(requestAfterRedirect(from, new URL("https://example.com/new"), 307, request), request);
+});
+
+test("a redirect to another origin carries no caller headers and no body", () => {
+  for (const to of ["https://other.example.com/x", "http://example.com/hook", "https://example.com:8443/hook"]) {
+    const next = requestAfterRedirect(from, new URL(to), 302, {
+      method: "POST", headers: signed, body: Buffer.from("{}"),
+    });
+    assert.deepEqual(next, { method: "GET", headers: {} }, to);
+  }
+  assert.deepEqual(
+    requestAfterRedirect(from, new URL("https://other.example.com/x"), 307, { method: "GET", headers: signed }),
+    { method: "GET", headers: {} }
+  );
+});
+
+test("a redirect to another origin that would need the body again is not followed", () => {
+  for (const status of [307, 308]) {
+    const next = requestAfterRedirect(from, new URL("https://other.example.com/x"), status, {
+      method: "POST", headers: signed, body: Buffer.from("{}"),
+    });
+    assert.equal(next, null, String(status));
+  }
 });

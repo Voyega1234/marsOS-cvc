@@ -136,7 +136,22 @@ export function spendForWindow(spendByMonth: Record<string, number>, window: Dat
   return { amount: missingMonths.length ? null : total, missingMonths, unbounded: false };
 }
 
-/** Cost per lead, or null when there is no spend figure or no lead. */
+/**
+ * The window up to now. A custom range may end in the future, and days that have not
+ * happened yet must not be charged any spend.
+ */
+export function capWindowAtNow(window: DateWindow | null, now: Date = new Date()): DateWindow | null {
+  if (!window) return null;
+  return window.to.getTime() > now.getTime() ? { from: window.from, to: now } : window;
+}
+
+/** Return on ad spend (revenue / spend), or null when there is no spend. */
+export function returnOnAdSpend(revenue: number, spend: number | null): number | null {
+  if (spend === null || !(spend > 0)) return null;
+  return revenue / spend;
+}
+
+/** Cost per lead (or per sale, given sales), or null when there is no spend figure or none. */
 export function costPerLead(spend: number | null, leads: number): number | null {
   if (spend === null || !(leads > 0)) return null;
   return spend / leads;

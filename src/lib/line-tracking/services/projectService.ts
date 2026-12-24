@@ -2,12 +2,26 @@ import { cache } from "react";
 import { prisma } from "@/lib/prisma";
 import { CONNECTION_TYPES } from "@/lib/line-tracking/enums";
 import type { ConnectionType, ProjectStatus } from "@/lib/line-tracking/enums";
-import { createdAtWhere, type ResolvedRange } from "@/lib/line-tracking/date-range";
+import { createdAtFilter, createdAtWhere, type ResolvedRange } from "@/lib/line-tracking/date-range";
 import { bucketDailyLeads, dailyWindow, EMPTY_DAILY, type DailySeries } from "@/lib/line-tracking/overview";
 import { foldByStatus, foldClicks } from "@/lib/line-tracking/leadGroups";
 import { getProjectHeader } from "@/lib/line-tracking/projectHeader";
+import { setupProgress } from "@/lib/line-tracking/setupProgress";
+import { openConnectionConfig, sealConnectionConfig } from "./connectionSecrets";
+import { connectionCopyConfig } from "@/lib/line-tracking/connectionCopy";
+import {
+  PURCHASED,
+  REACHED_BOOKED,
+  REACHED_CONTACTED,
+  REACHED_QUALIFIED,
+  REACHED_QUOTED,
+  stagesReached,
+} from "@/lib/line-tracking/funnelStages";
 import { isAutoPaidProject } from "./autoPaidProjects";
+import { withProjectFeatures } from "./projectFeatures";
+import { listSales, sumSales } from "./sales";
 import { seedDefaultRules } from "./conversionRuleService";
+import { withoutAccountIds } from "@/lib/line-tracking/platforms";
 import { ensureDefaultTrackingLinks } from "./trackingService";
 import { saveOverviewSettings } from "./overviewSettingsStore";
 import {
@@ -90,6 +104,9 @@ export async function createProject(input: CreateProjectInput) {
   return project;
 }
 
+// Project connection rows that are connectors (the table also holds view settings etc.).
+const connectorRows = { type: { in: [...CONNECTION_TYPES] as string[] } };
+
 /** Duplicate a project's settings (connections structure + rules), not its leads. */
 export async function duplicateProject(
   sourceId: string,
@@ -97,7 +114,10 @@ export async function duplicateProject(
 ) {
   const source = await prisma.ltProject.findUniqueOrThrow({
     where: { id: sourceId },
-    include: { connections: true, conversionRules: true },
+    include: {
+      connections: { where: { type: { in: [...CONNECTION_TYPES, OVERVIEW_SETTINGS_TYPE] } } },
+      conversionRules: true,
+    },
   });
 
   const created = await createProject({
@@ -113,8 +133,8 @@ export async function duplicateProject(
     createdById: owner?.createdById ?? source.createdById,
   });
 
-  // Copy connector configs (secrets carried over so the copy is usable) and the
-  // conversion rule toggles. Every row is independent, so these all go out at once
+  // Copy the non-secret connector fields and the conversion rule toggles. Secrets and the
+  // shared Google Sheet are left behind, so each copied connector starts NOT_CONNECTED. Every row is independent, so these all go out at once
   // instead of ~9 connections + 7 rules paid as sequential round-trips.
   // Only connector types have a row in the copy to update; the Overview view setting is
   // stored as a connection row too (OVERVIEW_SETTINGS) and is copied on its own, without
@@ -123,12 +143,19 @@ export async function duplicateProject(
   await Promise.all([
     ...source.connections
       .filter((conn) => (CONNECTION_TYPES as readonly string[]).includes(conn.type))
-      .map((conn) =>
-        prisma.projectConnection.update({
-          where: { projectId_type: { projectId: created.id, type: conn.type } },
-          data: { configJson: conn.configJson, status: conn.status },
-        })
-      ),
+      .flatMap((conn) => {
+        const configJson = connectionCopyConfig(
+          conn.type as ConnectionType,
+          openConnectionConfig(conn.configJson, `${sourceId}/${conn.type}`)
+        );
+        if (configJson === null) return [];
+        return [
+          prisma.projectConnection.update({
+            where: { projectId_type: { projectId: created.id, type: conn.type } },
+            data: { configJson: sealConnectionConfig(configJson), status: "NOT_CONNECTED" },
+          }),
+        ];
+      }),
     ...(overviewRow
       ? [
           saveOverviewSettings(
@@ -142,7 +169,8 @@ export async function duplicateProject(
         where: { projectId_leadStatus: { projectId: created.id, leadStatus: rule.leadStatus } },
         data: {
           enabled: rule.enabled,
-          platformsJson: rule.platformsJson,
+          // Conversion actions belong to the source client's Google Ads account.
+          platformsJson: withoutAccountIds(rule.platformsJson),
           defaultValue: rule.defaultValue,
         },
       })
@@ -160,7 +188,7 @@ export function listProjects() {
   return prisma.ltProject.findMany({
     orderBy: { createdAt: "desc" },
     include: {
-      connections: { select: { type: true, status: true } },
+      connections: { where: connectorRows, select: { type: true, status: true } },
       _count: { select: { leads: true } },
     },
   });
@@ -183,12 +211,7 @@ export async function setProjectWebsite(projectId: string, websiteUrl: string | 
   return prisma.ltProject.update({ where: { id: projectId }, data: { websiteUrl } });
 }
 
-/** Setup progress = fraction of the 6 connectors that are CONNECTED. */
-export function setupProgress(connections: { type: string; status: string }[]) {
-  const total = CONNECTION_TYPES.length;
-  const done = connections.filter((c) => c.status === "CONNECTED").length;
-  return { done, total, percent: Math.round((done / total) * 100) };
-}
+export { setupProgress };
 
 export function connectionStatusMap(
   connections: { type: string; status: string }[]
@@ -241,12 +264,34 @@ const leadGroupsCached = cache(async (projectId: string, fromMs: number | null, 
     by: ["channelGroup", "status"],
     where: { projectId, ...createdAtWhere(windowOf(fromMs, toMs)) },
     _count: true,
-    _sum: { value: true },
   }),
 );
-/** Leads in the window grouped by channel × status, with the sum of `value`. */
+/** Leads in the window grouped by channel × status. */
 const leadGroups = (projectId: string, range?: ResolvedRange) =>
   leadGroupsCached(projectId, ms(range?.from), ms(range?.to));
+
+// Revenue is counted on the day of the sale, so it has its own read: a lead that came in
+// last month and closed today is revenue of today.
+const salesCached = cache(async (projectId: string, fromMs: number | null, toMs: number | null) =>
+  listSales(projectId, createdAtFilter(windowOf(fromMs, toMs))),
+);
+/** Sales closed in the window, by the day of the sale. */
+const salesIn = (projectId: string, range?: ResolvedRange) =>
+  salesCached(projectId, ms(range?.from), ms(range?.to));
+
+// LOST leads are the only ones whose earlier stages come from their history (see
+// funnelStages.ts). One read for all of them in the window, not one per lead.
+const lostLeadsCached = cache(async (projectId: string, fromMs: number | null, toMs: number | null) =>
+  prisma.lead.findMany({
+    where: { projectId, status: "LOST", ...createdAtWhere(windowOf(fromMs, toMs)) },
+    select: { channelGroup: true, statusHistory: { select: { newStatus: true } } },
+  }),
+);
+const lostLeads = async (projectId: string, range?: ResolvedRange) =>
+  (await lostLeadsCached(projectId, ms(range?.from), ms(range?.to))).map((lead) => ({
+    channelGroup: lead.channelGroup,
+    reached: stagesReached("LOST", lead.statusHistory.map((h) => h.newStatus)),
+  }));
 
 const clickGroupsCached = cache(async (projectId: string, fromMs: number | null, toMs: number | null) =>
   prisma.adClick.groupBy({
@@ -270,21 +315,17 @@ const lineUserGroupsCached = cache(async (projectId: string, fromMs: number | nu
 const lineUserGroups = (projectId: string, range?: ResolvedRange) =>
   lineUserGroupsCached(projectId, ms(range?.from), ms(range?.to));
 
-// Funnel stages are CUMULATIVE — a lead sitting in WON has already passed
-// contacted/qualified/quoted, so each stage is the set of statuses at or beyond it.
-// Exported so the Looker feed reports the same funnel as the dashboard. Duplicating
-// these lists would let the two drift apart silently.
-export const PURCHASED: readonly string[] = ["WON", "PAID"];
-export const REACHED_BOOKED: readonly string[] = ["BOOKED", ...PURCHASED];
-export const REACHED_QUOTED: readonly string[] = ["QUOTED", ...REACHED_BOOKED];
-export const REACHED_QUALIFIED: readonly string[] = ["QUALIFIED", ...REACHED_QUOTED];
-export const REACHED_CONTACTED: readonly string[] = ["CONTACTED", ...REACHED_QUALIFIED];
+// Exported so the Looker feed and period comparison count the same stages as the dashboard.
+export { PURCHASED, REACHED_BOOKED, REACHED_CONTACTED, REACHED_QUALIFIED, REACHED_QUOTED };
 
-/** Lead counts grouped by channelGroup, with purchases per channel. */
+/**
+ * Lead counts grouped by channelGroup, with purchases per channel. `revenue` is the value of the
+ * sales closed in the window, so a channel can have revenue without a new lead.
+ */
 export async function getChannelBreakdown(projectId: string, range?: ResolvedRange) {
   // Was a findMany of every lead row for the project, aggregated in JS. Postgres can
   // do the same fold itself — one grouped query, a handful of rows back instead of all.
-  const rows = await leadGroups(projectId, range);
+  const [rows, sales] = await Promise.all([leadGroups(projectId, range), salesIn(projectId, range)]);
   const map = new Map<string, { leads: number; purchases: number; revenue: number }>();
   for (const r of rows) {
     const key = r.channelGroup ?? "Direct";
@@ -292,8 +333,13 @@ export async function getChannelBreakdown(projectId: string, range?: ResolvedRan
     row.leads += r._count;
     if (r.status === "WON" || r.status === "PAID") {
       row.purchases += r._count;
-      row.revenue += r._sum.value ?? 0;
     }
+    map.set(key, row);
+  }
+  for (const s of sales) {
+    const key = s.channelGroup ?? "Direct";
+    const row = map.get(key) ?? { leads: 0, purchases: 0, revenue: 0 };
+    row.revenue += s.value;
     map.set(key, row);
   }
   return Array.from(map.entries())
@@ -326,7 +372,12 @@ export async function getChannelFunnel(
   // adClick uses a field-level count: `_all` is every click, `lineClickedAt` counts only
   // the rows where that column is non-null, i.e. the old `{ not: null }` filter.
   // Both reads are shared with the other panels of the same render.
-  const [clickRows, leadRows] = await Promise.all([clickGroups(projectId, range), leadGroups(projectId, range)]);
+  const [clickRows, leadRows, lost, sales] = await Promise.all([
+    clickGroups(projectId, range),
+    leadGroups(projectId, range),
+    lostLeads(projectId, range),
+    salesIn(projectId, range),
+  ]);
 
   type Row = { channel: string; visits: number; btnClicks: number; leads: number; contacted: number; qualified: number; quoted: number; purchases: number; revenue: number };
   const map = new Map<string, Row>();
@@ -346,10 +397,14 @@ export async function getChannelFunnel(
     if (REACHED_CONTACTED.includes(l.status)) r.contacted += l._count;
     if (REACHED_QUALIFIED.includes(l.status)) r.qualified += l._count;
     if (REACHED_QUOTED.includes(l.status)) r.quoted += l._count;
-    if (PURCHASED.includes(l.status)) {
-      r.purchases += l._count;
-      r.revenue += l._sum.value ?? 0;
-    }
+    if (PURCHASED.includes(l.status)) r.purchases += l._count;
+  }
+  for (const s of sales) row(s.channelGroup).revenue += s.value;
+  for (const l of lost) {
+    const r = row(l.channelGroup);
+    if (l.reached.contacted) r.contacted += 1;
+    if (l.reached.qualified) r.qualified += 1;
+    if (l.reached.quoted) r.quoted += 1;
   }
   // Best performers first: revenue → purchases → visits.
   return Array.from(map.values()).sort(
@@ -374,11 +429,13 @@ export async function getFunnel(
   // Was 9 queries: 2 adClick counts, 5 lead counts (one per cumulative stage), a
   // lineUser count and a revenue aggregate. Each table is read once now, through the
   // grouped reads the other panels of the same render share; the totals are folded here.
-  const [clickRows, leadGroupRows, lineRows, project] = await Promise.all([
+  const [clickRows, leadGroupRows, lineRows, project, lost, sales] = await Promise.all([
     clickGroups(projectId, range),
     leadGroups(projectId, range),
     lineUserGroups(projectId, range),
-    getProjectHeader(projectId),
+    getProjectHeader(projectId).then((p) => p && withProjectFeatures({ id: projectId, ...p })),
+    lostLeads(projectId, range),
+    salesIn(projectId, range),
   ]);
   const clickAgg = foldClicks(clickRows);
   const leadRows = foldByStatus(leadGroupRows);
@@ -387,17 +444,14 @@ export async function getFunnel(
   const clicks = clickAgg._all;
   const lineClicks = clickAgg.lineClickedAt;
   const added = sumAll(leadRows);
-  const contacted = sumOf(leadRows, REACHED_CONTACTED);
-  const qualified = sumOf(leadRows, REACHED_QUALIFIED);
-  const quoted = sumOf(leadRows, REACHED_QUOTED);
-  const booked = sumOf(leadRows, REACHED_BOOKED);
+  const contacted = sumOf(leadRows, REACHED_CONTACTED) + lost.filter((l) => l.reached.contacted).length;
+  const qualified = sumOf(leadRows, REACHED_QUALIFIED) + lost.filter((l) => l.reached.qualified).length;
+  const quoted = sumOf(leadRows, REACHED_QUOTED) + lost.filter((l) => l.reached.quoted).length;
+  const booked = sumOf(leadRows, REACHED_BOOKED) + lost.filter((l) => l.reached.booked).length;
   // ขั้น "จองสำเร็จ" แสดงเฉพาะโปรเจกต์ KOWA เท่านั้น
   const showBooked = project != null && isAutoPaidProject(project);
   const purchased = sumOf(leadRows, PURCHASED);
-  const revenue = leadRows.reduce(
-    (n, r) => (PURCHASED.includes(r.status) ? n + (r._sum.value ?? 0) : n),
-    0
-  );
+  const revenue = sumSales(sales);
 
   return {
     stages: [
@@ -440,22 +494,26 @@ export async function getProjectStats(projectId: string, range?: ResolvedRange) 
 }
 
 /**
- * Leads per Bangkok day for the Overview's "Leads รายวัน" chart and tile sparklines.
+ * Leads and revenue per Bangkok day for the Overview's "Leads รายวัน" chart and tile sparklines.
  * Reads the same window as the rest of the page, limited to its last DAILY_MAX_DAYS days.
  */
 export async function getDailyLeads(projectId: string, range?: ResolvedRange): Promise<DailySeries> {
   const window = dailyWindow(range);
   if (!window) return EMPTY_DAILY;
-  const rows = await prisma.lead.findMany({
-    where: { projectId, createdAt: { gte: window.from, lte: window.to } },
-    select: { createdAt: true, status: true, value: true },
-  });
-  return bucketDailyLeads(rows, window, PURCHASED);
+  const [rows, sales] = await Promise.all([
+    prisma.lead.findMany({
+      where: { projectId, createdAt: { gte: window.from, lte: window.to } },
+      select: { createdAt: true, status: true },
+    }),
+    listSales(projectId, { gte: window.from, lte: window.to }),
+  ]);
+  return bucketDailyLeads(rows, sales, window, PURCHASED);
 }
 
 /**
  * Compare the last N days against the previous N days — so you see at a glance
- * whether things improved or got worse. Metrics: leads, purchases, revenue.
+ * whether things improved or got worse. Metrics: leads, purchases, revenue. Leads and purchases
+ * go by the day the lead came in; revenue and `sales` (how many) by the day of the sale.
  */
 export async function getPeriodComparison(
   projectId: string,
@@ -472,26 +530,25 @@ export async function getPeriodComparison(
   const prevFrom = range ? new Date(curFrom.getTime() - span) : new Date(now.getTime() - 2 * days * DAY);
   const comparable = range ? Boolean(range.from) : true;
 
-  // One grouped read per window (was 3: a count, a filtered count and a sum over the
-  // very same rows). Leads/purchases/revenue all fall out of the status buckets.
+  // One grouped read of leads and one read of sales per window.
   const metrics = async (from: Date, to: Date) => {
-    const rows = await prisma.lead.groupBy({
-      by: ["status"],
-      where: { projectId, createdAt: { gte: from, lt: to } },
-      _count: true,
-      _sum: { value: true },
-    });
+    const window = { gte: from, lt: to };
+    const [rows, sales] = await Promise.all([
+      prisma.lead.groupBy({ by: ["status"], where: { projectId, createdAt: window }, _count: true }),
+      listSales(projectId, window),
+    ]);
     return {
       leads: sumAll(rows),
       purchases: sumOf(rows, PURCHASED),
-      revenue: rows.reduce((n, r) => (PURCHASED.includes(r.status) ? n + (r._sum.value ?? 0) : n), 0),
+      revenue: sumSales(sales),
+      sales: sales.length,
     };
   };
 
   // The two windows are independent — run them concurrently (was 2 sequential waves).
   const [current, previous] = await Promise.all([
     metrics(curFrom, curTo),
-    comparable ? metrics(prevFrom, curFrom) : Promise.resolve({ leads: 0, purchases: 0, revenue: 0 }),
+    comparable ? metrics(prevFrom, curFrom) : Promise.resolve({ leads: 0, purchases: 0, revenue: 0, sales: 0 }),
   ]);
   const pct = (c: number, p: number) => (p === 0 ? (c > 0 ? 100 : 0) : ((c - p) / p) * 100);
 

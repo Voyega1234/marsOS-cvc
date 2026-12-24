@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useTransition } from "react";
-import { PROJECT_STATUS, PROJECT_STATUS_LABEL } from "@/lib/line-tracking/enums";
+import { PAUSE_PROJECT_CONFIRM, PROJECT_STATUS, PROJECT_STATUS_LABEL } from "@/lib/line-tracking/enums";
 import type { ProjectStatus } from "@/lib/line-tracking/enums";
 
 const TONES: Record<ProjectStatus, string> = {
@@ -21,8 +21,8 @@ const SOLID_TONES: Record<ProjectStatus, string> = {
 
 /**
  * Inline status picker for the projects list. Submits on change so it behaves like a
- * badge you can click, not a form you have to fill in. Setting PAUSED stops Looker Studio
- * from reading the project (see lookerAuth.ts); the action behind this is staff-only.
+ * badge you can click, not a form you have to fill in. Setting PAUSED stops tracking (see
+ * projectPause.ts) and Looker Studio reads (see lookerAuth.ts); the action is staff-only.
  */
 export function ProjectStatusSelect({
   projectId,
@@ -49,8 +49,14 @@ export function ProjectStatusSelect({
         name="status"
         defaultValue={status}
         disabled={pending}
-        onChange={() => formRef.current?.requestSubmit()}
-        title="เปลี่ยนสถานะโปรเจกต์"
+        onChange={(e) => {
+          if (e.target.value === "PAUSED" && !window.confirm(PAUSE_PROJECT_CONFIRM)) {
+            e.target.value = status; // put the picker back to what is saved
+            return;
+          }
+          formRef.current?.requestSubmit();
+        }}
+        title="เปลี่ยนสถานะโปรเจกต์ — หยุดชั่วคราว = หยุดเก็บคลิก/ลีดและหยุดส่ง conversion, ลิงก์ยังพาลูกค้าไป LINE ได้ตามปกติ, ข้อมูลช่วงที่หยุดจะไม่ถูกเก็บย้อนหลัง"
         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium cursor-pointer appearance-none border pr-5 ${(solid ? SOLID_TONES : TONES)[status]} ${
           pending ? "opacity-50" : ""
         }`}

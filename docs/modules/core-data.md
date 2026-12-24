@@ -154,8 +154,9 @@ Prisma client ตัวเดียวของทั้งระบบ แล�
 </details>
 
 <details>
-<summary>LINE Tracking (`line-tracking`) — import 1 ไฟล์</summary>
+<summary>LINE Tracking (`line-tracking`) — import 2 ไฟล์</summary>
 
+- `src/lib/crypto.ts`
 - `src/lib/prisma.ts`
 
 </details>
@@ -273,7 +274,7 @@ Prisma client ตัวเดียวของทั้งระบบ แล�
 
 | ไฟล์ | module ที่ใช้ | ตัวอย่าง |
 | --- | --- | --- |
-| `src/lib/crypto.ts` | 10 | backlink-management, mars-report, pbn-backlinks, seeding, seo-data, seo-sme ... |
+| `src/lib/crypto.ts` | 11 | backlink-management, line-tracking, mars-report, pbn-backlinks, seeding, seo-data ... |
 | `src/lib/prisma.ts` | 29 | activity-logs, ai-cost, article-engine, backlink-management, brand-radar, client-portal ... |
 | `src/lib/secret-mask.ts` | 1 | seo-sme |
 

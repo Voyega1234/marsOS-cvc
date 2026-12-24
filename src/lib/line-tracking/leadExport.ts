@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { leadWhere } from "@/lib/line-tracking/services/leadService";
+import { listArchivedSales } from "@/lib/line-tracking/services/sales";
 import { parseChatFilter } from "@/lib/line-tracking/services/leadFilters";
 import { LEAD_STATUS } from "@/lib/line-tracking/enums";
 import { resolveRange } from "@/lib/line-tracking/date-range";
@@ -31,14 +32,19 @@ export async function leadsExportResponse(projectId: string, sp: URLSearchParams
     to: sp.get("to") ?? undefined,
   });
 
-  const leads = await prisma.lead.findMany({
-    where: leadWhere(project.id, { q, range, channel, status, chat: parseChatFilter(sp.get("chat")) }),
-    orderBy: { createdAt: "desc" },
-    include: { lineUser: true },
-  });
+  const [leads, archived] = await Promise.all([
+    prisma.lead.findMany({
+      where: leadWhere(project.id, { q, range, channel, status, chat: parseChatFilter(sp.get("chat")) }),
+      orderBy: { createdAt: "desc" },
+      include: { lineUser: true },
+    }),
+    listArchivedSales(project.id),
+  ]);
+  const earlier = new Map<string, number>();
+  for (const s of archived) earlier.set(s.leadId, (earlier.get(s.leadId) ?? 0) + s.value);
 
   const filename = leadExportFilename(project.slug, channel === ALL_CHANNELS ? null : channel, new Date());
-  return new NextResponse(leadsCsv(leads), {
+  return new NextResponse(leadsCsv(leads.map((l) => ({ ...l, earlierSales: earlier.get(l.id) }))), {
     headers: {
       "content-type": "text/csv; charset=utf-8",
       "content-disposition": attachmentDisposition(filename),

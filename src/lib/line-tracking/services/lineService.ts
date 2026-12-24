@@ -46,6 +46,8 @@ export async function exchangeCodeForProfile(
       client_id: config.loginChannelId,
       client_secret: config.loginChannelSecret,
     }),
+    // A hung LINE call must not keep the visitor waiting until the function is killed.
+    signal: AbortSignal.timeout(10_000),
   });
   if (!tokenRes.ok) throw new Error(`LINE token exchange failed (${tokenRes.status}): ${await tokenRes.text()}`);
   const token = (await tokenRes.json()) as { access_token?: string };
@@ -53,6 +55,7 @@ export async function exchangeCodeForProfile(
 
   const profileRes = await fetch("https://api.line.me/v2/profile", {
     headers: { authorization: `Bearer ${token.access_token}` },
+    signal: AbortSignal.timeout(10_000),
   });
   if (!profileRes.ok) throw new Error(`LINE profile fetch failed (${profileRes.status})`);
   const profile = (await profileRes.json()) as {

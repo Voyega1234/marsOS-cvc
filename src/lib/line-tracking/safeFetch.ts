@@ -164,8 +164,9 @@ function ipv6ToBytes(rawIp: string): Buffer {
 }
 
 /** Loopback, unique-local, link-local, multicast, unspecified, discard,
- * documentation, and IPv4-mapped/compatible addresses that resolve to a
- * blocked IPv4 range. */
+ * documentation, site-local, the NAT64 and 6to4 translation prefixes (they carry
+ * an IPv4 address that could be a private one), and IPv4-mapped/compatible
+ * addresses that resolve to a blocked IPv4 range. */
 function isBlockedIPv6(ip: string): boolean {
   const buf = ipv6ToBytes(ip);
 
@@ -186,6 +187,15 @@ function isBlockedIPv6(ip: string): boolean {
 
   // Link-local fe80::/10
   if (buf[0] === 0xfe && (buf[1] & 0xc0) === 0x80) return true;
+
+  // Site-local fec0::/10 (deprecated, still routed inside some networks)
+  if (buf[0] === 0xfe && (buf[1] & 0xc0) === 0xc0) return true;
+
+  // NAT64 64:ff9b::/96
+  if (buf.readUInt16BE(0) === 0x64 && buf.readUInt16BE(2) === 0xff9b && buf.subarray(4, 12).every((b) => b === 0)) return true;
+
+  // 6to4 2002::/16
+  if (buf.readUInt16BE(0) === 0x2002) return true;
 
   // Unique-local fc00::/7
   if ((buf[0] & 0xfe) === 0xfc) return true;
@@ -281,6 +291,42 @@ function normalizeIncomingHeaders(headers: IncomingHttpHeaders): Record<string, 
     out[k] = Array.isArray(v) ? v.join(", ") : v;
   }
   return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Redirects                                                           */
+/* ------------------------------------------------------------------ */
+
+export interface RedirectRequest {
+  method: string;
+  headers: Record<string, string>;
+  body?: Buffer;
+}
+
+/**
+ * What to send to a redirect target, or null when the redirect must not be followed.
+ *
+ * The caller's headers (tokens, the body signature) and the body were meant for the origin
+ * the caller named, so they never travel to another one. A 307/308 asks for the same body
+ * to be sent again; doing that without the body and calling the answer a success would
+ * report data as delivered that was not, so the redirect itself is returned instead.
+ */
+export function requestAfterRedirect(
+  from: URL,
+  to: URL,
+  status: number,
+  request: RedirectRequest
+): RedirectRequest | null {
+  let { method, body } = request;
+  // 303 always downgrades to GET; 301/302 downgrade non-GET/HEAD too
+  // (matches standard fetch/browser redirect behavior).
+  if ([301, 302, 303].includes(status) && method !== "GET" && method !== "HEAD") {
+    method = "GET";
+    body = undefined;
+  }
+  if (from.origin === to.origin) return { method, headers: request.headers, body };
+  if (body) return null;
+  return { method, headers: {} };
 }
 
 /* ------------------------------------------------------------------ */
@@ -384,7 +430,7 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
   let currentUrl = validateUrl(rawUrl);
   let currentMethod = (opts.method ?? "GET").toUpperCase();
   let currentBody: Buffer | undefined = typeof opts.body === "string" ? Buffer.from(opts.body) : opts.body;
-  const baseHeaders = sanitizeHeaders(opts.headers);
+  let baseHeaders = sanitizeHeaders(opts.headers);
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const pinned = await resolvePinnedAddress(currentUrl.hostname);
@@ -407,14 +453,18 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
         throw new SafeFetchError("Redirect เกินจำนวนที่อนุญาต");
       }
       const nextUrl = validateUrl(new URL(result.redirectLocation!, currentUrl).toString());
-      // 303 always downgrades to GET; 301/302 downgrade non-GET/HEAD too
-      // (matches standard fetch/browser redirect behavior).
-      if ([301, 302, 303].includes(result.status) && currentMethod !== "GET" && currentMethod !== "HEAD") {
-        currentMethod = "GET";
-        currentBody = undefined;
+      const next = requestAfterRedirect(currentUrl, nextUrl, result.status, {
+        method: currentMethod,
+        headers: baseHeaders,
+        body: currentBody,
+      });
+      if (next) {
+        currentMethod = next.method;
+        baseHeaders = next.headers;
+        currentBody = next.body;
+        currentUrl = nextUrl;
+        continue;
       }
-      currentUrl = nextUrl;
-      continue;
     }
 
     return {

@@ -63,6 +63,9 @@ export interface ClassifyInput {
   msclkid?: string | null;
   twclid?: string | null;
   scclid?: string | null;
+  gbraid?: string | null;
+  wbraid?: string | null;
+  lineClickId?: string | null;
   referrer?: string | null;
 }
 
@@ -73,6 +76,13 @@ export interface ChannelResult {
 
 const PAID_MEDIUMS = ["cpc", "ppc", "paid", "paidsearch", "paid_search", "paid-search"];
 const PAID_SOCIAL_MEDIUMS = ["paid_social", "paidsocial", "paid-social", "social_paid"];
+// Sources whose paid traffic is social advertising even when the medium is a search-style one.
+const PAID_SOCIAL_SOURCES = [
+  "facebook", "fb", "instagram", "ig", "meta", "tiktok", "twitter", "x",
+  "snapchat", "line", "linkedin", "pinterest",
+];
+// Mediums that say the visit was not an ad, although Facebook still adds an fbclid to it.
+const UNPAID_MEDIUMS = ["organic", "social", "referral"];
 const DISPLAY_MEDIUMS = ["display", "cpm", "banner", "programmatic"];
 const SOCIAL_SOURCES = ["facebook", "instagram", "tiktok", "ig", "fb", "line", "youtube", "linkedin", "twitter", "x"];
 
@@ -87,10 +97,19 @@ export function classifyChannel(input: ClassifyInput): ChannelResult {
   const detail = `${source || (host || "(direct)")} / ${medium || "(none)"}`;
 
   // 1) Paid — by click id or paid medium
-  if (input.gclid || input.msclkid || PAID_MEDIUMS.includes(medium)) {
+  if (input.gclid || input.msclkid || input.gbraid || input.wbraid) {
     return { channelGroup: "Paid Search", channel: detail };
   }
-  if (input.fbclid || input.ttclid || input.twclid || input.scclid || PAID_SOCIAL_MEDIUMS.includes(medium)) {
+  if (PAID_MEDIUMS.includes(medium)) {
+    const channelGroup = PAID_SOCIAL_SOURCES.includes(source) ? "Paid Social" : "Paid Search";
+    return { channelGroup, channel: detail };
+  }
+  const otherSocialAd = input.ttclid || input.twclid || input.scclid || input.lineClickId;
+  if (input.fbclid && !otherSocialAd && UNPAID_MEDIUMS.includes(medium)) {
+    return { channelGroup: "Organic Social", channel: detail };
+  }
+  // A bare fbclid stays paid: ads without UTM tags look exactly like that.
+  if (input.fbclid || otherSocialAd || PAID_SOCIAL_MEDIUMS.includes(medium)) {
     return { channelGroup: "Paid Social", channel: detail };
   }
   if (DISPLAY_MEDIUMS.includes(medium)) {

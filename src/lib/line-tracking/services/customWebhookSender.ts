@@ -1,6 +1,7 @@
 import { createHmac } from "crypto";
 import type { CustomWebhookConfig } from "@/lib/line-tracking/connectors";
 import type { SendContext, SendResult } from "./senderTypes";
+import { conversionTime } from "./senderRuntime";
 import { safeFetch, SafeFetchError } from "@/lib/line-tracking/safeFetch";
 
 /** Header that carries the HMAC-SHA256 signature of the request body. */
@@ -16,6 +17,8 @@ export function buildCustomPayload(_config: CustomWebhookConfig, ctx: SendContex
   return {
     event: eventName,
     sent_at: new Date().toISOString(),
+    // When the event happened; earlier than sent_at after a wait or a retry.
+    occurred_at: conversionTime(ctx).toISOString(),
     project: { id: projectId, name: projectName },
     lead: {
       id: lead.id,

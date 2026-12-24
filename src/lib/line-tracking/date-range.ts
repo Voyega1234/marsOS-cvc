@@ -37,7 +37,9 @@ function bangkokStartOfDay(d: Date): Date {
 
 export function resolveRange(sp: RangeQuery): ResolvedRange {
   const now = new Date();
-  const days = (n: number) => new Date(now.getTime() - n * 86400000);
+  // "N วัน" is today plus the N-1 Bangkok days before it, so every day in it except
+  // today is a whole day.
+  const days = (n: number) => new Date(bangkokStartOfDay(now).getTime() - (n - 1) * 86400000);
   switch (sp.range) {
     case "today":
       return { from: bangkokStartOfDay(now) };

@@ -1,5 +1,6 @@
 import type { GoogleAdsConfig } from "@/lib/line-tracking/connectors";
 import type { SendContext, SendResult } from "./senderTypes";
+import { conversionTime, sendSignal } from "./senderRuntime";
 
 // Google Ads sunsets each API version about a year after release, and a call to
 // a sunset version fails outright. Override via env when Google moves on, so a
@@ -29,9 +30,10 @@ function googleClickId(ctx: SendContext): { gclid: string } | { gbraid: string }
  */
 export function buildGoogleAdsPayload(config: GoogleAdsConfig, ctx: SendContext) {
   const { lead, eventName, value, currency } = ctx;
+  const actionId = ctx.conversionActionId || config.conversionActionId;
   const conversionAction =
-    config.customerId && config.conversionActionId
-      ? `customers/${config.customerId}/conversionActions/${config.conversionActionId}`
+    config.customerId && actionId
+      ? `customers/${config.customerId}/conversionActions/${actionId}`
       : "MOCK_CONVERSION_ACTION";
   return {
     customerId: config.customerId ?? "MOCK_CUSTOMER",
@@ -40,7 +42,7 @@ export function buildGoogleAdsPayload(config: GoogleAdsConfig, ctx: SendContext)
         ...(googleClickId(ctx) ?? { gclid: null }),
         conversionAction,
         conversionActionName: eventName,
-        conversionDateTime: adsDateTime(new Date()),
+        conversionDateTime: adsDateTime(conversionTime(ctx)),
         conversionValue: value,
         currencyCode: currency,
         orderId: lead.purchaseId || lead.id,
@@ -54,6 +56,7 @@ export function buildGoogleAdsPayload(config: GoogleAdsConfig, ctx: SendContext)
 async function refreshAccessToken(config: GoogleAdsConfig): Promise<string> {
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
+    signal: sendSignal(),
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: config.oauthClientId!,
@@ -113,6 +116,7 @@ export async function testGoogleAds(
       `/customers/${encodeURIComponent(config.customerId!)}/googleAds:searchStream`;
     const res = await fetch(url, {
       method: "POST",
+      signal: sendSignal(),
       headers,
       body: JSON.stringify({
         query:
@@ -197,8 +201,8 @@ export async function sendGoogleAds(
       conversions: [
         {
           ...clickId,
-          conversionAction: `customers/${config.customerId}/conversionActions/${config.conversionActionId}`,
-          conversionDateTime: adsDateTime(new Date()),
+          conversionAction: `customers/${config.customerId}/conversionActions/${ctx.conversionActionId || config.conversionActionId}`,
+          conversionDateTime: adsDateTime(conversionTime(ctx)),
           conversionValue: ctx.value,
           currencyCode: ctx.currency,
           orderId: ctx.lead.purchaseId || ctx.lead.id,
@@ -207,7 +211,7 @@ export async function sendGoogleAds(
       partialFailure: true,
     };
 
-    const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+    const res = await fetch(url, { method: "POST", signal: sendSignal(), headers, body: JSON.stringify(body) });
     const json = (await res.json().catch(() => ({}))) as {
       partialFailureError?: { message?: string };
       error?: { message?: string };

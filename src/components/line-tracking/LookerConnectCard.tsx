@@ -1,4 +1,5 @@
 import { CopyButton } from "@/components/line-tracking/CopyButton";
+import { ConfirmSubmitButton } from "@/components/line-tracking/ConfirmSubmitButton";
 import {
   connectLookerAction,
   revokeLookerAction,
@@ -29,6 +30,7 @@ export function LookerConnectCard({
   project,
   freshToken,
   accountEmail,
+  canManage,
 }: {
   project: {
     id: string;
@@ -38,6 +40,7 @@ export function LookerConnectCard({
     includePii: boolean;
   };
   freshToken?: string;
+  canManage: boolean;
   /** MarsOS login of the person viewing the card — Looker is told to open in this account. */
   accountEmail?: string | null;
 }) {
@@ -73,7 +76,7 @@ export function LookerConnectCard({
         </p>
       )}
 
-      {project.connected && freshToken && deploymentId && (
+      {canManage && project.connected && freshToken && deploymentId && (
         <div className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
           <p className="text-sm font-medium text-emerald-800">
             สร้าง token ใหม่แล้ว — เลือกแบบที่ต้องการด้านล่างได้เลย (ปุ่มชุดนี้แสดงครั้งเดียว
@@ -201,7 +204,7 @@ export function LookerConnectCard({
         </div>
       )}
 
-      {project.connected && !freshToken && (
+      {project.connected && (!freshToken || !canManage) && (
         <div className="space-y-2 text-sm text-slate-500">
           <p>
             เชื่อมไว้เมื่อ {project.tokenSetAt ? fmtDate(project.tokenSetAt) : "—"} · token
@@ -226,41 +229,50 @@ export function LookerConnectCard({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-3">
-        <LookerConnectButton
-          projectId={project.id}
-          connected={project.connected}
-          action={connectLookerAction}
-        />
-        {project.connected && (
-          <form action={revokeLookerAction}>
-            <input type="hidden" name="projectId" value={project.id} />
-            <button type="submit" className="btn-secondary text-sm text-rose-600">
-              ยกเลิกการเชื่อมต่อ
-            </button>
-          </form>
-        )}
-      </div>
+      {canManage ? (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <LookerConnectButton
+              projectId={project.id}
+              connected={project.connected}
+              action={connectLookerAction}
+            />
+            {project.connected && (
+              <form action={revokeLookerAction}>
+                <input type="hidden" name="projectId" value={project.id} />
+                <ConfirmSubmitButton
+                  className="btn-secondary text-sm text-rose-600"
+                  message={"ยกเลิกการเชื่อมต่อ Looker?\n\nรายงาน Looker Studio ที่ต่อไว้จะดึงข้อมูลไม่ได้ทันที"}
+                >
+                  ยกเลิกการเชื่อมต่อ
+                </ConfirmSubmitButton>
+              </form>
+            )}
+          </div>
 
-      <form action={setLookerPiiAction} className="rounded-lg border border-slate-100 px-3 py-2">
-        <input type="hidden" name="projectId" value={project.id} />
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            name="include"
-            defaultChecked={project.includePii}
-            className="h-4 w-4"
-          />
-          <span>ส่งชื่อจริงและเบอร์โทรเต็มไปที่ Looker</span>
-          <button type="submit" className="btn-secondary ml-auto text-xs">
-            บันทึก
-          </button>
-        </label>
-        <p className="mt-1 text-xs text-slate-400">
-          ค่าเริ่มต้นคือ &ldquo;ไม่ส่ง&rdquo; — เบอร์จะเห็นแค่ 4 ตัวท้าย และชื่อจะใช้ชื่อ LINE แทน
-          จำนวนคอลัมน์เท่าเดิมทุกกรณี เปิด/ปิดแล้วรายงานเดิมจึงไม่พัง
-        </p>
-      </form>
+          <form action={setLookerPiiAction} className="rounded-lg border border-slate-100 px-3 py-2">
+            <input type="hidden" name="projectId" value={project.id} />
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                name="include"
+                defaultChecked={project.includePii}
+                className="h-4 w-4"
+              />
+              <span>ส่งชื่อจริงและเบอร์โทรเต็มไปที่ Looker</span>
+              <button type="submit" className="btn-secondary ml-auto text-xs">
+                บันทึก
+              </button>
+            </label>
+            <p className="mt-1 text-xs text-slate-400">
+              ค่าเริ่มต้นคือ &ldquo;ไม่ส่ง&rdquo; — เบอร์จะเห็นแค่ 4 ตัวท้าย และชื่อจะใช้ชื่อ LINE แทน
+              จำนวนคอลัมน์เท่าเดิมทุกกรณี เปิด/ปิดแล้วรายงานเดิมจึงไม่พัง
+            </p>
+          </form>
+        </>
+      ) : (
+        <p className="text-sm text-slate-500">เฉพาะผู้ดูแลระบบ (ADMIN) แก้การเชื่อมต่อได้</p>
+      )}
     </div>
   );
 }

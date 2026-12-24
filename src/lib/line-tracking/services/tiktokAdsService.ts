@@ -1,6 +1,8 @@
 import { createHash } from "crypto";
 import type { TiktokAdsConfig } from "@/lib/line-tracking/connectors";
 import type { SendContext, SendResult } from "./senderTypes";
+import { saleSuffix } from "@/lib/line-tracking/saleId";
+import { conversionSeconds, sendSignal } from "./senderRuntime";
 
 /**
  * Build a TikTok Events API payload. Uses ttclid captured on the tracking page.
@@ -21,8 +23,8 @@ export function buildTiktokPayload(config: TiktokAdsConfig, ctx: SendContext) {
     data: [
       {
         event: eventName,
-        event_time: Math.floor(Date.now() / 1000),
-        event_id: `lead.${lead.id}.${eventName}`,
+        event_time: conversionSeconds(ctx),
+        event_id: `lead.${lead.id}.${eventName}${saleSuffix(lead)}`,
         user: {
           ttclid: lead.ttclid ?? undefined,
           // _ttp = the browser id TikTok's pixel set on the customer's website. It is what
@@ -68,6 +70,7 @@ export async function sendTiktok(
   try {
     const res = await fetch(TIKTOK_TRACK_URL, {
       method: "POST",
+      signal: sendSignal(),
       headers: {
         "content-type": "application/json",
         "Access-Token": config.accessToken!,

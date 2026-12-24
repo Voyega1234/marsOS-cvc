@@ -2,6 +2,8 @@ import { createHash } from "crypto";
 import type { SnapchatAdsConfig } from "@/lib/line-tracking/connectors";
 import { absoluteHttpUrl } from "@/lib/line-tracking/browserIds";
 import type { SendContext, SendResult } from "./senderTypes";
+import { saleSuffix } from "@/lib/line-tracking/saleId";
+import { conversionSeconds, sendSignal } from "./senderRuntime";
 
 /**
  * Snapchat Conversions API payload. Matches via sc_click_id (scclid) captured
@@ -16,7 +18,9 @@ export function buildSnapchatPayload(config: SnapchatAdsConfig, ctx: SendContext
     data: [
       {
         event_name: eventName,
-        event_time: Math.floor(Date.now() / 1000),
+        event_time: conversionSeconds(ctx),
+        // Same id on a second send of the same event, so Snapchat counts it once.
+        event_id: `lead.${lead.id}.${eventName}${saleSuffix(lead)}`,
         // A visit with a known landing page is a web event; without one it stays offline.
         action_source: sourceUrl ? "WEB" : "OFFLINE",
         event_source_url: sourceUrl,
@@ -62,6 +66,7 @@ export async function sendSnapchat(
       `?access_token=${encodeURIComponent(config.accessToken!)}`;
     const res = await fetch(url, {
       method: "POST",
+      signal: sendSignal(),
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ data: (request as { data: unknown[] }).data }),
     });
