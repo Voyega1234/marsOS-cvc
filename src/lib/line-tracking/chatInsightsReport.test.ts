@@ -8,6 +8,7 @@ import {
   sourceStats,
   CHARS_TOTAL,
   computeStats,
+  pageStats,
   SAMPLE_MAX,
   UNKNOWN_CHANNEL,
   type ChatMessage,
@@ -27,15 +28,19 @@ import {
   MAX_CHANNELS,
   MAX_CHANNELS_ASKED,
   MAX_EVIDENCE,
+  MAX_PAGES,
+  MAX_PAGES_ASKED,
   MAX_SEGMENTS,
   MAX_SOURCES_ASKED,
   MAX_SOURCES_PER_CHANNEL,
   MIN_READ_PER_BUCKET,
   MIN_READ_PER_CHANNEL,
+  MIN_READ_PER_PAGE,
   MIN_READ_PER_SOURCE,
   nextBucketStart,
   OTHER_SEGMENT_NAME,
   outcomeTrend,
+  pagesToDescribe,
   parseInsightsAnswer,
   parseSavedReport,
   resolveGranularity,
@@ -46,6 +51,7 @@ import {
   type ChatReport,
   type InsightsAnswer,
 } from "./chatInsightsReport";
+import { sourcePageOf } from "./sourcePage";
 
 const DAY = 86_400_000;
 const NOW = new Date("2026-12-15T12:00:00Z");
@@ -1052,6 +1058,7 @@ function reportFixture(): { all: Conversation[]; included: Conversation[]; answe
       // Only 2 chats of this channel were read: too few to describe it.
       { channel: "Paid Social", behaviour: "ถามราคาแล้วโอน", signals: [], advice: "", evidence: [{ chat: 1, quote: "ราคาเท่าไหร่" }], sources: [] },
     ],
+    pages: [],
   };
   const report = buildReport(answer, included, all, {
     generatedAt: "2026-12-15T05:00:00.000Z",
@@ -1363,4 +1370,179 @@ test("coverageLabel says all chats were read, or how many of how many", () => {
   assert.equal(coverageLabel({ analysed: 120, conversations: 120 }), "AI อ่านครบทั้ง 120 แชท");
   assert.equal(coverageLabel({ analysed: 130, conversations: 120 }), "AI อ่านครบทั้ง 120 แชท");
   assert.equal(coverageLabel({ analysed: 260, conversations: 1204 }), "ประมาณจากแชทที่ AI อ่าน 260 จาก 1,204 แชท");
+});
+
+// ---- Website pages ----------------------------------------------------------
+
+/** Nine chats: product A (4), home (3), product B (1, too few), one with no known page. */
+function pageFixture(): { all: Conversation[]; included: Conversation[] } {
+  const product = sourcePageOf("https://www.example.com/product-a", null);
+  const home = sourcePageOf(null, "https://example.com/?utm_source=x");
+  const other = sourcePageOf("https://example.com/product-b", null);
+  const chats: Array<[string, string, Partial<LeadFacts> | null]> = [
+    ["A1", "สินค้าเอมีกี่ขนาดคะ", { page: product, status: "PAID", value: 1000 }],
+    ["A2", "สินค้าเอส่งกี่วัน", { page: product }],
+    ["A3", "ขอราคาสินค้าเอ", { page: product }],
+    ["A4", "สินค้าเอมีสีดำไหม", { page: product }],
+    ["H1", "ร้านอยู่ที่ไหนคะ", { page: home }],
+    ["H2", "เปิดกี่โมงครับ", { page: home }],
+    ["H3", "มีหน้าร้านไหม", { page: home }],
+    ["B1", "สนใจสินค้าบี", { page: other }],
+    ["U1", "สวัสดีค่ะ", null],
+  ];
+  const messages = chats.map(([id, text], i) => msg(id, text, at(10, 1 + i)));
+  const leads = new Map(chats.flatMap(([id, , facts]) => (facts ? [[id, lead(facts)] as const] : [])));
+  const all = buildConversations(messages, leads, NOW);
+  const included = ["A1", "A2", "A3", "H1", "H2", "H3", "B1", "U1"].map((id) => {
+    const found = all.find((c) => c.lineUserId === id);
+    assert.ok(found, `no chat ${id}`);
+    return found;
+  });
+  return { all, included };
+}
+
+test("pagesToDescribe names the website pages with enough chats read, never the unknown one", () => {
+  const { all, included } = pageFixture();
+  assert.equal(MIN_READ_PER_PAGE, 3);
+  assert.deepEqual(pagesToDescribe(included, pageStats(all)).map((p) => p.key), ["example.com/product-a", "example.com/"]);
+  assert.deepEqual(
+    pagesToDescribe(included.filter((c) => c.lineUserId !== "H3"), pageStats(all)).map((p) => p.key),
+    ["example.com/product-a"],
+  );
+  // Three chats of no known page are not a page.
+  const unknown = buildConversations(["X1", "X2", "X3"].map((id) => msg(id, "สวัสดี", at(10))), new Map(), NOW);
+  assert.deepEqual(pagesToDescribe(unknown, pageStats(unknown)), []);
+});
+
+test("pagesToDescribe asks about a limited number of pages", () => {
+  const ids = Array.from({ length: (MAX_PAGES_ASKED + 2) * 3 }, (_, i) => i);
+  const all = buildConversations(
+    ids.map((i) => msg(`U${i}`, "สนใจ", at(10) + i)),
+    new Map(ids.map((i) => [`U${i}`, lead({ page: sourcePageOf(`https://example.com/p${Math.floor(i / 3)}`, null) })])),
+    NOW,
+  );
+  assert.equal(pagesToDescribe(all, pageStats(all)).length, MAX_PAGES_ASKED);
+});
+
+test("buildReportPrompt asks about the website pages with their figures and example chats", () => {
+  const { all, included } = pageFixture();
+  const context = { ...PROMPT_CONTEXT, stats: computeStats(all) };
+  const { prompt, included: read, pages } = buildReportPrompt(included, { ...context, pages: pageStats(all) });
+  assert.deepEqual(read, included);
+  assert.deepEqual(pages.map((p) => p.key), ["example.com/product-a", "example.com/"]);
+  assert.ok(prompt.includes("- [P1] /product-a: 4 แชท (44%) · ปิดการขาย 25%"));
+  assert.ok(prompt.includes("แชทตัวอย่าง #1 #2 #3\n- [P2] "));
+  assert.ok(prompt.includes("แชทตัวอย่าง #4 #5 #6\n"));
+  assert.ok(!prompt.includes("/product-b"));
+  assert.ok(prompt.includes("\n5. อธิบายลูกค้าที่มาจากแต่ละหน้าเว็บ")); // no channel task before it
+  assert.ok(prompt.includes('"pages": [{"ref": "P1"'));
+
+  // With the channel task the page task is number 6.
+  const leads = all.map((c) => ({ ...c, lead: c.lead ? { ...c.lead, channelGroup: "Paid Social" } : null }));
+  const both = buildReportPrompt(leads, { ...context, channels: channelStats(leads), pages: pageStats(leads) }).prompt;
+  assert.ok(both.includes("\n5. ") && both.includes("\n6. อธิบายลูกค้าที่มาจากแต่ละหน้าเว็บ"));
+});
+
+test("buildReportPrompt says nothing about website pages when there is none to describe", () => {
+  const { all, included } = pageFixture();
+  const context = { ...PROMPT_CONTEXT, stats: computeStats(all) };
+  const plain = buildReportPrompt(included, context);
+  assert.deepEqual(plain.pages, []);
+  assert.ok(!plain.prompt.includes('"pages"') && !plain.prompt.includes("หน้าเว็บ"));
+  const few = included.slice(0, 2);
+  assert.equal(buildReportPrompt(few, { ...context, pages: pageStats(all) }).prompt, buildReportPrompt(few, context).prompt);
+});
+
+test("parseInsightsAnswer reads the pages by reference and drops unusable ones", () => {
+  const segment = { name: "s", description: "d", signals: [], advice: "a", chats: [1], evidence: [] };
+  const read = (pages: unknown) => {
+    const out = parseInsightsAnswer({ summary: "x", segments: [segment], pages });
+    assert.ok(out);
+    return out.pages;
+  };
+  assert.deepEqual(read(undefined), []);
+  assert.deepEqual(read("x"), []);
+  assert.deepEqual(
+    read([
+      { ref: "P1", page: "/a", behaviour: "b1", signals: ["s", 5], advice: "tip", evidence: [{ chat: 1, quote: "q" }] },
+      { ref: "[p2]", behaviour: "b2" },
+      { ref: 3, behaviour: "b3" },
+      { ref: "S4", behaviour: "a campaign reference, no page name" },
+      { ref: "S4", page: "/d", behaviour: "b4" },
+      { ref: "P5", behaviour: "" },
+      null,
+    ]).map((p) => [p.ref, p.page, p.behaviour]),
+    [[1, "/a", "b1"], [2, "", "b2"], [3, "", "b3"], [undefined, "/d", "b4"]],
+  );
+  assert.equal(read(Array.from({ length: MAX_PAGES + 5 }, (_, i) => ({ ref: i + 1, behaviour: "b" }))).length, MAX_PAGES);
+});
+
+test("buildReport keeps the asked pages, with quotes of their own chats only", () => {
+  const { all, included } = pageFixture();
+  const { answer } = reportFixture();
+  const asked = pagesToDescribe(included, pageStats(all));
+  const page = (over: Partial<InsightsAnswer["pages"][number]>) => ({ page: "", behaviour: "b", signals: [], advice: "", evidence: [], ...over });
+  const build = (pages: InsightsAnswer["pages"], askedPages = asked) =>
+    buildReport(
+      { ...answer, pages },
+      included,
+      all,
+      {
+        generatedAt: NOW.toISOString(),
+        generatedBy: "staff@example.com",
+        range: "30d",
+        periodLabel: "p",
+        fromDay: dayOf("2026-12-01T00:00:00Z"),
+        toDay: dayOf("2026-12-15T00:00:00Z"),
+      },
+      [],
+      askedPages,
+    ).pages;
+
+  const out = build([
+    page({ ref: 1, behaviour: "ถามรายละเอียดสินค้า", signals: ["ขนาด"], advice: "ใส่ตารางขนาด", evidence: [
+      { chat: 1, quote: "สินค้าเอมีกี่ขนาดคะ" },
+      { chat: 4, quote: "ร้านอยู่ที่ไหนคะ" }, // a chat of the home page
+      { chat: 2, quote: "ไม่เคยพิมพ์แบบนี้" },
+    ] }),
+    page({ ref: 1, behaviour: "again" }),
+    page({ ref: 9, behaviour: "no such reference" }),
+    page({ page: "/product-b", behaviour: "not asked about" }),
+  ]);
+  assert.deepEqual(out.map((p) => [p.key, p.read, p.behaviour, p.signals, p.advice]), [
+    ["example.com/product-a", 3, "ถามรายละเอียดสินค้า", ["ขนาด"], "ใส่ตารางขนาด"],
+  ]);
+  assert.deepEqual(out[0].evidence.map((e) => [e.id, e.quote]), [["A1", "สินค้าเอมีกี่ขนาดคะ"]]);
+  // Without a reference the path is enough, unless two asked pages read the same.
+  assert.deepEqual(build([page({ page: "/product-a" })]).map((p) => p.key), ["example.com/product-a"]);
+  const twin = { ...asked[1], page: { ...asked[1].page, label: "/product-a" } };
+  assert.deepEqual(build([page({ page: "/product-a" })], [asked[0], twin]), []);
+  assert.deepEqual(build([page({ ref: 1 })], []), []);
+});
+
+test("parseSavedReport reads the pages back, none from an older report, and drops bad entries", () => {
+  const { report } = reportFixture();
+  const { pages: _pages, ...old } = report;
+  void _pages;
+  assert.deepEqual(parseSavedReport(JSON.stringify(old))?.pages, []);
+  assert.deepEqual(parseSavedReport(JSON.stringify({ ...report, pages: "x" }))?.pages, []);
+
+  const good = {
+    key: "example.com/product-a",
+    read: 3,
+    behaviour: "b",
+    signals: ["s"],
+    advice: "a",
+    evidence: [{ id: "A1", quote: "q", at: at(10), outcome: "SOLD" as const }],
+  };
+  assert.deepEqual(parseSavedReport(JSON.stringify({ ...report, pages: [good] })), { ...report, pages: [good] });
+  const out = parseSavedReport(
+    JSON.stringify({
+      ...report,
+      pages: [good, { ...good, behaviour: "again" }, { key: 5, behaviour: "x" }, { key: "", behaviour: "x" }, { key: "k", behaviour: "" }, null, { key: "k2", behaviour: "b2", read: -1, signals: "x", advice: 7, evidence: [{ id: "a/b", quote: "x", at: 1, outcome: "SOLD" }] }],
+    }),
+  );
+  assert.deepEqual(out?.pages, [good, { key: "k2", read: 0, behaviour: "b2", signals: [], advice: "", evidence: [] }]);
+  const many = Array.from({ length: MAX_PAGES + 5 }, (_, i) => ({ ...good, key: `k${i}` }));
+  assert.equal(parseSavedReport(JSON.stringify({ ...report, pages: many }))?.pages.length, MAX_PAGES);
 });

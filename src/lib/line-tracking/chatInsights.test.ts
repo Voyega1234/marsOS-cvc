@@ -23,7 +23,11 @@ import {
   MAX_PAYLOAD_CHARS,
   MAX_TEXT_CHARS,
   messageText,
+  MIN_CHATS_TO_COMPARE_PAGE,
   normaliseChatRange,
+  pageHighlights,
+  pagePromptName,
+  pageStats,
   RUN_COOLDOWN_MS,
   RUN_LOCK_MS,
   runBlockedReason,
@@ -38,6 +42,7 @@ import {
   type ChatMessage,
   type LeadFacts,
 } from "./chatInsights";
+import { sourcePageOf, UNKNOWN_PAGE, type SourcePage } from "./sourcePage";
 
 const DAY = 86_400_000;
 const NOW = new Date("2026-12-15T12:00:00Z");
@@ -680,4 +685,86 @@ test("sourceNameOf tidies the stored name, and the name sent to the AI is short 
   assert.ok(line.includes("แคมเปญ promo"));
   assert.ok(!line.includes("0812345678"));
   assert.ok(!formatConversation(chat("E1"), 0).includes("ช่องทาง"));
+});
+
+/** `count` chats of a page; the first `sold` of them bought (value each), `hours` after the lead was made. */
+function pageChats(
+  name: string,
+  page: SourcePage | undefined,
+  count: number,
+  { sold = 0, value = 0, hours = null as number | null, quiet = 0 } = {},
+) {
+  return Array.from({ length: count }, (_, i) => {
+    // A quiet chat wrote long ago and never again.
+    const t = i >= sold && i < sold + quiet ? NOW.getTime() - 30 * DAY : NOW.getTime() - DAY + i;
+    const createdAt = new Date(t - 3_600_000);
+    const facts = i < sold ? { status: "PAID", value, soldAt: hours === null ? null : new Date(createdAt.getTime() + hours * 3_600_000) } : {};
+    return { id: `${name}${i}`, message: msg(`${name}${i}`, "สนใจ", t), lead: lead({ page, createdAt, ...facts }) };
+  });
+}
+function pageConversations(...groups: ReturnType<typeof pageChats>[]) {
+  const rows = groups.flat();
+  return buildConversations(rows.map((r) => r.message), new Map(rows.map((r) => [r.id, r.lead])), NOW);
+}
+const PAGE_A = sourcePageOf("https://www.example.com/a?x=1", null);
+const PAGE_B = sourcePageOf("https://example.com/b", null);
+
+test("pageStats splits the chats by website page: pages first, then direct, then unknown", () => {
+  const direct: SourcePage = { ...UNKNOWN_PAGE, kind: "direct", key: "direct" };
+  const all = pageConversations(
+    pageChats("U", undefined, 5),
+    pageChats("D", direct, 4),
+    pageChats("B", PAGE_B, 1),
+    pageChats("A", PAGE_A, 1, { sold: 1, value: 500 }),
+    pageChats("E", sourcePageOf(null, "https://example.com/a"), 1),
+  );
+  const out = pageStats(all);
+  // The pressed page and the entry page of one address are one page.
+  assert.deepEqual(out.map((p) => [p.key, p.conversations, p.entry]), [
+    ["example.com/a", 2, 1],
+    ["example.com/b", 1, 0],
+    ["direct", 4, 0],
+    [UNKNOWN_PAGE.key, 5, 0],
+  ]);
+  assert.equal(out[0].soldRate, 50);
+  assert.equal(out[0].revenue, 500);
+  assert.ok(Math.abs(out.reduce((sum, p) => sum + p.share, 0) - 100) < 1e-9);
+  assert.deepEqual(pageStats([]), []);
+  // A chat with no lead at all is of no known page.
+  assert.deepEqual(pageStats(buildConversations([msg("X", "a", NOW.getTime())], new Map(), NOW)).map((p) => p.key), [UNKNOWN_PAGE.key]);
+});
+
+test("pagePromptName sends the path only, shortened and without personal data", () => {
+  assert.equal(pagePromptName(PAGE_A), "/a");
+  assert.ok(!pagePromptName(sourcePageOf("https://example.com/u/0812345678", null)).includes("0812345678"));
+  assert.ok(pagePromptName(sourcePageOf(`https://example.com/${"long-".repeat(60)}`, null)).length <= 70);
+});
+
+test("pageHighlights points out the pages that stand out from the average of all chats", () => {
+  const all = pageConversations(
+    pageChats("A", PAGE_A, 10, { sold: 2, value: 1000, hours: 40, quiet: 6 }),
+    pageChats("B", PAGE_B, 6, { sold: 5, value: 100, hours: 2 }),
+    pageChats("U", undefined, 20, { sold: 2, value: 9000, hours: 1 }),
+  );
+  assert.deepEqual(pageHighlights(pageStats(all), computeStats(all)).map((h) => [h.kind, h.stat.key]), [
+    ["chats", "example.com/a"],
+    ["sold", "example.com/b"],
+    ["revenue", "example.com/a"],
+    ["fast", "example.com/b"],
+    ["ghost", "example.com/a"],
+  ]);
+});
+
+test("pageHighlights calls no rate a pattern from few chats, a small gap or a single page", () => {
+  // One lucky chat fewer than the limit: only the most chats and the sales are named.
+  const few = pageConversations(
+    pageChats("A", PAGE_A, 10),
+    pageChats("B", PAGE_B, MIN_CHATS_TO_COMPARE_PAGE - 1, { sold: MIN_CHATS_TO_COMPARE_PAGE - 1, value: 10, hours: 1 }),
+  );
+  assert.deepEqual(pageHighlights(pageStats(few), computeStats(few)).map((h) => h.kind), ["chats", "revenue"]);
+  // A page as good as the average, and the only one.
+  const one = pageConversations(pageChats("A", PAGE_A, 10, { sold: 5, value: 10, hours: 1 }));
+  assert.deepEqual(pageHighlights(pageStats(one), computeStats(one)).map((h) => h.kind), ["chats"]);
+  const none = pageConversations(pageChats("U", undefined, 10, { sold: 5, value: 10, hours: 1 }));
+  assert.deepEqual(pageHighlights(pageStats(none), computeStats(none)), []);
 });

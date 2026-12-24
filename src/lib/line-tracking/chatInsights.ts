@@ -10,6 +10,7 @@
 // LINE does not send the account's own replies to a webhook.
 //
 // STAFF ONLY. Nothing in this file or its result may be shown to a client viewer.
+import { UNKNOWN_PAGE, type SourcePage } from "./sourcePage";
 
 /** Periods the page offers. Short ones hold too few chats to compare. */
 export const CHAT_INSIGHTS_RANGES: readonly string[] = ["7d", "14d", "30d", "90d", "all"];
@@ -118,6 +119,8 @@ export interface LeadFacts {
   blocked: boolean;
   /** Last message of this customer over all time (not only the chosen period). */
   lastMessageAt: Date | null;
+  /** The website page this customer was added as a LINE friend from. Left out = not known. */
+  page?: SourcePage;
 }
 
 export interface Conversation {
@@ -361,29 +364,116 @@ export function channelStats(conversations: Conversation[]): ChannelStat[] {
     if (rows) rows.push(c);
     else groups.set(key, [c]);
   }
-  const total = conversations.length;
-  const out: ChannelStat[] = Array.from(groups.entries()).map(([key, rows]) => {
-    const stats = computeStats(rows);
-    const of = (outcome: ChatOutcome) => stats.byOutcome.find((o) => o.outcome === outcome)?.conversations ?? 0;
-    return {
-      key,
-      conversations: rows.length,
-      share: total ? (rows.length / total) * 100 : 0,
-      sold: of("SOLD"),
-      ghosted: of("GHOSTED"),
-      lost: of("LOST"),
-      active: of("ACTIVE"),
-      soldRate: (of("SOLD") / rows.length) * 100,
-      ghostRate: (of("GHOSTED") / rows.length) * 100,
-      medianTexts: median(rows.map((c) => c.textCount)),
-      medianHoursToSold: stats.medianHoursToSold,
-      revenue: stats.soldRevenue,
-    };
-  });
+  const out = Array.from(groups.entries()).map(([key, rows]) => groupFigures(key, rows, conversations.length));
   out.sort((a, b) => {
     const unknown = Number(a.key === UNKNOWN_CHANNEL) - Number(b.key === UNKNOWN_CHANNEL);
     return unknown || b.conversations - a.conversations || a.key.localeCompare(b.key);
   });
+  return out;
+}
+
+/** The counted figures of one group of chats (`rows`, never empty) out of `total` chats. */
+function groupFigures(key: string, rows: Conversation[], total: number): ChannelStat {
+  const stats = computeStats(rows);
+  const of = (outcome: ChatOutcome) => stats.byOutcome.find((o) => o.outcome === outcome)?.conversations ?? 0;
+  return {
+    key,
+    conversations: rows.length,
+    share: total ? (rows.length / total) * 100 : 0,
+    sold: of("SOLD"),
+    ghosted: of("GHOSTED"),
+    lost: of("LOST"),
+    active: of("ACTIVE"),
+    soldRate: (of("SOLD") / rows.length) * 100,
+    ghostRate: (of("GHOSTED") / rows.length) * 100,
+    medianTexts: median(rows.map((c) => c.textCount)),
+    medianHoursToSold: stats.medianHoursToSold,
+    revenue: stats.soldRevenue,
+  };
+}
+
+// ---- Website page -----------------------------------------------------------
+
+/** The website page a customer was added as a friend from (see ./sourcePage.ts). */
+export function pageOf(c: Conversation): SourcePage {
+  return c.lead?.page ?? UNKNOWN_PAGE;
+}
+
+/** The figures of the chats of one page; `key` is the key of the page. */
+export interface PageStat extends ChannelStat {
+  page: SourcePage;
+  /** Chats counted on the page the visit started on, because the pressed page is not known. */
+  entry: number;
+}
+
+const isWebsitePage = (page: SourcePage) => page.host !== null;
+
+/**
+ * The chats of the period split by website page. Counted from every chat, no AI involved.
+ * Website pages come first, most chats first; then the chats that came straight to LINE and
+ * those with no known page.
+ */
+export function pageStats(conversations: Conversation[]): PageStat[] {
+  const groups = new Map<string, { page: SourcePage; rows: Conversation[] }>();
+  for (const c of conversations) {
+    const page = pageOf(c);
+    const group = groups.get(page.key);
+    if (group) group.rows.push(c);
+    else groups.set(page.key, { page, rows: [c] });
+  }
+  const last = (page: SourcePage) => (isWebsitePage(page) ? 0 : page.kind === "direct" ? 1 : 2);
+  return Array.from(groups.values())
+    .map(({ page, rows }) => ({
+      ...groupFigures(page.key, rows, conversations.length),
+      page,
+      entry: rows.filter((c) => pageOf(c).kind === "entry").length,
+    }))
+    .sort((a, b) => last(a.page) - last(b.page) || b.conversations - a.conversations || a.key.localeCompare(b.key));
+}
+
+/** Longest page path written in the request to the AI. */
+const PAGE_NAME_IN_PROMPT = 70;
+
+/** The page as the request to the AI writes it: its path only, with personal data removed. */
+export function pagePromptName(page: SourcePage): string {
+  return maskPersonalData(page.label).slice(0, PAGE_NAME_IN_PROMPT).trim();
+}
+
+/** Fewer chats than this say too little about a page to set it against the others. */
+export const MIN_CHATS_TO_COMPARE_PAGE = 5;
+/** Smallest difference from the average of all chats, in percentage points, worth pointing out. */
+const PAGE_RATE_GAP = 5;
+
+export type PageHighlightKind = "chats" | "sold" | "revenue" | "fast" | "ghost";
+export interface PageHighlight {
+  kind: PageHighlightKind;
+  stat: PageStat;
+}
+
+/**
+ * What stands out among the website pages: the one with most chats, the best close rate, the
+ * highest sales, the fastest sale and the most customers gone quiet. Rates and times need
+ * MIN_CHATS_TO_COMPARE_PAGE chats, and a rate must be clearly off the average of all chats
+ * (`stats`), so one lucky chat is never called a pattern.
+ */
+export function pageHighlights(pages: PageStat[], stats: ChatStats): PageHighlight[] {
+  const website = pages.filter((p) => isWebsitePage(p.page));
+  const enough = website.filter((p) => p.conversations >= MIN_CHATS_TO_COMPARE_PAGE);
+  const average = (outcome: ChatOutcome) => stats.byOutcome.find((o) => o.outcome === outcome)?.share ?? 0;
+  /** The page with the highest score; the one with more chats when two are level. */
+  const best = (list: PageStat[], score: (p: PageStat) => number) =>
+    list.reduce<PageStat | null>((top, p) => (top === null || score(p) > score(top) ? p : top), null);
+  const out: PageHighlight[] = [];
+  const add = (kind: PageHighlightKind, stat: PageStat | null) => {
+    if (stat) out.push({ kind, stat });
+  };
+  add("chats", website[0] ?? null);
+  add("sold", best(enough.filter((p) => p.soldRate >= average("SOLD") + PAGE_RATE_GAP), (p) => p.soldRate));
+  // "The highest" says something only when there is another page to be higher than.
+  if (website.length > 1) add("revenue", best(website.filter((p) => p.revenue > 0), (p) => p.revenue));
+  const timed = enough.filter((p) => p.medianHoursToSold !== null && p.sold >= 2);
+  if (timed.length > 1) add("fast", best(timed, (p) => -(p.medianHoursToSold ?? 0)));
+  add("ghost", best(enough.filter((p) => p.ghostRate >= average("GHOSTED") + PAGE_RATE_GAP), (p) => p.ghostRate));
   return out;
 }
 

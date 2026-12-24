@@ -23,6 +23,7 @@ import { clientSlugFromProject } from "@/lib/orClient";
 import { logAIJob } from "@/lib/logAIJob";
 import type { LineConfig } from "@/lib/line-tracking/connectors";
 import { getConnectionConfig } from "@/lib/line-tracking/services/connectionStore";
+import { loadSourcePages } from "@/lib/line-tracking/services/pageService";
 import {
   CHAT_INSIGHTS_TYPE,
   ChatInsightsError,
@@ -31,6 +32,7 @@ import {
   bkkDayStartMs,
   buildConversations,
   channelStats,
+  pageStats,
   SOURCE_KINDS,
   sourceStats,
   chatRangeFromDay,
@@ -224,6 +226,7 @@ async function readLeadFacts(
       where: { projectId, lineUserId: { in: users.map((u) => u.id) } },
       select: {
         lineUserId: true,
+        clickId: true,
         displayName: true,
         fullName: true,
         status: true,
@@ -250,6 +253,7 @@ async function readLeadFacts(
       const isSold = SOLD_STATUSES.includes(lead.status);
       if (!current || (isSold && !SOLD_STATUSES.includes(current.status))) byUser.set(lead.lineUserId, lead);
     }
+    const pages = await loadSourcePages(projectId, Array.from(byUser.values(), (lead) => lead.clickId));
     for (const user of users) {
       const lead = byUser.get(user.id);
       const lineName = user.displayName ?? lead?.displayName ?? null;
@@ -269,6 +273,7 @@ async function readLeadFacts(
         keyword: lead.keyword,
         blocked: user.blockedAt !== null || user.friendStatus === "BLOCKED",
         lastMessageAt: user.lastMessageAt,
+        page: (lead.clickId && pages.get(lead.clickId)) || undefined,
       });
     }
   }
@@ -558,7 +563,7 @@ async function analyseAndSave(
   // from the sample it reads.
   const { granularity } = resolveGranularity(null, data.toDay - data.fromDay + 1);
   const trend = outcomeTrend(conversations, buildBuckets(data.fromDay, data.toDay, granularity), granularity);
-  const { prompt, included, sources: askedSources } = buildReportPrompt(sampleConversations(conversations), {
+  const { prompt, included, sources: askedSources, pages: askedPages } = buildReportPrompt(sampleConversations(conversations), {
     projectName: project.name,
     businessType: project.businessType || null,
     periodLabel,
@@ -567,6 +572,7 @@ async function analyseAndSave(
     trendUnit: GRANULARITY_UNIT[granularity],
     channels: channelStats(conversations),
     sources: SOURCE_KINDS.flatMap((kind) => sourceStats(conversations, kind)),
+    pages: pageStats(conversations),
   });
 
   const answer = await askForReport(prompt, project, staff, {
@@ -583,7 +589,7 @@ async function analyseAndSave(
     periodLabel,
     fromDay: data.fromDay,
     toDay: data.toDay,
-  }, askedSources);
+  }, askedSources, askedPages);
   // Written without the run mark, which ends the lock.
   const configJson = JSON.stringify(report);
   await prisma.projectConnection.upsert({

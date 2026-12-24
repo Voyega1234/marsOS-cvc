@@ -15,7 +15,8 @@
 // Channels: which channel each chat came from is known from the lead, so the numbers of a
 // channel are counted. The AI only describes how the customers of a channel behave, from the
 // chats of that channel it read; the report keeps how many it read. The same holds one level
-// down, for the campaigns and the keywords of a channel.
+// down, for the campaigns and the keywords of a channel, and for the website pages the
+// customers were added as friends from.
 //
 // Evidence: the AI points at a chat by its running number and quotes it. A quote is kept only
 // when the quoted words are really in a message of that chat (verifyQuote), and what is stored
@@ -42,6 +43,9 @@ import {
   SOURCE_KINDS,
   sourceNameOf,
   sourcePromptName,
+  pageOf,
+  pagePromptName,
+  type PageStat,
   type SourceKind,
   type SourceStat,
   charsPerConversation,
@@ -291,6 +295,30 @@ export function sourcesToDescribe(included: Conversation[], asked: string[]): Re
     .slice(0, MAX_SOURCES_ASKED);
 }
 
+/** A website page is described only when the AI read at least this many of its chats. */
+export const MIN_READ_PER_PAGE = 3;
+/** Most website pages the AI is asked to describe, most chats first. */
+export const MAX_PAGES_ASKED = 5;
+
+/** The reference of the page at `index` of the asked list ("P1", "P2", ...): two pages can read the same when sent. */
+function pageRef(index: number): string {
+  return `P${index + 1}`;
+}
+
+/** The website pages the AI is asked to describe: those with enough chats read, most chats first. */
+export function pagesToDescribe(included: Conversation[], pages: PageStat[]): PageStat[] {
+  const read = readByPage(included);
+  return pages
+    .filter((p) => p.page.host !== null && (read.get(p.key) ?? 0) >= MIN_READ_PER_PAGE)
+    .slice(0, MAX_PAGES_ASKED);
+}
+
+function readByPage(included: Conversation[]): Map<string, number> {
+  const read = new Map<string, number>();
+  for (const c of included) read.set(pageOf(c).key, (read.get(pageOf(c).key) ?? 0) + 1);
+  return read;
+}
+
 /**
  * The full request text, and the chats it holds in the order of their running numbers
  * (#1 is included[0]).
@@ -308,8 +336,10 @@ export function buildReportPrompt(
     channels?: ChannelStat[];
     /** Counted from every chat of the period (sourceStats). Left out = no campaign / keyword part. */
     sources?: SourceStat[];
+    /** Counted from every chat of the period (pageStats). Left out = no website page part. */
+    pages?: PageStat[];
   },
-): { prompt: string; included: Conversation[]; sources: ReadSource[] } {
+): { prompt: string; included: Conversation[]; sources: ReadSource[]; pages: PageStat[] } {
   const maxChars = charsPerConversation(sample.length);
   const lines: string[] = [];
   const included: Conversation[] = [];
@@ -382,13 +412,36 @@ ${sourceBlock}`
   "channels": [{"channel": "ชื่อช่องทางตามรายการ", "behaviour": "พฤติกรรมของลูกค้าที่มาจากช่องทางนี้ 2-3 ประโยค", "signals": ["คำถามหรือสัญญาณที่พบบ่อยในช่องทางนี้"], "advice": "ควรตอบแชทหรือปรับโฆษณาและเนื้อหาของช่องทางนี้อย่างไร", "evidence": [{"chat": 1, "quote": "..."}]${sourceShape}}]`
     : "";
 
+  // Website pages: the same, for the pages the customers were added as friends from.
+  const askedPages = pagesToDescribe(included, context.pages ?? []);
+  const pageLines = askedPages
+    .map((p, index) => {
+      const numbers = included.flatMap((c, i) => (pageOf(c).key === p.key ? [`#${i + 1}`] : []));
+      return `- [${pageRef(index)}] ${pagePromptName(p.page)}: ${p.conversations} แชท (${p.share.toFixed(0)}%) · ปิดการขาย ${p.soldRate.toFixed(0)}% · ทักแล้วหาย ${p.ghostRate.toFixed(0)}% · แชทตัวอย่าง ${numbers.join(" ")}`;
+    })
+    .join("\n");
+  const pageBlock = askedPages.length
+    ? `
+หน้าเว็บที่ลูกค้าเพิ่มเพื่อนเข้ามา ขึ้นต้นด้วยรหัสอ้างอิงของหน้า (ตัวเลขนับจากทุกแชท ไม่ใช่เฉพาะตัวอย่าง) และหมายเลขแชทตัวอย่างของแต่ละหน้า:
+${pageLines}
+`
+    : "";
+  const pageTask = askedPages.length
+    ? `
+${asked.length ? 6 : 5}. อธิบายลูกค้าที่มาจากแต่ละหน้าเว็บในรายการ "หน้าเว็บที่ลูกค้าเพิ่มเพื่อนเข้ามา" โดยอ่านจากแชทตัวอย่างของหน้านั้นเท่านั้น: สนใจหรือถามอะไร ข้อมูลอะไรที่หน้านั้นน่าจะยังตอบไม่ครบ ผลต่างจากหน้าอื่นอย่างไร และมีอะไรน่าสนใจ ใส่รหัสอ้างอิงของหน้าใน "ref" และ evidence ของหน้าใดต้องมาจากแชทตัวอย่างของหน้านั้น คุณไม่เห็นเนื้อหาในหน้าเว็บ ห้ามอ้างว่าหน้าเว็บเขียนอะไรไว้`
+    : "";
+  const pageShape = askedPages.length
+    ? `,
+  "pages": [{"ref": "P1", "page": "ชื่อหน้าตามรายการ", "behaviour": "ลูกค้าจากหน้านี้สนใจอะไร ถามอะไร และต่างจากหน้าอื่นอย่างไร 2-3 ประโยค", "signals": ["คำถามหรือเรื่องที่พบบ่อยจากหน้านี้"], "advice": "ควรปรับหน้าเว็บนี้หรือตอบแชทของลูกค้าจากหน้านี้อย่างไร", "evidence": [{"chat": 1, "quote": "..."}]}]`
+    : "";
+
   const prompt = `ธุรกิจ: ${context.projectName}${context.businessType ? ` (${context.businessType})` : ""}
 ช่วงเวลา: ${context.periodLabel}
 ทั้งหมด ${s.conversations} แชท: ${outcomeLine}
 
 จำนวนลูกค้าที่ทักในแต่ละ${context.trendUnit} แยกตามผลของแชท ณ วันนี้ (นับจากทุกแชท ไม่ใช่เฉพาะตัวอย่าง):
 ${trendLines || "(ไม่มีข้อมูล)"}
-${channelBlock}
+${channelBlock}${pageBlock}
 ข้อจำกัดของข้อมูล:
 - มีเฉพาะข้อความฝั่งลูกค้า ไม่มีข้อความที่แอดมินตอบ ห้ามเดาว่าแอดมินตอบอะไร
 - "ทักแล้วหาย" คือลูกค้าที่ยังไม่ซื้อและเงียบไปตั้งแต่ ${GHOST_AFTER_DAYS} วันขึ้นไป ช่วงล่าสุดจึงยังมี "ยังคุย" มากเป็นปกติ
@@ -402,7 +455,7 @@ ${lines.join("\n")}
 1. แบ่งลูกค้าเป็น 3-5 กลุ่มตามพฤติกรรมที่เห็นในข้อความ (เช่น ถามราคาแล้วเงียบ, พร้อมซื้อทันที, เปรียบเทียบหลายเจ้า) แชทหนึ่งอยู่ได้กลุ่มเดียว และใส่หมายเลขแชทของทุกแชทที่อ่านลงในกลุ่มใดกลุ่มหนึ่ง
 2. หาสิ่งที่ลูกค้าติด สิ่งที่ขายได้ สิ่งที่ขายง่าย ลักษณะลูกค้าที่จ่ายง่าย และลักษณะลูกค้าที่ทักแล้วหาย
 3. อธิบายแนวโน้มจากตารางจำนวนลูกค้าด้านบน
-4. ให้คำแนะนำในฐานะ Marketing Agent เรียงตามผลที่คาดว่าจะได้มากที่สุด${channelTask}
+4. ให้คำแนะนำในฐานะ Marketing Agent เรียงตามผลที่คาดว่าจะได้มากที่สุด${channelTask}${pageTask}
 
 กติกาของหลักฐาน (สำคัญมาก):
 - evidence ทุกชิ้นต้องระบุหมายเลขแชท (chat) และ quote ที่คัดลอกจากข้อความของแชทนั้นตรงตัวอักษร เป็นท่อนเดียวต่อเนื่อง ไม่เกิน 120 ตัวอักษร ห้ามแก้คำ ห้ามสรุปความ ห้ามต่อหลายข้อความเข้าด้วยกัน
@@ -421,9 +474,9 @@ ${lines.join("\n")}
   "easySells": [{"title": "สิ่งที่ขายง่าย (ปิดเร็ว คุยน้อย)", "detail": "...", "tip": "...", "chats": [], "evidence": []}],
   "easyPayers": [{"title": "ลักษณะลูกค้าที่จ่ายเงินง่าย", "detail": "สัญญาณที่เห็นจากข้อความ", "tip": "ควรตอบอย่างไรเมื่อเจอ", "chats": [], "evidence": []}],
   "ghosters": [{"title": "ลักษณะลูกค้าที่ทักแล้วหาย", "detail": "มักหายหลังถามหรือได้ยินเรื่องอะไร", "tip": "ควรตามหรือตอบอย่างไร", "chats": [], "evidence": []}],
-  "actions": [{"title": "สิ่งที่ควรทำ", "why": "เหตุผลจากข้อมูล", "how": "ขั้นตอนที่ทำได้ทันที", "area": "การตอบแชท | โฆษณา | ข้อเสนอและราคา | การติดตามลูกค้า"}]${channelShape}
+  "actions": [{"title": "สิ่งที่ควรทำ", "why": "เหตุผลจากข้อมูล", "how": "ขั้นตอนที่ทำได้ทันที", "area": "การตอบแชท | โฆษณา | ข้อเสนอและราคา | การติดตามลูกค้า"}]${channelShape}${pageShape}
 }`;
-  return { prompt, included, sources: askedSources };
+  return { prompt, included, sources: askedSources, pages: askedPages };
 }
 
 // ---- The AI's answer --------------------------------------------------------
@@ -480,6 +533,18 @@ export interface AnswerChannel {
   sources: AnswerSource[];
 }
 
+/** What the AI says about the customers of one website page. */
+export interface AnswerPage {
+  /** The page as the AI wrote it; empty only when it gave a reference. */
+  page: string;
+  /** Position (from 1) in the asked list of the request, when the AI gave the reference. */
+  ref?: number;
+  behaviour: string;
+  signals: string[];
+  advice: string;
+  evidence: AnswerEvidence[];
+}
+
 export interface InsightsAnswer {
   summary: string;
   trendNote: string;
@@ -487,6 +552,7 @@ export interface InsightsAnswer {
   findings: Record<InsightSection, AnswerFinding[]>;
   actions: ReportAction[];
   channels: AnswerChannel[];
+  pages: AnswerPage[];
 }
 
 export const MAX_SEGMENTS = 5;
@@ -495,6 +561,10 @@ const MAX_ACTIONS = 8;
 const MAX_SIGNALS = 6;
 /** Most channels kept from an answer and in a stored report. */
 export const MAX_CHANNELS = 10;
+/** Most website pages kept from an answer and in a stored report. */
+export const MAX_PAGES = 10;
+/** Longest page key read back from a stored report; an entry page's address has no limit of its own. */
+const MAX_PAGE_KEY = 10_000;
 const MAX_EVIDENCE_ASKED = 6;
 export const MAX_EVIDENCE = 3;
 
@@ -598,10 +668,11 @@ function sourceKindOf(value: unknown): SourceKind | null {
   return null;
 }
 
-/** "S3", "[S3]", "s 3" or 3 = 3. Anything else = no reference. */
-function sourceRefOf(value: unknown): number | null {
+/** With "S": "S3", "[S3]", "s 3" or 3 = 3. Anything else, "P3" included = no reference. */
+function refOf(value: unknown, letter: "S" | "P"): number | null {
   const text = typeof value === "number" ? String(value) : typeof value === "string" ? value : "";
-  const m = /^\s*\[?\s*s?\s*(\d{1,3})\s*\]?\s*$/i.exec(text);
+  const pattern = letter === "S" ? /^\s*\[?\s*s?\s*(\d{1,3})\s*\]?\s*$/i : /^\s*\[?\s*p?\s*(\d{1,3})\s*\]?\s*$/i;
+  const m = pattern.exec(text);
   const n = m ? Number(m[1]) : 0;
   return n >= 1 ? n : null;
 }
@@ -616,7 +687,7 @@ function cleanSources(value: unknown): AnswerSource[] {
     // The name is only matched against the campaigns and keywords of the chats; it is never shown.
     const name = typeof r.name === "string" ? r.name.trim().slice(0, 160) : "";
     const behaviour = cleanText(r.behaviour ?? r.behavior ?? r.description, 300);
-    const ref = sourceRefOf(r.ref ?? r.id);
+    const ref = refOf(r.ref ?? r.id, "S");
     if (!kind || (!name && !ref) || !behaviour) continue;
     out.push(ref ? { kind, name, behaviour, ref } : { kind, name, behaviour });
     if (out.length >= MAX_SOURCES_PER_CHANNEL) break;
@@ -650,6 +721,33 @@ function cleanChannels(value: unknown): AnswerChannel[] {
   return out;
 }
 
+function cleanPages(value: unknown): AnswerPage[] {
+  if (!Array.isArray(value)) return [];
+  const out: AnswerPage[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw as Record<string, unknown>;
+    // The page is only matched against the pages of the request; it is never shown.
+    const page = typeof r.page === "string" ? r.page.trim().slice(0, 160) : "";
+    const behaviour = cleanText(r.behaviour ?? r.behavior ?? r.description, 600);
+    const ref = refOf(r.ref ?? r.id, "P");
+    if ((!page && !ref) || !behaviour) continue;
+    out.push({
+      page,
+      ...(ref ? { ref } : {}),
+      behaviour,
+      signals: (Array.isArray(r.signals) ? r.signals : [])
+        .map((s) => cleanText(s, 80))
+        .filter(Boolean)
+        .slice(0, MAX_SIGNALS),
+      advice: cleanText(r.advice, 600),
+      evidence: cleanEvidence(r.evidence),
+    });
+    if (out.length >= MAX_PAGES) break;
+  }
+  return out;
+}
+
 /**
  * Checks and trims the AI's answer. Returns null when it is not usable (nothing in it at
  * all), so the caller asks again. Everything is plain text; the page prints it as text,
@@ -671,8 +769,9 @@ export function parseInsightsAnswer(raw: unknown): InsightsAnswer | null {
     },
     actions: cleanActions(r.actions),
     channels: cleanChannels(r.channels),
+    pages: cleanPages(r.pages),
   };
-  // The channel part alone does not make an answer usable: it is an extra to the report.
+  // The channel or page part alone does not make an answer usable: it is an extra to the report.
   const hasFindings = INSIGHT_SECTIONS.some((key) => answer.findings[key].length > 0);
   if (!answer.summary && answer.segments.length === 0 && !hasFindings && answer.actions.length === 0) return null;
   return answer;
@@ -778,6 +877,20 @@ export interface ReportSource {
   behaviour: string;
 }
 
+/**
+ * How the customers of one website page behave, as the AI read it. `key` is the key of the
+ * page (SourcePage); its numbers are counted by pageStats, not kept here.
+ */
+export interface ReportPage {
+  key: string;
+  /** Chats of this page the AI read. */
+  read: number;
+  behaviour: string;
+  signals: string[];
+  advice: string;
+  evidence: ReportEvidence[];
+}
+
 /** One chat the AI read: outcome, group (index in segments, -1 = none) and the days it wrote on. */
 export interface ReportChat {
   id: string;
@@ -807,6 +920,8 @@ export interface ChatReport {
   chats: ReportChat[];
   /** Empty in a report made before the channel part existed. */
   channels: ReportChannel[];
+  /** Empty in a report made before the website page part existed. */
+  pages: ReportPage[];
 }
 
 /** The names the AI may use for a channel, in the form they are compared by. */
@@ -858,19 +973,21 @@ export function buildReport(
   meta: { generatedAt: string; generatedBy: string; range: string; periodLabel: string; fromDay: number; toDay: number },
   /** The campaigns and keywords of the request, in the order of their references (buildReportPrompt). */
   askedSources: ReadSource[] = [],
+  /** The website pages of the request, in the order of their references (buildReportPrompt). */
+  askedPages: PageStat[] = [],
 ): ChatReport {
   const strata = emptyStrata();
   for (const c of all) strata[c.outcome].total++;
   for (const c of included) strata[c.outcome].read++;
 
-  /** `channel`: keep only quotes from chats of that channel. */
-  const resolveEvidence = (items: AnswerEvidence[], channel?: string): ReportEvidence[] => {
+  /** `belongs`: keep only quotes from the chats it accepts (those of one channel or page). */
+  const resolveEvidence = (items: AnswerEvidence[], belongs?: (c: Conversation) => boolean): ReportEvidence[] => {
     const out: ReportEvidence[] = [];
     const seen = new Set<string>();
     for (const item of items) {
       const c = included[item.chat - 1];
       if (!c) continue;
-      if (channel !== undefined && channelKeyOf(c) !== channel) continue;
+      if (belongs && !belongs(c)) continue;
       const found = verifyQuote(c, item.quote);
       if (!found) continue;
       const key = `${c.lineUserId}:${found.quote}`;
@@ -960,10 +1077,30 @@ export function buildReport(
       behaviour: item.behaviour,
       signals: item.signals,
       advice: item.advice,
-      evidence: resolveEvidence(item.evidence, key),
+      evidence: resolveEvidence(item.evidence, (c) => channelKeyOf(c) === key),
       sources: resolveSources(item.sources, key),
     });
     if (channels.length >= MAX_CHANNELS) break;
+  }
+
+  // Website pages: only those the AI was asked about, found by reference, else by a path that
+  // no other asked page reads like.
+  const pageReads = readByPage(included);
+  const pages: ReportPage[] = [];
+  for (const item of answer.pages) {
+    const named = askedPages.filter((p) => pagePromptName(p.page) === item.page);
+    const found = (item.ref ? askedPages[item.ref - 1] : undefined) ?? (named.length === 1 ? named[0] : undefined);
+    if (!found || pages.some((p) => p.key === found.key)) continue;
+    const read = pageReads.get(found.key) ?? 0;
+    if (read < MIN_READ_PER_PAGE) continue;
+    pages.push({
+      key: found.key,
+      read,
+      behaviour: item.behaviour,
+      signals: item.signals,
+      advice: item.advice,
+      evidence: resolveEvidence(item.evidence, (c) => pageOf(c).key === found.key),
+    });
   }
 
   return {
@@ -979,6 +1116,7 @@ export function buildReport(
     actions: answer.actions,
     chats,
     channels,
+    pages,
   };
 }
 
@@ -1106,6 +1244,25 @@ export function parseSavedReport(configJson: string | null | undefined): ChatRep
     if (channels.length >= MAX_CHANNELS) break;
   }
 
+  // Missing in a report made before the website page part existed: read as none.
+  const pages: ReportPage[] = [];
+  for (const entry of Array.isArray(raw.pages) ? raw.pages : []) {
+    if (!entry || typeof entry !== "object") continue;
+    const r = entry as Record<string, unknown>;
+    if (typeof r.key !== "string" || !r.key || typeof r.behaviour !== "string" || !r.behaviour) continue;
+    const key = r.key.slice(0, MAX_PAGE_KEY);
+    if (pages.some((p) => p.key === key)) continue;
+    pages.push({
+      key,
+      read: count(r.read),
+      behaviour: text(r.behaviour, 600),
+      signals: (Array.isArray(r.signals) ? r.signals : []).map((x) => text(x, 80)).filter(Boolean).slice(0, MAX_SIGNALS),
+      advice: text(r.advice, 600),
+      evidence: savedEvidence(r.evidence),
+    });
+    if (pages.length >= MAX_PAGES) break;
+  }
+
   const toDay = count(raw.toDay) || bkkDay(Date.parse(raw.generatedAt));
   return {
     v: 2,
@@ -1129,6 +1286,7 @@ export function parseSavedReport(configJson: string | null | undefined): ChatRep
       .filter((a) => a.title),
     chats,
     channels,
+    pages,
   };
 }
 

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CircleDollarSign, Lightbulb, MessagesSquare, Quote, Share2, Timer, UserX, Users } from "lucide-react";
+import { CircleDollarSign, Globe, Lightbulb, MessagesSquare, Quote, Share2, Timer, UserX, Users } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { SectionCard } from "@/components/line-tracking/ui";
 import {
@@ -21,6 +21,7 @@ import {
   TRACK,
   UnderlineTabs,
 } from "@/components/ui/Widgets";
+import { TopPagesTable } from "@/components/line-tracking/SourcePageTables";
 import { ChatInsightsRunButton } from "@/components/line-tracking/ChatInsightsRunButton";
 import {
   ChatInsightsCharts,
@@ -32,6 +33,8 @@ import { fmtMoney } from "@/lib/line-tracking/format";
 import { LEAD_STATUS_LABEL, type LeadStatus } from "@/lib/line-tracking/enums";
 import { guardProjectPage } from "@/lib/line-tracking/pageGuard";
 import { channelGroupLabel } from "@/lib/line-tracking/services/channelService";
+import { getPageFunnel } from "@/lib/line-tracking/services/pageService";
+import type { SourcePage } from "@/lib/line-tracking/sourcePage";
 import {
   CHAT_INSIGHTS_DEFAULT_RANGE,
   CHAT_INSIGHTS_RANGES,
@@ -40,21 +43,27 @@ import {
   CHAT_RANGE_LABEL,
   EASY_PAY_HOURS,
   GHOST_AFTER_DAYS,
+  MIN_CHATS_TO_COMPARE_PAGE,
   SAMPLE_MAX,
   SOURCE_KINDS,
   UNKNOWN_CHANNEL,
   UNKNOWN_CHANNEL_LABEL,
+  bkkDayStartMs,
   channelStats,
   normaliseChatRange,
+  pageHighlights,
+  pageStats,
   sourceStats,
   type ChatMessage,
   type ChatOutcome,
   type Conversation,
+  type PageHighlightKind,
 } from "@/lib/line-tracking/chatInsights";
 import {
   GRANULARITIES,
   INSIGHT_SECTIONS,
   MIN_READ_PER_CHANNEL,
+  MIN_READ_PER_PAGE,
   MIN_READ_PER_SOURCE,
   buildBuckets,
   chatPeriodLabel,
@@ -142,6 +151,18 @@ function fmtPct(value: number | null, digits = 0): string {
 function channelLabel(key: string): string {
   return key === UNKNOWN_CHANNEL ? UNKNOWN_CHANNEL_LABEL : channelGroupLabel(key);
 }
+
+/** Website pages with a card of their own, and those named in the share bar. */
+const PAGE_CARDS = 6;
+const PAGE_BARS = 6;
+
+const HIGHLIGHT_LABEL: Record<PageHighlightKind, string> = {
+  chats: "พาคนมาทักแชทมากที่สุด",
+  sold: "ปิดการขายได้ดีกว่าหน้าอื่น",
+  revenue: "ยอดขายสูงสุด",
+  fast: "ปิดการขายเร็วที่สุด",
+  ghost: "ลูกค้าทักแล้วหายมากกว่าหน้าอื่น",
+};
 
 const DEFAULT_TIMEZONE = "Asia/Bangkok";
 
@@ -424,7 +445,7 @@ export default async function ChatInsightsPage({
       <div className="text-xs font-semibold uppercase tracking-wider text-gray-500">LINE Tracking · เฉพาะทีมงาน</div>
       <h1 className="mt-1 break-words text-2xl font-bold text-brand-navy sm:text-3xl">แชทลูกค้า · {project.name}</h1>
       <p className="mt-1 break-words text-sm text-gray-500">
-        รายงาน Insight จากข้อความที่ลูกค้าพิมพ์เข้ามาใน LINE เทียบกับผลของ Lead: แนวโน้ม กลุ่มพฤติกรรม หลักฐานจากแชท และคำแนะนำในการตอบ
+        รายงาน Insight จากข้อความที่ลูกค้าพิมพ์เข้ามาใน LINE เทียบกับผลของ Lead: แนวโน้ม กลุ่มพฤติกรรม หลักฐานจากแชท ช่องทางและหน้าเว็บที่พาลูกค้าเข้ามา และคำแนะนำในการตอบ
       </p>
     </div>
   );
@@ -496,6 +517,11 @@ export default async function ChatInsightsPage({
           แคมเปญและคีย์เวิร์ดมาจากลิงก์ที่ลูกค้ากดเข้ามา (utm_campaign และ utm_term หรือ keyword) ถ้าลิงก์โฆษณาส่งรหัสแคมเปญมา
           ชื่อแคมเปญตรงนี้จะเป็นรหัสตัวเลขของแพลตฟอร์มโฆษณา แชทที่ Lead ไม่มีข้อมูลสองอย่างนี้จะไม่อยู่ในรายการ และ AI
           อธิบายเฉพาะแคมเปญหรือคีย์เวิร์ดที่อ่านแชทได้ตั้งแต่ {MIN_READ_PER_SOURCE} แชทขึ้นไป
+        </li>
+        <li>
+          หน้าเว็บของแต่ละแชทคือหน้าที่ลูกค้ากดปุ่ม LINE ก่อนเพิ่มเพื่อน ถ้าระบบไม่มีข้อมูลหน้าที่กด (เช่น ลูกค้าที่เข้ามาก่อนระบบเริ่มเก็บข้อมูลนี้)
+          จะนับตามหน้าแรกที่เข้าเว็บแทน แชทที่จับคู่กับการเข้าเว็บไม่ได้จะอยู่ใน “ไม่ทราบหน้า” ส่วนจำนวนคนเพิ่มเพื่อนกับจำนวนแชทไม่เท่ากัน
+          เพราะบางคนเพิ่มเพื่อนแล้วไม่พิมพ์ข้อความ และบางคนเพิ่มเพื่อนไว้ก่อนช่วงเวลานี้
         </li>
         {unverifiedAccepted && (
           <li>
@@ -690,6 +716,40 @@ export default async function ChatInsightsPage({
   const hasChannelReport = saved !== null && saved.channels.length > 0;
   // One level down: the campaigns and keywords of each channel, counted the same way.
   const sources = SOURCE_KINDS.flatMap((kind) => sourceStats(conversations, kind));
+
+  // Which website page the customers came from: friends added in the period (leads), and how
+  // the chats of the period went. Two different counts; the page names each one.
+  const pages = pageStats(conversations);
+  const friendRows = await getPageFunnel(
+    projectId,
+    { from: new Date(bkkDayStartMs(fromDay)), to: new Date(bkkDayStartMs(toDay + 1) - 1) },
+    { withClicks: false },
+  );
+  const friendTotal = friendRows.reduce((sum, r) => sum + r.leads, 0);
+  const topFriendPage = friendRows.find((r) => r.page.host !== null && r.leads > 0) ?? null;
+  const websitePages = pages.filter((p) => p.page.host !== null);
+  const websiteHosts = new Set([...websitePages, ...friendRows].flatMap((r) => (r.page.host ? [r.page.host] : [])));
+  /** The path alone is enough while every page is on one website. */
+  const pageName = (p: SourcePage) => (p.host && websiteHosts.size > 1 ? `${p.host} · ${p.label}` : p.label);
+  const highlights = pageHighlights(pages, stats);
+  const hasPageReport = saved !== null && saved.pages.length > 0;
+  // A page the AI described always gets its card, also when others have more chats.
+  const cardPages = websitePages.filter((p, i) => i < PAGE_CARDS || (saved?.pages.some((told) => told.key === p.key) ?? false));
+  const otherPages = websitePages.slice(PAGE_BARS);
+  const pageShareItems = [
+    ...websitePages.slice(0, PAGE_BARS).map((p, i) => ({ label: pageName(p.page), value: p.conversations, color: CATEGORICAL[i] ?? OTHER_COLOR })),
+    ...(otherPages.length > 0
+      ? [
+          {
+            label: `หน้าอื่น ๆ (${otherPages.length.toLocaleString()} หน้า)`,
+            value: otherPages.reduce((sum, p) => sum + p.conversations, 0),
+            color: OTHER_COLOR,
+          },
+        ]
+      : []),
+    ...pages.filter((p) => p.page.host === null).map((p) => ({ label: p.page.label, value: p.conversations, color: OTHER_COLOR })),
+  ].map((it) => ({ ...it, valueLabel: `${it.value.toLocaleString()} แชท` }));
+
   const easyShare = stats.soldWithTime > 0 ? (stats.easyPayers / stats.soldWithTime) * 100 : null;
 
   const headlines: Record<ChatTrendView, ChatTrendHeadline> = {
@@ -1354,6 +1414,170 @@ export default async function ChatInsightsPage({
           {channels.length > CHANNEL_CARDS && (
             <p className="text-xs text-gray-500">
               แสดงการ์ด {CHANNEL_CARDS} ช่องทางแรก จากทั้งหมด {channels.length.toLocaleString()} ช่องทาง รายชื่อครบอยู่ในแถบด้านบน
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Website pages: which page brings the friends, and how the customers of each one behave. */}
+      {(pages.length > 0 || friendTotal > 0) && (
+        <div id="pages" className="space-y-3">
+          <div>
+            <h2 className="inline-flex items-center gap-2 text-base font-semibold text-brand-navy">
+              <Globe className="h-4 w-4 text-gray-500" aria-hidden="true" />
+              หน้าเว็บที่พาลูกค้าเข้ามา (URL)
+            </h2>
+            <p className="mt-0.5 break-words text-xs text-gray-500">
+              หน้าไหนพาคนเพิ่มเพื่อนมากที่สุด และลูกค้าจากแต่ละหน้าคุยแล้วจบอย่างไร ตัวเลขนับจากทุกคนของช่วง {periodLabel}{" "}
+              ส่วนคำอธิบายพฤติกรรมมาจาก AI
+              {saved ? ` ในรายงานของช่วง ${saved.periodLabel || "—"}` : ""}
+            </p>
+          </div>
+
+          <p className="break-words text-sm leading-relaxed text-gray-700">
+            {topFriendPage ? (
+              <>
+                คนเพิ่มเพื่อนมาจาก <span className="font-semibold text-brand-navy">{pageName(topFriendPage.page)}</span> มากที่สุด{" "}
+                {topFriendPage.leads.toLocaleString()} คน ({fmtPct((topFriendPage.leads / friendTotal) * 100)} ของคนเพิ่มเพื่อนทั้งหมด{" "}
+                {friendTotal.toLocaleString()} คนในช่วงนี้)
+              </>
+            ) : (
+              <>ช่วงนี้ยังไม่มีคนเพิ่มเพื่อนที่ทราบหน้าเว็บ</>
+            )}
+          </p>
+
+          <TopPagesTable rows={friendRows} currency={project.currency} />
+
+          {pages.length > 0 && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <Panel
+                title="สัดส่วนแชทตามหน้าเว็บ"
+                sub={`${conversations.length.toLocaleString()} แชท · ${websitePages.length.toLocaleString()} หน้า`}
+              >
+                <ShareBar items={pageShareItems} />
+              </Panel>
+              <Panel title="จุดที่น่าสนใจ" sub="เทียบระหว่างหน้าเว็บ นับจากแชทของช่วงนี้ ไม่ได้มาจาก AI">
+                {highlights.length > 0 ? (
+                  <ul className="divide-y divide-gray-100">
+                    {highlights.map(({ kind, stat }) => (
+                      <li key={kind} className="py-2.5 first:pt-0">
+                        <div className="text-xs font-semibold text-gray-500">{HIGHLIGHT_LABEL[kind]}</div>
+                        <div className="mt-0.5 break-words text-sm font-semibold text-brand-navy">{pageName(stat.page)}</div>
+                        <div className="mt-0.5 break-words text-xs tabular-nums text-gray-600">
+                          {kind === "chats" && `${stat.conversations.toLocaleString()} แชท (${fmtPct(stat.share)} ของแชททั้งหมด)`}
+                          {kind === "sold" &&
+                            `ปิดการขาย ${fmtPct(stat.soldRate)} (${stat.sold.toLocaleString()} จาก ${stat.conversations.toLocaleString()} แชท) เทียบกับเฉลี่ยทุกแชท ${fmtPct(outcome.SOLD.share)}`}
+                          {kind === "revenue" && `${fmtMoney(stat.revenue, project.currency)} จาก ${stat.sold.toLocaleString()} แชทที่ปิดการขาย`}
+                          {kind === "fast" && `ค่ากลาง ${fmtHours(stat.medianHoursToSold)} จาก ${stat.sold.toLocaleString()} แชทที่ปิดการขาย`}
+                          {kind === "ghost" &&
+                            `ทักแล้วหาย ${fmtPct(stat.ghostRate)} (${stat.ghosted.toLocaleString()} จาก ${stat.conversations.toLocaleString()} แชท) เทียบกับเฉลี่ยทุกแชท ${fmtPct(outcome.GHOSTED.share)}`}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-gray-500">ยังไม่มีแชทที่ทราบหน้าเว็บในช่วงนี้</p>
+                )}
+                {highlights.length > 0 && (
+                  <p className="mt-3 break-words text-xs leading-relaxed text-gray-500">
+                    อัตราและเวลาเทียบเฉพาะหน้าที่มีตั้งแต่ {MIN_CHATS_TO_COMPARE_PAGE} แชทขึ้นไป
+                  </p>
+                )}
+              </Panel>
+            </div>
+          )}
+
+          {websitePages.length > 0 && !hasPageReport && (
+            <p className="break-words rounded-lg bg-gray-50 px-3 py-2 text-xs leading-relaxed text-gray-600">
+              {saved
+                ? "รายงานล่าสุดยังไม่มีคำอธิบายลูกค้ารายหน้าเว็บ กด “วิเคราะห์ใหม่ด้วย AI” ด้านบนเพื่อให้ AI อธิบาย การ์ดด้านล่างแสดงตัวเลขที่นับจากแชทไปก่อน"
+                : "ยังไม่มีรายงานจาก AI การ์ดด้านล่างแสดงตัวเลขที่นับจากแชท กด “วิเคราะห์ด้วย AI” ด้านบนเพื่อให้ AI อธิบายลูกค้าของแต่ละหน้าเว็บ"}
+            </p>
+          )}
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {cardPages.map((stat, i) => {
+              const told = saved?.pages.find((p) => p.key === stat.key) ?? null;
+              return (
+                <div key={stat.key} className="min-w-0 card p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-2">
+                      <span
+                        className="mt-1.5 h-3 w-3 shrink-0 rounded-[4px]"
+                        style={{ background: (i < PAGE_BARS ? CATEGORICAL[i] : undefined) ?? OTHER_COLOR }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <h3 className="break-words text-base font-semibold text-brand-navy">
+                          {stat.page.href ? (
+                            <a href={stat.page.href} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                              {stat.page.label}
+                            </a>
+                          ) : (
+                            stat.page.label
+                          )}
+                        </h3>
+                        <p className="break-words text-xs text-gray-500">
+                          {stat.page.host}
+                          {stat.entry > 0
+                            ? ` · ${stat.entry.toLocaleString()} จาก ${stat.conversations.toLocaleString()} แชทนับจากหน้าแรกที่เข้า`
+                            : ""}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-sm font-semibold tabular-nums text-brand-navy">{fmtPct(stat.share)}</span>
+                  </div>
+                  {told ? (
+                    <p className="mt-2 break-words text-sm leading-relaxed text-gray-600">{told.behaviour}</p>
+                  ) : (
+                    <p className="mt-2 break-words text-sm leading-relaxed text-gray-500">
+                      {hasPageReport
+                        ? `AI ไม่ได้อธิบายหน้านี้ เพราะอ่านแชทของหน้านี้ไม่ถึง ${MIN_READ_PER_PAGE} แชท มีหน้าอื่นที่แชทมากกว่า หรือหน้านี้ไม่อยู่ในช่วงของรายงาน`
+                        : "ยังไม่มีคำอธิบายพฤติกรรมจาก AI"}
+                    </p>
+                  )}
+                  {told && told.signals.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {told.signals.map((signal, j) => (
+                        <TagChip key={j}>{signal}</TagChip>
+                      ))}
+                    </div>
+                  )}
+                  <FigureRow
+                    className="mt-4"
+                    figures={[
+                      { label: "แชท", value: stat.conversations.toLocaleString() },
+                      { label: "ปิดการขาย", value: fmtPct(stat.soldRate) },
+                      { label: "ทักแล้วหาย", value: fmtPct(stat.ghostRate) },
+                    ]}
+                  />
+                  <FigureRow
+                    className="mt-3"
+                    figures={[
+                      { label: "ยอดขาย", value: fmtMoney(stat.revenue, project.currency) },
+                      { label: "ข้อความต่อแชท", value: stat.medianTexts.toLocaleString() },
+                      { label: "เวลาปิดการขาย", value: fmtHours(stat.medianHoursToSold) },
+                    ]}
+                  />
+                  {told && (
+                    <>
+                      <p className="mt-3 text-xs text-gray-500">AI อ่าน {told.read.toLocaleString()} แชทของหน้านี้</p>
+                      <EvidenceList items={told.evidence} people={people} timeZone={timeZone} chatHref={chatHref} />
+                      {told.advice && (
+                        <p className="mt-3 break-words rounded-lg bg-blue-50 px-3 py-2 text-sm leading-relaxed text-blue-900">
+                          <span className="font-semibold">Marketing Agent แนะนำ: </span>
+                          {told.advice}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {websitePages.length > cardPages.length && (
+            <p className="text-xs text-gray-500">
+              แสดงการ์ด {cardPages.length} หน้าที่มีแชทมากที่สุดหรือมีคำอธิบายจาก AI จากทั้งหมด {websitePages.length.toLocaleString()} หน้า
             </p>
           )}
         </div>

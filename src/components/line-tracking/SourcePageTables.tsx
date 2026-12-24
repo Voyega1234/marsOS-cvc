@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { BarCell, BLUE, NAVY } from "@/components/line-tracking/OverviewBlocks";
+import { BarCell, BLUE } from "@/components/line-tracking/OverviewBlocks";
 import { DeltaBadge } from "@/components/line-tracking/CompareFilter";
 import { ResizableTable } from "@/components/line-tracking/ResizableTable";
 import { SectionCard, EmptyRow } from "@/components/line-tracking/ui";
@@ -108,7 +108,7 @@ export function TopPagesTable({ rows, currency, action }: { rows: PageFunnelRow[
                 {currency && (
                   <>
                     <td className={TD}>
-                      <BarCell value={r.purchases} max={maxClosed} color={NAVY} />
+                      <BarCell value={r.purchases} max={maxClosed} color="var(--chart-navy)" />
                     </td>
                     <td className={`${TD} text-right tabular-nums text-gray-500`}>{share(r.purchases, r.leads)}</td>
                     <td className={`${TD} whitespace-nowrap px-5 text-right font-medium tabular-nums text-gray-900`}>
