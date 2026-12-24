@@ -451,7 +451,7 @@
     "website-monitor"
    ],
    "usedBy": [],
-   "filesPulledFromOtherModules": 246
+   "filesPulledFromOtherModules": 247
   },
   {
    "slug": "upload-article",
@@ -1284,8 +1284,8 @@
     "src/components/line-tracking",
     "src/lib/line-tracking"
    ],
-   "files": 223,
-   "tests": 46,
+   "files": 228,
+   "tests": 48,
    "pages": [
     "/line-tracking/guide",
     "/line-tracking/looker-guide",
@@ -4043,6 +4043,7 @@
   "src/components/line-tracking/ProjectsBoard.tsx": "line-tracking",
   "src/components/line-tracking/ProjectsTableView.tsx": "line-tracking",
   "src/components/line-tracking/ResizableTable.tsx": "line-tracking",
+  "src/components/line-tracking/SourcePageTables.tsx": "line-tracking",
   "src/components/line-tracking/StatusFilter.tsx": "line-tracking",
   "src/components/line-tracking/StatusImportManager.tsx": "line-tracking",
   "src/components/line-tracking/TopScrollbar.tsx": "line-tracking",
@@ -4908,6 +4909,8 @@
   "src/lib/line-tracking/services/microsoftAdsService.ts": "line-tracking",
   "src/lib/line-tracking/services/ocrService.ts": "line-tracking",
   "src/lib/line-tracking/services/overviewSettingsStore.ts": "line-tracking",
+  "src/lib/line-tracking/services/pageService.test.ts": "line-tracking",
+  "src/lib/line-tracking/services/pageService.ts": "line-tracking",
   "src/lib/line-tracking/services/projectFeatures.ts": "line-tracking",
   "src/lib/line-tracking/services/projectLogoStore.ts": "line-tracking",
   "src/lib/line-tracking/services/projectService.ts": "line-tracking",
@@ -4936,6 +4939,8 @@
   "src/lib/line-tracking/setupProgress.ts": "line-tracking",
   "src/lib/line-tracking/shortLinkTarget.test.ts": "line-tracking",
   "src/lib/line-tracking/shortLinkTarget.ts": "line-tracking",
+  "src/lib/line-tracking/sourcePage.test.ts": "line-tracking",
+  "src/lib/line-tracking/sourcePage.ts": "line-tracking",
   "src/lib/line-tracking/statusImportActions.ts": "line-tracking",
   "src/lib/line-tracking/statusRank.test.ts": "line-tracking",
   "src/lib/line-tracking/statusRank.ts": "line-tracking",

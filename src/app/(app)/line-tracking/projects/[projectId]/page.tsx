@@ -53,6 +53,8 @@ import { DateRangeFilter } from "@/components/line-tracking/DateRangeFilter";
 import { compareParams, resolveCompare, windowLabel } from "@/lib/line-tracking/compare";
 import { CompareFilter } from "@/components/line-tracking/CompareFilter";
 import { getLeadMetrics } from "@/lib/line-tracking/services/compareService";
+import { getPageFunnel } from "@/lib/line-tracking/services/pageService";
+import { TopPagesTable } from "@/components/line-tracking/SourcePageTables";
 import { ResizableTable } from "@/components/line-tracking/ResizableTable";
 import { guardProjectPage } from "@/lib/line-tracking/pageGuard";
 import { conversionPercent } from "@/lib/line-tracking/funnelStages";
@@ -88,7 +90,7 @@ export default async function ProjectOverview({
   // single round-trip wave — the project row and the session used to be awaited first,
   // holding back the rest. `project.id` is the same value as `projectId`.
   // Includes the period-over-period comparison (the window vs the same span before it).
-  const [project, session, cmp, stats, channels, statusDist, funnel, lineLife, recentLeads, recentEvents, ownCompare, daily] =
+  const [project, session, cmp, stats, channels, statusDist, funnel, lineLife, recentLeads, recentEvents, ownCompare, daily, pages] =
     await Promise.all([
       prisma.ltProject.findUnique({
         where: { id: projectId },
@@ -108,6 +110,7 @@ export default async function ProjectOverview({
       prisma.conversionEvent.findMany({ where: { projectId, ...inRange }, orderBy: { createdAt: "desc" }, take: 6, select: { id: true, eventName: true, platform: true, status: true, createdAt: true } }),
       ownCompareWindow ? getLeadMetrics(projectId, ownCompareWindow) : null,
       getDailyLeads(projectId, range),
+      getPageFunnel(projectId, range, { withClicks: false }),
     ]);
   if (!project) notFound();
 
@@ -180,6 +183,11 @@ export default async function ProjectOverview({
     "inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50";
   const BTN_PRIMARY = "rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700";
   const base = `/line-tracking/projects/${project.id}`;
+  // The same dates and comparison on the funnel page, so its table adds up to this one.
+  const funnelQs = new URLSearchParams(
+    Object.entries({ range: q.range, from: q.from, to: q.to, ...compareParams(q) }).filter(([, v]) => v != null && v !== "") as [string, string][],
+  ).toString();
+  const funnelHref = `${base}/funnel${funnelQs ? `?${funnelQs}` : ""}`;
   // Tile trend lines: one value per day of the window. Under two days there is no line to draw.
   const spark = (pick: (p: (typeof daily.points)[number]) => number, color?: string) =>
     daily.points.length >= 2 ? <Sparkline values={daily.points.map(pick)} color={color} /> : undefined;
@@ -483,7 +491,14 @@ export default async function ProjectOverview({
       </div>
 
       {/* Leads, closed sales, close rate and sales per channel */}
-      {leadMode ? <ChannelLeadsTable channels={channels} /> : <ChannelTable channels={channels} currency={project.currency} />}
+      {leadMode ? <ChannelLeadsTable channels={channels} /> : <ChannelTable channels={channels} currency={project.currency} bySaleDate />}
+
+      {/* Which website page brings the most LINE friends */}
+      <TopPagesTable
+        rows={pages}
+        currency={leadMode ? undefined : project.currency}
+        action={<Link href={funnelHref} className={`${BTN_SECONDARY} !px-3 !py-1.5 text-xs`}>ดู Funnel รายหน้า</Link>}
+      />
 
       {/* Setup progress — staff only (clients must not see connection/credential status) */}
       {isStaff && (

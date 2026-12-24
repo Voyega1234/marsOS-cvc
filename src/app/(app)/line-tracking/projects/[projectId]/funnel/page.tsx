@@ -3,6 +3,8 @@ import { PageHeader } from "@/components/ds";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getFunnel, getChannelBreakdown, getChannelFunnel } from "@/lib/line-tracking/services/projectService";
+import { getPageFunnel } from "@/lib/line-tracking/services/pageService";
+import { PageFunnelTable } from "@/components/line-tracking/SourcePageTables";
 import { SectionCard, StatusBadge, EmptyRow } from "@/components/line-tracking/ui";
 import { DotPill, ShareBar, TintTile } from "@/components/ui/Widgets";
 import { ChartLegend } from "@/components/line-tracking/chart-legend";
@@ -58,13 +60,15 @@ export default async function FunnelPage({
   const compare = resolveCompare(query, range, { fallback: "off" });
   // Single round-trip wave — `project.id` is just `projectId` from the URL, so the
   // project row no longer has to come back before the rest can be issued.
-  const [project, funnel, channels, channelFunnel, prevFunnel, prevChannelFunnel] = await Promise.all([
+  const [project, funnel, channels, channelFunnel, prevFunnel, prevChannelFunnel, pages, prevPages] = await Promise.all([
     prisma.ltProject.findUnique({ where: { id: projectId } }),
     getFunnel(projectId, range),
     getChannelBreakdown(projectId, range),
     getChannelFunnel(projectId, range),
     compare.window ? getFunnel(projectId, compare.window) : null,
     compare.window ? getChannelFunnel(projectId, compare.window) : null,
+    getPageFunnel(projectId, range),
+    compare.window ? getPageFunnel(projectId, compare.window) : null,
   ]);
   if (!project) notFound();
 
@@ -292,6 +296,9 @@ export default async function FunnelPage({
           </table>
         </div>
       </SectionCard>
+
+      {/* The same funnel by website page: which page brings the most LINE friends */}
+      <PageFunnelTable rows={pages} before={prevPages} currency={project.currency} />
     </div>
   );
 }

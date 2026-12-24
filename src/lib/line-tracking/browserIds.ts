@@ -11,6 +11,8 @@
 // internet, so every value is checked against the shape the platform documents before it
 // is stored or sent on. Pure functions only: no database, no network.
 
+import { cleanPageUrl } from "./sourcePage";
+
 export interface BrowserIds {
   /** GA client id, the part of the _ga cookie after "GA1.1." (e.g. "1234567890.1700000000"). */
   gaClientId?: string;
@@ -32,6 +34,11 @@ export interface BrowserIds {
   lineBrowserId?: string;
   /** Snapchat pixel browser id (_scid cookie). */
   scid?: string;
+  /**
+   * Not an id: the website page the LINE button was pressed on. It travels and is stored with
+   * the ids of the click, and is left out of what goes to the ad platforms.
+   */
+  linePage?: string;
 }
 
 /** A GA4 session is only joined to a Measurement Protocol event sent within this window. */
@@ -151,13 +158,15 @@ export function readBrowserIds(get: (name: string) => unknown): BrowserIds {
   if (lineBrowserId) ids.lineBrowserId = lineBrowserId;
   const scid = cleanScid(get("scid"));
   if (scid) ids.scid = scid;
+  const linePage = cleanPageUrl(get("line_page"));
+  if (linePage) ids.linePage = linePage;
   return ids;
 }
 
 export function hasBrowserIds(ids: BrowserIds): boolean {
   return !!(
     ids.gaClientId || ids.gaSessions || ids.fbp || ids.fbc || ids.ttp ||
-    ids.gbraid || ids.wbraid || ids.lineClickId || ids.lineBrowserId || ids.scid
+    ids.gbraid || ids.wbraid || ids.lineClickId || ids.lineBrowserId || ids.scid || ids.linePage
   );
 }
 
@@ -202,6 +211,8 @@ export function browserIdsFromStored(stored: unknown): BrowserIds {
   if (lineBrowserId) ids.lineBrowserId = lineBrowserId;
   const scid = cleanScid(s.scid);
   if (scid) ids.scid = scid;
+  const linePage = cleanPageUrl(s.linePage);
+  if (linePage) ids.linePage = linePage;
   return ids;
 }
 

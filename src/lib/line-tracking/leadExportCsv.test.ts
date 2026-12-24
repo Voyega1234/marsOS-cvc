@@ -9,6 +9,7 @@ import {
   lineStage,
   type LeadExportRow,
 } from "./leadExportCsv";
+import { sourcePageOf } from "./sourcePage";
 
 const lead = (over: Partial<LeadExportRow> = {}): LeadExportRow => ({
   createdAt: new Date("2026-11-01T03:04:05.000Z"),
@@ -73,16 +74,16 @@ test("the file starts with a BOM and the header row, one line per lead", () => {
   assert.equal(csv.charCodeAt(0), 0xfeff);
   assert.equal(lines.length, 3);
   assert.equal(lines[0].slice(1), LEAD_EXPORT_HEADERS.join(","));
-  assert.equal(lines[1], "2026-11-01 10:04,สมชาย ใจดี,Somchai,0812345678,Paid Search,google,Brand,cctv,NEW,1500,THB,,,PENDING,added,,");
+  assert.equal(lines[1], "2026-11-01 10:04,สมชาย ใจดี,Somchai,0812345678,Paid Search,google,Brand,cctv,NEW,1500,THB,,,PENDING,added,,,,unknown");
   // No lead display name: the LINE profile name is used.
-  assert.equal(lines[2], "2026-11-01 10:04,,Somchai LINE,,Paid Search,google,Brand,cctv,NEW,1500,THB,900,Aom,PENDING,added,,");
+  assert.equal(lines[2], "2026-11-01 10:04,,Somchai LINE,,Paid Search,google,Brand,cctv,NEW,1500,THB,900,Aom,PENDING,added,,,,unknown");
 });
 
 test("a customer who bought again shows the sale date and the earlier sales", () => {
   const purchasedAt = new Date("2026-11-20T18:30:00.000Z");
   const row = leadsCsv([lead({ status: "PAID", purchasedAt, earlierSales: 2500 })]).split("\n")[1];
   // 18:30 UTC is the next day in Bangkok.
-  assert.ok(row.endsWith(",added,2026-11-21 01:30,2500"), row);
+  assert.ok(row.endsWith(",added,2026-11-21 01:30,2500,,unknown"), row);
 });
 
 test("no leads gives the header row only", () => {
@@ -120,4 +121,11 @@ test("an ASCII file name is passed through, quotes and backslashes are not", () 
     `attachment; filename="kowa-cctv-leads-2026-11-18.csv"; filename*=UTF-8''kowa-cctv-leads-2026-11-18.csv`,
   );
   assert.ok(attachmentDisposition('a"b\\c.csv').startsWith('attachment; filename="a_b_c.csv"'));
+});
+
+test("the website page and how it is known are the last two columns", () => {
+  const cells = (over: Partial<LeadExportRow>) => leadsCsv([lead(over)]).trimEnd().split("\n")[1].split(",").slice(-2);
+  assert.deepEqual(LEAD_EXPORT_HEADERS.slice(-2), ["website_page", "website_page_source"]);
+  assert.deepEqual(cells({ sourcePage: sourcePageOf("https://example.com/promo/", null) }), ["example.com/promo", "pressed"]);
+  assert.deepEqual(cells({}), ["", "unknown"]);
 });

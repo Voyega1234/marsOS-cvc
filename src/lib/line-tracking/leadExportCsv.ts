@@ -1,6 +1,8 @@
 // The Leads CRM export file: columns, cells and file name. Pure, so it can be tested
 // (leadExportCsv.test.ts); leadExport.ts reads the leads.
 
+import type { SourcePage } from "./sourcePage";
+
 export const LEAD_EXPORT_HEADERS = [
   "created_at",
   "full_name",
@@ -19,6 +21,8 @@ export const LEAD_EXPORT_HEADERS = [
   "line_stage",
   "purchased_at",
   "earlier_sales",
+  "website_page",
+  "website_page_source",
 ] as const;
 
 export type LeadExportRow = {
@@ -39,6 +43,8 @@ export type LeadExportRow = {
   purchasedAt: Date | null;
   /** Total of the sales before the one in `value`, for a customer who bought again. */
   earlierSales?: number;
+  /** The website page the friend was added from (sourcePage.ts). */
+  sourcePage?: SourcePage;
   lineUser: { displayName: string | null; friendStatus: string | null; lastMessageAt: Date | null } | null;
 };
 
@@ -88,6 +94,8 @@ export function leadsCsv(leads: LeadExportRow[]): string {
       lineStage(l.lineUser),
       l.purchasedAt ? bangkokDateTime(l.purchasedAt) : "",
       l.earlierSales || "",
+      l.sourcePage?.href ? l.sourcePage.key : "",
+      l.sourcePage?.kind ?? "unknown",
     ]
       .map(csvCell)
       .join(","),

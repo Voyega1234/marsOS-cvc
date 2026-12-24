@@ -21,7 +21,7 @@
 | [Compliance Checker](compliance.md) | `/compliance` | 61 | `ai-cost`, `content-engine`, `upload-article` |
 | [Brand Radar](brand-radar.md) | `/brand-radar` | 144 | `ai-cost`, `backlink-management`, `pbn-backlinks`, `upload-article` |
 | [Seeding](seeding.md) | `/seeding` | 137 | `ai-cost`, `brand-radar`, `local-seo`, `website-builder`, `website-monitor` |
-| [LINE Tracking](line-tracking.md) | `/line-tracking` | 223 | ของกลางเท่านั้น |
+| [LINE Tracking](line-tracking.md) | `/line-tracking` | 228 | ของกลางเท่านั้น |
 | [Keyword Research](keyword-research.md) | `/keyword-research` | 113 | `content-engine`, `seo-sme`, `upload-article` |
 | [Local SEO](local-seo.md) | `/local-seo` | 71 | `ai-cost`, `website-monitor` |
 | [Website Monitor](website-monitor.md) | `/website-monitor` | 159 | `ai-cost` |

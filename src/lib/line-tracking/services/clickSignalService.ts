@@ -66,7 +66,13 @@ export async function saveBrowserIds(
     }
     if (tableLooksMissing()) return;
     const existing = await prisma.ltClickBrowserIds.findUnique({ where: { clickId }, select: { dataJson: true } });
-    const merged = mergeBrowserIds(browserIdsFromStored(parseJson(existing?.dataJson, {})), ids);
+    const stored = browserIdsFromStored(parseJson(existing?.dataJson, {}));
+    const merged = mergeBrowserIds(stored, ids);
+    // The page answers "where was the friend added from". A press after that (a customer
+    // opening the chat again from another page) must not change the answer.
+    if (merged.linePage !== stored.linePage && (await prisma.lead.count({ where: { projectId, clickId } })) > 0) {
+      merged.linePage = stored.linePage;
+    }
     const dataJson = JSON.stringify(merged);
     if (existing?.dataJson === dataJson) return;
     await prisma.ltClickBrowserIds.upsert({
@@ -78,6 +84,26 @@ export async function saveBrowserIds(
     // Table not created yet, or the click row was removed in between: carry on without.
     noteFailure(err);
   }
+}
+
+/** The page the LINE button was pressed on, for the clicks where it is known. */
+export async function loadPressedPages(clickIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (clickIds.length === 0 || tableLooksMissing()) return out;
+  try {
+    const rows = await prisma.ltClickBrowserIds.findMany({
+      where: { clickId: { in: clickIds }, dataJson: { contains: '"linePage"' } },
+      select: { clickId: true, dataJson: true },
+    });
+    for (const row of rows) {
+      const { linePage } = browserIdsFromStored(parseJson(row.dataJson, {}));
+      if (linePage) out.set(row.clickId, linePage);
+    }
+  } catch (err) {
+    // Table not created yet: the page the visit started on is used instead.
+    noteFailure(err);
+  }
+  return out;
 }
 
 /** Click signals for a set of click ids, in two queries. Unknown ids are simply absent. */
@@ -115,7 +141,8 @@ export async function loadClickSignals(
     for (const row of rows) {
       const signals = out.get(row.clickId);
       if (!signals) continue;
-      const stored = browserIdsFromStored(parseJson(row.dataJson, {}));
+      // The pressed page is for our own reports, not a signal for the platforms.
+      const { linePage: _linePage, ...stored } = browserIdsFromStored(parseJson(row.dataJson, {}));
       out.set(row.clickId, {
         ...signals,
         ...stored,

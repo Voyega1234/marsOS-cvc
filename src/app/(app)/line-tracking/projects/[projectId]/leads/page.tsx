@@ -11,6 +11,9 @@ import { LeadStatusSelect } from "@/components/line-tracking/LeadStatusSelect";
 import { ConvertCakeLeadStatusSelect } from "@/components/line-tracking/ConvertCakeLeadStatusSelect";
 import { projectLeadStatuses } from "@/lib/line-tracking/services/autoPaidProjects";
 import { LeadEdit, RepeatSaleForm } from "@/components/line-tracking/LeadEdit";
+import { guessedLeadIds, loadSourcePages } from "@/lib/line-tracking/services/pageService";
+import { UNKNOWN_PAGE } from "@/lib/line-tracking/sourcePage";
+import { SourcePageCell } from "@/components/line-tracking/SourcePageTables";
 import { StatusBadge, EmptyRow } from "@/components/line-tracking/ui";
 import { fmtDate, fmtMoney } from "@/lib/line-tracking/format";
 import { paginate } from "@/lib/line-tracking/pagination";
@@ -122,7 +125,12 @@ export default async function LeadsPage({
   const importProject = isStatusImportProject(project);
   const canImport = importProject && Boolean((await getAuthSession())?.user?.id);
   // วันนัดสำรวจจากไฟล์ลูกค้า (MFactors) — แสดงใต้ Status
-  const surveys = importProject ? await latestSurveyDates(project.id, paged.rows.map((l) => l.id)) : new Map<string, string>();
+  const [surveys, sourcePages, guessed] = await Promise.all([
+    importProject ? latestSurveyDates(project.id, paged.rows.map((l) => l.id)) : new Map<string, string>(),
+    // The website page each friend was added from, and the leads whose click is an estimate.
+    loadSourcePages(project.id, paged.rows.map((l) => l.clickId)),
+    guessedLeadIds(paged.rows.map((l) => l.id)),
+  ]);
 
   const base = `/line-tracking/projects/${project.id}/leads`;
   // ตัวกรองชุดเดียวกันนี้ส่งต่อให้ปุ่ม Export ด้วย — ไฟล์ที่ลูกค้าได้ต้องตรงกับที่เห็นบนจอ
@@ -262,12 +270,13 @@ export default async function LeadsPage({
       </div>
 
       <TopScrollbar className="overflow-x-auto rounded-2xl border border-gray-200 bg-white p-0">
-        <ResizableTable storageKey="lt-leads-col-widths-2" className="min-w-full">
+        <ResizableTable storageKey="lt-leads-col-widths-3" className="min-w-full">
           <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
             <tr>
               <th className="px-3 py-3 text-left font-semibold">Lead / LINE</th>
               <th className="px-3 py-3 text-left font-semibold">Status</th>
               <th className="px-3 py-3 text-left font-semibold">Channel</th>
+              <th className="px-3 py-3 text-left font-semibold">เพิ่มเพื่อนจากหน้า</th>
               <th className="px-3 py-3 text-left font-semibold">LINE</th>
               <th className="px-3 py-3 text-left font-semibold">Campaign</th>
               <th className="px-3 py-3 text-left font-semibold">Click IDs</th>
@@ -280,7 +289,7 @@ export default async function LeadsPage({
           <tbody className="divide-y divide-gray-100">
             {leads.length === 0 && (
               <EmptyRow
-                colSpan={10}
+                colSpan={11}
                 text={
                   filtered
                     ? "ไม่เจอ lead ที่ตรงกับตัวกรอง — ลองพิมพ์ชื่อไลน์สั้นลง ขยายช่วงวันที่เป็น “ทั้งหมด” หรือเลือก channel เป็น “ทุกช่องทาง”"
@@ -290,6 +299,10 @@ export default async function LeadsPage({
             )}
             {paged.rows.map((l) => {
               const lastEvent = l.conversionEvents[0];
+              const page = sourcePages.get(l.clickId ?? "") ?? UNKNOWN_PAGE;
+              const pageNote = [page.kind === "entry" && "หน้าแรกที่เข้า", page.host && guessed.has(l.id) && "โดยประมาณ"]
+                .filter(Boolean)
+                .join(" · ");
               return (
                 <tr key={l.id} className="align-middle hover:bg-gray-50">
                   <td className="px-3 py-3 text-sm text-gray-700">
@@ -335,6 +348,7 @@ export default async function LeadsPage({
                     </a>
                     <div className="text-xs text-gray-500">{l.channel ?? l.source ?? "-"}</div>
                   </td>
+                  <td className="max-w-[240px] px-3 py-3 text-sm text-gray-700"><SourcePageCell page={page} note={pageNote} /></td>
                   <td className="px-3 py-3 text-sm text-gray-700"><LineStage lineUser={l.lineUser} /></td>
                   <td className="px-3 py-3 text-sm text-gray-700 text-gray-500">{l.campaign ?? "-"}</td>
                   <td className="px-3 py-3 text-sm text-gray-700"><ClickIdChips lead={l} /></td>

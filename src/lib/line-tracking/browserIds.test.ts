@@ -263,3 +263,11 @@ test("coerceTrackBody on a non-object body is empty", () => {
   assert.deepEqual(coerceTrackBody(null), {});
   assert.deepEqual(coerceTrackBody([{ utm_source: "x" }]), {});
 });
+
+test("the pressed page is read from the press, checked, and survives storage", () => {
+  const ids = readBrowserIds((name) => (name === "line_page" ? "https://example.com/promo?x=1" : undefined));
+  assert.deepEqual(ids, { linePage: "https://example.com/promo" });
+  assert.equal(hasBrowserIds(ids), true);
+  assert.deepEqual(browserIdsFromStored({ linePage: "https://example.com/promo" }), ids);
+  assert.deepEqual(browserIdsFromStored({ linePage: "javascript:alert(1)" }), {});
+});

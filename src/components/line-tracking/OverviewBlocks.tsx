@@ -24,8 +24,8 @@ export type PeriodMetrics = {
 };
 
 const CARD = "rounded-2xl border border-gray-200 bg-white p-4 sm:p-5";
-const BLUE = "#1d48f3";
-const NAVY = "#000E3F";
+export const BLUE = "#1d48f3";
+export const NAVY = "#000E3F";
 
 /** A change this small prints as 0.0%: neither good nor bad. */
 const isFlat = (d: number) => Math.abs(d) < 0.05;
@@ -228,7 +228,7 @@ export function DailyLeadsCard({ daily, periodLabel }: { daily: DailySeries; per
   );
 }
 
-function BarCell({ value, max, color }: { value: number; max: number; color: string }) {
+export function BarCell({ value, max, color }: { value: number; max: number; color: string }) {
   return (
     <div className="flex items-center gap-3">
       <span className="w-12 shrink-0 text-right font-medium tabular-nums text-gray-900">{value.toLocaleString()}</span>
@@ -249,9 +249,12 @@ function BarCell({ value, max, color }: { value: number; max: number; color: str
 export function ChannelTable({
   channels,
   currency,
+  bySaleDate = false,
 }: {
   channels: { channelGroup: string; leads: number; purchases: number; revenue: number }[];
   currency: string;
+  /** Sales counted on the day of the sale. A saved Mars Report does not say, and may be older than that rule. */
+  bySaleDate?: boolean;
 }) {
   const maxLeads = Math.max(1, ...channels.map((c) => c.leads));
   const maxClosed = Math.max(1, ...channels.map((c) => c.purchases));
@@ -262,7 +265,7 @@ export function ChannelTable({
       <div className="border-b border-gray-100 px-5 py-4">
         <h2 className="text-base font-semibold text-gray-900">Leads และ ปิดการขาย แยกตามช่องทาง</h2>
         <p className="mt-0.5 text-xs text-gray-500">
-          แถบเทียบกับช่องทางที่มากที่สุดในคอลัมน์เดียวกัน — Leads และ ปิดการขาย ใช้สเกลคนละชุด · Sales นับตามวันที่ lead เข้า ไม่ใช่วันที่ขาย
+          แถบเทียบกับช่องทางที่มากที่สุดในคอลัมน์เดียวกัน — Leads และ ปิดการขาย ใช้สเกลคนละชุด · {bySaleDate ? "Sales นับตามวันที่ขาย รวมการซื้อซ้ำ" : "Sales นับตามวันที่ lead เข้า ไม่ใช่วันที่ขาย"}
         </p>
       </div>
       <div className="overflow-x-auto">

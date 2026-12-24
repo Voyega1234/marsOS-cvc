@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { leadWhere } from "@/lib/line-tracking/services/leadService";
 import { listArchivedSales } from "@/lib/line-tracking/services/sales";
+import { loadSourcePages } from "@/lib/line-tracking/services/pageService";
 import { parseChatFilter } from "@/lib/line-tracking/services/leadFilters";
 import { LEAD_STATUS } from "@/lib/line-tracking/enums";
 import { resolveRange } from "@/lib/line-tracking/date-range";
@@ -43,8 +44,10 @@ export async function leadsExportResponse(projectId: string, sp: URLSearchParams
   const earlier = new Map<string, number>();
   for (const s of archived) earlier.set(s.leadId, (earlier.get(s.leadId) ?? 0) + s.value);
 
+  const pages = await loadSourcePages(project.id, leads.map((l) => l.clickId));
+
   const filename = leadExportFilename(project.slug, channel === ALL_CHANNELS ? null : channel, new Date());
-  return new NextResponse(leadsCsv(leads.map((l) => ({ ...l, earlierSales: earlier.get(l.id) }))), {
+  return new NextResponse(leadsCsv(leads.map((l) => ({ ...l, earlierSales: earlier.get(l.id), sourcePage: pages.get(l.clickId ?? "") }))), {
     headers: {
       "content-type": "text/csv; charset=utf-8",
       "content-disposition": attachmentDisposition(filename),

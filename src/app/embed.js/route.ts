@@ -121,6 +121,11 @@ const SNIPPET = `(function(){
         // visitor gets: their stored click is reused and no new page-load record is sent.
         var ids = browserIds();
         for (var idKey in ids){ u += '&' + idKey + '=' + encodeURIComponent(ids[idKey]); }
+        // The page the button was pressed on: address only, no query (it can hold personal
+        // data). Decoded first, or a Thai path would be percent-encoded twice.
+        var page = location.origin + location.pathname;
+        try { page = decodeURI(page); } catch(e){}
+        if (page.length <= 1000) u += '&line_page=' + encodeURIComponent(page);
         if (navigator.sendBeacon) navigator.sendBeacon(u);
         else fetch(u, { method: 'POST', keepalive: true, mode: 'no-cors' });
       } catch (e) {}

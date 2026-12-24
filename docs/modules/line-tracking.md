@@ -15,7 +15,7 @@
 
 ## ไฟล์ของ module นี้
 
-รวม 223 ไฟล์ (unit test 46 ไฟล์)
+รวม 228 ไฟล์ (unit test 48 ไฟล์)
 
 | ที่อยู่ | ไฟล์ |
 | --- | --- |
@@ -31,8 +31,8 @@
 | `src/app/line` | 3 |
 | `src/app/s` | 1 |
 | `src/app/t` | 1 |
-| `src/components/line-tracking` | 39 |
-| `src/lib/line-tracking` | 142 |
+| `src/components/line-tracking` | 40 |
+| `src/lib/line-tracking` | 146 |
 
 ไฟล์ที่ไม่มีกฎใน registry และถูกจัดเข้ามาอัตโนมัติ เพราะมีแต่ module นี้ที่เรียกใช้:
 
@@ -148,7 +148,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (18)
 <summary>Core: ฐานข้อมูล (`core-data`) — import 2 ไฟล์</summary>
 
 - `src/lib/crypto.ts` (ใช้ใน 1 ไฟล์)
-- `src/lib/prisma.ts` (ใช้ใน 60 ไฟล์)
+- `src/lib/prisma.ts` (ใช้ใน 62 ไฟล์)
 
 </details>
 
@@ -208,7 +208,7 @@ Prisma model ที่โค้ดของ module นี้เรียก (18)
 
 ## ทดสอบ
 
-unit test 46 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
+unit test 48 ไฟล์ รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```bash
 npx tsx --test $(node scripts/modules/build.mjs --tests line-tracking)

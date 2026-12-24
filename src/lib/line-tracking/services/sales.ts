@@ -54,7 +54,7 @@ export async function listArchivedSales(
 }
 
 /** One closed sale. `soldAt` is the day of the sale, not the day the lead came in. */
-export type Sale = { channelGroup: string | null; value: number; soldAt: Date };
+export type Sale = { channelGroup: string | null; clickId: string | null; value: number; soldAt: Date };
 
 /**
  * Every closed sale by the day of the sale: the latest sale of each lead that is closed now,
@@ -70,27 +70,29 @@ export async function listSales(projectId: string, soldAt?: Prisma.DateTimeFilte
         status: { in: [...PURCHASED] },
         ...(soldAt ? { OR: [{ purchasedAt: soldAt }, { purchasedAt: null, createdAt: soldAt }] } : {}),
       },
-      select: { channelGroup: true, value: true, purchasedAt: true, createdAt: true },
+      select: { channelGroup: true, clickId: true, value: true, purchasedAt: true, createdAt: true },
     }),
     listArchivedSales(projectId, soldAt),
   ]);
   const sales: Sale[] = leads.map((l) => ({
     channelGroup: l.channelGroup,
+    clickId: l.clickId,
     value: l.value ?? 0,
     soldAt: l.purchasedAt ?? l.createdAt,
   }));
   if (archived.length === 0) return sales;
 
-  // The change log has no relation to the lead, so the channel comes from a second read.
+  // The change log has no relation to the lead, so the channel and the click come from a second read.
   const owners = await prisma.lead.findMany({
     where: { projectId, id: { in: Array.from(new Set(archived.map((s) => s.leadId))) } },
-    select: { id: true, channelGroup: true },
+    select: { id: true, channelGroup: true, clickId: true },
   });
-  const channelOf = new Map(owners.map((l) => [l.id, l.channelGroup]));
+  const ownerOf = new Map(owners.map((l) => [l.id, l]));
   for (const s of archived) {
     // A deleted lead takes its earlier sales with it, as it does for its latest sale.
-    if (!channelOf.has(s.leadId)) continue;
-    sales.push({ channelGroup: channelOf.get(s.leadId) ?? null, value: s.value, soldAt: s.soldAt });
+    const owner = ownerOf.get(s.leadId);
+    if (!owner) continue;
+    sales.push({ channelGroup: owner.channelGroup, clickId: owner.clickId, value: s.value, soldAt: s.soldAt });
   }
   return sales;
 }
